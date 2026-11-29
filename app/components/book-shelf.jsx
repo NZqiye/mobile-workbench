@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import BookSourceBrowser from "./book-source-browser";
 import { formatReadingTime, getBookSpineTitle, getReadingTimeParts, safeBookUrl } from "../../lib/book-shelf";
 import styles from "./book-shelf.module.css";
 
@@ -9,7 +10,7 @@ const categories = ["玄幻", "仙侠", "都市", "武侠", "科幻", "悬疑", 
 const filters = ["全部", ...statuses];
 
 function emptyDraft() {
-  return { title: "", author: "", isbn: "", category: "玄幻", status: "想读", currentChapter: "", totalChapters: "", coverUrl: "", coverSource: "", sourceUrl: "" };
+  return { title: "", author: "", isbn: "", category: "", status: "想读", currentChapter: "", totalChapters: "", coverUrl: "", coverSource: "", sourceUrl: "" };
 }
 
 function formatElapsedClock(seconds) {
@@ -36,6 +37,7 @@ function BookForm({ value, onChange, onSubmit, onCancel, submitLabel }) {
   const update = (field) => (event) => onChange((current) => ({ ...current, [field]: event.target.value }));
   const [coverSearch, setCoverSearch] = useState(null);
   const [unavailableCoverIds, setUnavailableCoverIds] = useState([]);
+  const [showOptionalFields, setShowOptionalFields] = useState(Boolean(value.id));
   const isbn = String(value.isbn || "").trim();
   const title = String(value.title || "").trim();
   const author = String(value.author || "").trim();
@@ -78,23 +80,20 @@ function BookForm({ value, onChange, onSubmit, onCancel, submitLabel }) {
 
   function selectCover(candidate) {
     const nextIsbn = isbn || candidate.isbn || "";
-    onChange((current) => ({ ...current, coverUrl: candidate.coverUrl, coverSource: candidate.source, isbn: nextIsbn }));
-    setCoverSearch((current) => current?.key === searchKey ? { ...current, key: JSON.stringify([nextIsbn, title, author]) } : current);
+    const nextAuthor = author.trim() ? author : candidate.author || "";
+    onChange((current) => ({ ...current, coverUrl: candidate.coverUrl, coverSource: candidate.source, isbn: nextIsbn, author: String(current.author || "").trim() ? current.author : nextAuthor }));
+    setCoverSearch((current) => current?.key === searchKey ? { ...current, key: JSON.stringify([nextIsbn, title, nextAuthor]) } : current);
   }
 
   return (
     <form className={styles.form} onSubmit={onSubmit}>
-      <label className={styles.titleField}>书名<input value={value.title} onChange={update("title")} autoFocus required maxLength={120} placeholder="输入小说名称" /></label>
-      <label>作者<input value={value.author} onChange={update("author")} maxLength={80} placeholder="作者" /></label>
-      <label>分类<select value={value.category} onChange={update("category")}>{categories.map((category) => <option key={category}>{category}</option>)}</select></label>
-      <label>阅读状态<select value={value.status} onChange={update("status")}>{statuses.map((status) => <option key={status}>{status}</option>)}</select></label>
-      <label>当前章节<input type="number" min="0" step="1" inputMode="numeric" value={value.currentChapter} onChange={update("currentChapter")} placeholder="0" /></label>
-      <label>总章节<input type="number" min="0" step="1" inputMode="numeric" value={value.totalChapters} onChange={update("totalChapters")} placeholder="未知" /></label>
-      <label>ISBN（选填）<input type="text" inputMode="text" autoComplete="off" value={value.isbn || ""} onChange={update("isbn")} maxLength={24} placeholder="优先精准匹配版本" /></label>
-      <label className={`${styles.wideField} ${styles.coverUrlField}`}>封面图片链接<div className={styles.coverUrlRow}><input type="url" value={value.coverUrl} onChange={update("coverUrl")} placeholder="可粘贴图片链接" /><button type="button" className={styles.coverSearchButton} onClick={searchCoverCandidates} disabled={currentCoverSearch?.status === "loading"}>
+      <div className={styles.quickAddRow}>
+        <label className={styles.titleField}>书名<input value={value.title} onChange={update("title")} autoFocus required maxLength={120} placeholder="输入小说名称" /></label>
+        <button type="button" className={styles.coverSearchButton} onClick={searchCoverCandidates} disabled={currentCoverSearch?.status === "loading"}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.3" /><path d="m15.5 15.5 4.2 4.2" /></svg>
         <span>{currentCoverSearch?.status === "loading" ? "搜索中" : "搜索封面"}</span>
-      </button></div></label>
+        </button>
+      </div>
       {currentCoverSearch && <div className={styles.coverSearchResults} role="region" aria-label="封面搜索结果" aria-live="polite">
         {currentCoverSearch.status === "loading" && <p className={styles.coverSearchMessage}>正在查询书籍版本和封面…</p>}
         {currentCoverSearch.status === "error" && <p className={styles.coverSearchError} role="alert">{currentCoverSearch.message}</p>}
@@ -128,7 +127,19 @@ function BookForm({ value, onChange, onSubmit, onCancel, submitLabel }) {
           })}
         </div>}
       </div>}
-      <label className={styles.wideField}>原文链接<input type="url" value={value.sourceUrl} onChange={update("sourceUrl")} placeholder="选填，保存书籍页面地址" /></label>
+      <details className={styles.optionalFields} open={showOptionalFields} onToggle={(event) => setShowOptionalFields(event.currentTarget.open)}>
+        <summary className={styles.optionalSummary}><strong>补充信息（选填）</strong><span>作者、分类、进度、ISBN 和链接</span></summary>
+        <div className={styles.optionalGrid}>
+          <label>作者<input value={value.author} onChange={update("author")} maxLength={80} placeholder="作者" /></label>
+          <label>分类<select value={value.category} onChange={update("category")}><option value="">未分类</option>{categories.map((category) => <option key={category}>{category}</option>)}</select></label>
+          <label>阅读状态<select value={value.status} onChange={update("status")}>{statuses.map((status) => <option key={status}>{status}</option>)}</select></label>
+          <label>当前章节<input type="number" min="0" step="1" inputMode="numeric" value={value.currentChapter} onChange={update("currentChapter")} placeholder="0" /></label>
+          <label>总章节<input type="number" min="0" step="1" inputMode="numeric" value={value.totalChapters} onChange={update("totalChapters")} placeholder="未知" /></label>
+          <label>ISBN<input type="text" inputMode="text" autoComplete="off" value={value.isbn || ""} onChange={update("isbn")} maxLength={24} placeholder="书籍标准编号，可不填" /></label>
+          <label className={`${styles.wideField} ${styles.coverUrlField}`}>封面图片链接<div className={styles.coverUrlRow}><input type="url" value={value.coverUrl} onChange={update("coverUrl")} placeholder="可粘贴图片链接" /></div></label>
+          <label className={styles.wideField}>原文链接<input type="url" value={value.sourceUrl} onChange={update("sourceUrl")} placeholder="选填，保存书籍页面地址" /></label>
+        </div>
+      </details>
       <div className={styles.formActions}>
         <button type="button" className={styles.cancelButton} onClick={onCancel}>取消</button>
         <button type="submit" className={styles.primaryButton}>{submitLabel}</button>
@@ -137,11 +148,14 @@ function BookForm({ value, onChange, onSubmit, onCancel, submitLabel }) {
   );
 }
 
-export default function BookShelf({ items = [], onSave, onDelete }) {
+export default function BookShelf({ items = [], onSave, onDelete, accountKey }) {
+  const [view, setView] = useState("shelf");
+  const [notice, setNotice] = useState("");
   const [filter, setFilter] = useState("全部");
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState(null);
   const [selectedBookId, setSelectedBookId] = useState(null);
+  const [sourceBookRef, setSourceBookRef] = useState(null);
   const [activeBookId, setActiveBookId] = useState(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const bookRailRef = useRef(null);
@@ -240,6 +254,55 @@ export default function BookShelf({ items = [], onSave, onDelete }) {
     setDraft(null);
   }
 
+  function addSourceBook(bookRef) {
+    const title = String(bookRef?.title || "").trim();
+    const sourceRef = bookRef?.sourceRef;
+    if (!title || !sourceRef || typeof sourceRef !== "object") return;
+    const sourceKey = JSON.stringify(sourceRef);
+    const existingBook = books.find((book) => book.sourceProvider === "shushan" && JSON.stringify(book.sourceRef) === sourceKey);
+    if (existingBook) {
+      setSelectedBookId(existingBook.id);
+      setNotice(`《${existingBook.title}》已经在书架中。`);
+      return;
+    }
+    const category = String(bookRef.category || "").trim();
+    const book = {
+      id: crypto.randomUUID(),
+      title,
+      author: String(bookRef.author || "").trim(),
+      isbn: "",
+      category: categories.includes(category) ? category : category ? "其他" : "",
+      status: "想读",
+      currentChapter: 0,
+      totalChapters: Math.max(0, Math.floor(Number(bookRef.totalChapters) || 0)),
+      readingSeconds: 0,
+      coverUrl: safeBookUrl(bookRef.coverUrl),
+      coverSource: "书源",
+      sourceUrl: "",
+      sourceProvider: "shushan",
+      sourceRef,
+      intro: String(bookRef.intro || "").slice(0, 2000),
+      updatedAt: Date.now(),
+    };
+    const nextBooks = [book, ...books];
+    booksRef.current = nextBooks;
+    onSave(nextBooks);
+    setSelectedBookId(book.id);
+    setNotice(`《${title}》已加入书架。`);
+  }
+
+  function saveSourceProgress({ sourceRef, chapterIndex }) {
+    if (!sourceRef || !Number.isSafeInteger(chapterIndex) || chapterIndex < 0) return;
+    const nextBooks = booksRef.current.map((book) => {
+      const ref = book.sourceRef;
+      if (book.sourceProvider !== "shushan" || ref?.source !== sourceRef.source || ref?.sing !== sourceRef.sing || ref?.book_id !== sourceRef.book_id) return book;
+      return { ...book, status: "在读", currentChapter: Math.max(Number(book.currentChapter) || 0, chapterIndex + 1), updatedAt: Date.now() };
+    });
+    if (nextBooks.every((book, index) => book === booksRef.current[index])) return;
+    booksRef.current = nextBooks;
+    onSave(nextBooks);
+  }
+
   function advance(book) {
     const currentChapter = Math.min(Number(book.currentChapter || 0) + 1, Number(book.totalChapters || Infinity));
     const nextBooks = booksRef.current.map((item) => item.id === book.id ? { ...item, currentChapter, updatedAt: Date.now() } : item);
@@ -301,6 +364,14 @@ export default function BookShelf({ items = [], onSave, onDelete }) {
 
   return (
     <section className={styles.shelf} aria-label="七夜书屋书架">
+      <div className={styles.viewTabs} role="group" aria-label="七夜书屋功能">
+        <button type="button" aria-pressed={view === "shelf"} className={view === "shelf" ? styles.viewTabActive : ""} onClick={() => setView("shelf")}>我的书架</button>
+        <button type="button" aria-pressed={view === "source"} className={view === "source" ? styles.viewTabActive : ""} onClick={() => { if (timerRef.current) pauseReading(); setSourceBookRef(null); setView("source"); }}>搜小说</button>
+      </div>
+      {notice && <p className={styles.bookNotice} role="status">{notice}</p>}
+      {view === "source" ? (
+        <BookSourceBrowser accountKey={accountKey} initialBookRef={sourceBookRef} onAddBook={addSourceBook} onProgress={saveSourceProgress} />
+      ) : <>
       <div className={styles.overview}>
         <div className={styles.countGroup} aria-label="书架统计">
           <div><strong>{books.length}</strong><span>本藏书</span></div>
@@ -396,6 +467,7 @@ export default function BookShelf({ items = [], onSave, onDelete }) {
                 </div>
                 <div className={styles.bookActions}>
                   {selectedBook.status !== "已读" && <button type="button" onClick={() => advance(selectedBook)}>＋1 章</button>}
+                  {selectedBook.sourceProvider === "shushan" && selectedBook.sourceRef && <button type="button" onClick={() => { setSourceBookRef(selectedBook.sourceRef); setView("source"); }}>书源阅读</button>}
                   {sourceUrl && <a href={sourceUrl} target="_blank" rel="noreferrer">打开原文</a>}
                   <button type="button" onClick={() => startEditing(selectedBook)}>编辑</button>
                   <button type="button" className={styles.deleteButton} onClick={() => { if (timerRef.current?.bookId === selectedBook.id) { timerRef.current = null; setActiveBookId(null); setElapsedSeconds(0); } onDelete(selectedBook.id); }}>删除</button>
@@ -411,6 +483,7 @@ export default function BookShelf({ items = [], onSave, onDelete }) {
           <p>{books.length ? "试试其他关键词或阅读状态。" : "添加第一本小说，记录阅读进度和时长。"}</p>
         </div>
       )}
+      </>}
     </section>
   );
 }

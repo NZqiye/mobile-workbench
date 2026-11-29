@@ -8384,7 +8384,7 @@ export default function Workbench() {
             </>
           )}
 
-          {activePage === "bookShelf" && <BookShelf items={bookShelf} onSave={saveBookShelf} onDelete={deleteBookFromShelf} />}
+          {activePage === "bookShelf" && <BookShelf items={bookShelf} onSave={saveBookShelf} onDelete={deleteBookFromShelf} accountKey={activeAccountId()} />}
 
           {activePage === "plans" && (
             <DailyArrangement
