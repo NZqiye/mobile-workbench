@@ -31,7 +31,10 @@ import { planQuickRecordChanges, undoQuickRecordChanges } from "../lib/workbench
 import { anniversaryIcon, anniversaryIcons } from "../lib/anniversary-icons";
 import { anniversaryProgress } from "../lib/anniversary-progress";
 import { anniversaryMessage } from "../lib/anniversary-messages";
-import { anniversaryDates } from "../lib/anniversary-dates";
+import { anniversaryDates, anniversaryRepeat as getAnniversaryRepeat, isOfficialHolidayRecord, isPaydayAnniversary, isRecurringAnniversary } from "../lib/anniversary-dates";
+import { archive2026HolidayRecords, isAnniversaryArchived } from "../lib/anniversary-archive";
+import { withDefaultChineseHolidays } from "../lib/china-holidays";
+import { recentWatchedMedia } from "../lib/recent-watch-media";
 import { WeeklyChart, MealBreakdown } from "./components/statistics-charts";
 import StockPriceChart from "./components/stock-price-chart";
 import "./components/stock-lists.css";
@@ -217,18 +220,10 @@ const noteTypes = [
 const consultationStatuses = ["想看的剧", "正在看", "看过的剧", "暂停/弃剧"];
 const anniversaryTypes = [
   { id: "countdown", label: "倒计时", note: "未来值得期待的日子", icon: "thiings:alarm-clock" },
+  { id: "recurring", label: "周期提醒", note: "每周、每月或每季度重复", icon: "thiings:alarm-clock" },
   { id: "memory", label: "纪念日", note: "每年值得纪念的日子", icon: "thiings:ring" },
   { id: "birthday", label: "生日", note: "重要的人的生日", icon: "thiings:cake" },
   { id: "festival", label: "节日", note: "仪式感的节日", icon: "thiings:party-popper" },
-];
-const defaultChineseHolidays2026 = [
-  { id: "holiday-2026-new-year", title: "2026 元旦假期（1/1-1/3）", date: "2026-01-01", type: "festival", calendarType: "solar" },
-  { id: "holiday-2026-spring-festival", title: "2026 春节假期（2/15-2/23）", date: "2026-02-15", type: "festival", calendarType: "solar" },
-  { id: "holiday-2026-qingming", title: "2026 清明节假期（4/4-4/6）", date: "2026-04-04", type: "festival", calendarType: "solar" },
-  { id: "holiday-2026-labor-day", title: "2026 劳动节假期（5/1-5/5）", date: "2026-05-01", type: "festival", calendarType: "solar" },
-  { id: "holiday-2026-dragon-boat", title: "2026 端午节假期（6/19-6/21）", date: "2026-06-19", type: "festival", calendarType: "solar" },
-  { id: "holiday-2026-mid-autumn", title: "2026 中秋节假期（9/25-9/27）", date: "2026-09-25", type: "festival", calendarType: "solar" },
-  { id: "holiday-2026-national-day", title: "2026 国庆节假期（10/1-10/7）", date: "2026-10-01", type: "festival", calendarType: "solar" },
 ];
 const legacyDefaultAssets = "SGE_AU9999,s_sh000001,s_sz399001,sh600519,sz300750";
 const stockDefaultAssets = "sh600584,sh603629,sh688507";
@@ -307,7 +302,6 @@ const marketSymbolNames = {
   sh603629: "利通电子",
   sh688507: "索辰科技",
 };
-const defaultChineseHolidaysSeedKey = "defaultChineseHolidays2026Seeded";
 const syncedCollections = ["notes", "plans", "consultations", "dietRecords", "anniversaries", "habits", "fundPortfolio", "indexTrackerItems", "watchCheckins", "assetRecords", "subscriptionRecords", "travelRecords", "exerciseRecords", "weightRecords", "lifeGoals"];
 const marketCacheVersion = 5;
 const fundCacheVersion = 2;
@@ -794,6 +788,12 @@ function formatAnniversaryProgress(item) {
   if (meta.elapsed === null || meta.nextDays === null) {
     return { meta, primary: "--", secondary: "--" };
   }
+  if (isOfficialHolidayRecord(item)) {
+    return { meta, primary: meta.nextDays === 0 ? "今天" : meta.nextDays > 0 ? `还有 ${meta.nextDays} 天` : "已结束", secondary: "" };
+  }
+  if (isRecurringAnniversary(item)) {
+    return { meta, primary: meta.nextDays === 0 ? "今天提醒" : `下次提醒还有 ${meta.nextDays} 天`, secondary: "" };
+  }
   if (type === "countdown") {
     if (meta.nextDays > 0) {
       return { meta, primary: `还有 ${meta.nextDays} 天`, secondary: "" };
@@ -1041,12 +1041,6 @@ function mergePetSupplies(localSupplies, cloudSupplies, localUpdatedAt, cloudUpd
   ]));
 }
 
-function withDefaultChineseHolidays(items) {
-  const existingIds = new Set(items.map((item) => item.id));
-  const missing = defaultChineseHolidays2026.filter((item) => !existingIds.has(item.id));
-  return missing.length ? [...missing, ...items] : items;
-}
-
 function mergeCloudWithLocal(cloud) {
   const localAssets = localStorage.getItem(key("assets"));
   const localFundPortfolio = readStorage("fundPortfolio", null);
@@ -1085,6 +1079,7 @@ function mergeCloudWithLocal(cloud) {
   ]);
   const mergedWatchCheckins = mergeSyncedItems("watchCheckins", readStorage("watchCheckins", []), cloud.watchCheckins, cloud);
   const mergedConsultations = filterDeletedTmdbConsultations(mergeSyncedItems("consultations", readStorage("consultations", []), cloud.consultations, cloud), deletedTmdbWatchlist);
+  const mergedAnniversaries = mergeSyncedItems("anniversaries", readStorage("anniversaries", []), cloud.anniversaries, cloud);
   return {
     notes: mergeSyncedItems("notes", readStorage("notes", []), cloud.notes, cloud),
     plans: mergeSyncedItems("plans", readStorage("plans", []), cloud.plans, cloud),
@@ -1097,7 +1092,9 @@ function mergeCloudWithLocal(cloud) {
     dietRecords: mergeSyncedItems("dietRecords", readStorage("dietRecords", []), cloud.dietRecords, cloud),
     exerciseRecords: mergeSyncedItems("exerciseRecords", readStorage("exerciseRecords", []), cloud.exerciseRecords, cloud),
     weightRecords: mergeSyncedItems("weightRecords", readStorage("weightRecords", []), cloud.weightRecords, cloud),
-    anniversaries: mergeSyncedItems("anniversaries", readStorage("anniversaries", []), cloud.anniversaries, cloud),
+    anniversaries: activeAccountId() === "test-workbench"
+      ? archive2026HolidayRecords(mergedAnniversaries)
+      : withDefaultChineseHolidays(mergedAnniversaries, mergeDeletedIds("anniversaries", cloud)),
     lifeGoals: mergeSyncedItems("lifeGoals", readStorage("lifeGoals", []), cloud.lifeGoals, cloud),
     waterTarget: cloud.waterTarget != null && Number.isFinite(Number(cloud.waterTarget))
       ? Number(cloud.waterTarget)
@@ -3419,23 +3416,27 @@ function itemMatchesQuery(item, query, fields) {
     .some((value) => String(value).toLowerCase().includes(keyword));
 }
 
-function DailyArrangement({ view = "habits", habits, done, tasks, anniversaries, onAddHabit, onToggleHabit, onDeleteHabit, onAddTask, onToggleTask, onDeleteTask, onAddAnniversary, onDeleteAnniversary, onUpdateAnniversaryIcon }) {
+function DailyArrangement({ view = "habits", habits, done, tasks, anniversaries, onAddHabit, onToggleHabit, onDeleteHabit, onAddTask, onToggleTask, onDeleteTask, onAddAnniversary, onSaveAnniversary, onDeleteAnniversary, onRestoreAnniversary, onUpdateAnniversaryIcon }) {
   const [anniversaryType, setAnniversaryType] = useState("countdown");
   const [anniversaryRepeat, setAnniversaryRepeat] = useState("once");
   const [anniversaryCalendarType, setAnniversaryCalendarType] = useState("solar");
+  const [paydayHolidayAdvance, setPaydayHolidayAdvance] = useState(false);
+  const [editingAnniversary, setEditingAnniversary] = useState(null);
   const [anniversaryFilter, setAnniversaryFilter] = useState("all");
   const [selectedAnniversaryIcon, setSelectedAnniversaryIcon] = useState("");
   const [editingAnniversaryIcon, setEditingAnniversaryIcon] = useState(null);
   const formIcon = anniversaryIcon({ type: anniversaryType, icon: selectedAnniversaryIcon });
-  const anniversaryRepeatOptions = anniversaryCalendarType === "solar"
-    ? [["once", "仅一次"], ["weekly", "每周"], ["monthly", "每月"], ["quarterly", "每季度"], ["annual", "每年"]]
+  const anniversaryRepeatOptions = anniversaryType === "recurring"
+    ? [["weekly", "每周"], ["monthly", "每月"], ["quarterly", "每季度"]]
     : [["once", "仅一次"], ["annual", "每年"]];
   const unfinishedTasks = tasks.filter((task) => task.status !== "已完成").slice(0, 8);
   const sortedAnniversaries = [...anniversaries].sort((a, b) => (anniversaryMeta(a).nextDays ?? 99999) - (anniversaryMeta(b).nextDays ?? 99999));
-  const filteredAnniversaries = sortedAnniversaries.filter((item) => anniversaryFilter === "all" || (item.type || "memory") === anniversaryFilter);
+  const archivedAnniversaries = sortedAnniversaries.filter(isAnniversaryArchived);
+  const visibleAnniversaries = sortedAnniversaries.filter((item) => !isAnniversaryArchived(item));
+  const filteredAnniversaries = visibleAnniversaries.filter((item) => anniversaryFilter === "all" || (isRecurringAnniversary(item) ? "recurring" : item.type || "memory") === anniversaryFilter);
   const isPastAnniversary = (item) => {
     const meta = anniversaryMeta(item);
-    return meta.nextDays === null || ((item.type || "memory") === "countdown" ? meta.nextDays < 0 : meta.thisYearPassed);
+    return meta.nextDays === null || (isRecurringAnniversary(item) ? false : (item.type || "memory") === "countdown" ? meta.nextDays < 0 : meta.thisYearPassed);
   };
   const upcomingAnniversaries = filteredAnniversaries.filter((item) => !isPastAnniversary(item));
   const pastAnniversaries = filteredAnniversaries.filter(isPastAnniversary);
@@ -3443,11 +3444,15 @@ function DailyArrangement({ view = "habits", habits, done, tasks, anniversaries,
   const renderAnniversary = (item, featured = false, archived = false) => {
     const { meta, primary, secondary } = formatAnniversaryProgress(item);
     const type = item.type || "memory";
-    const typeInfo = anniversaryTypes.find((entry) => entry.id === type) || anniversaryTypes[1];
+    const recurring = isRecurringAnniversary(item);
+    const repeat = getAnniversaryRepeat(item);
+    const typeInfo = anniversaryTypes.find((entry) => entry.id === (recurring ? "recurring" : type)) || anniversaryTypes[2];
     const icon = anniversaryIcon(item);
     const calendarLabel = item.calendarType === "lunar" ? "农历" : "公历";
+    const payday = isPaydayAnniversary(item);
+    const repeatLabel = isOfficialHolidayRecord(item) ? "" : ` · ${anniversaryRepeatLabel(repeat)}`;
     const targetDate = archived ? item.date : meta.nextDate || item.date;
-    const timeline = archived ? null : anniversaryProgress(item, targetDate, todayKey());
+    const timeline = archived || recurring ? null : anniversaryProgress(item, targetDate, todayKey());
     return (
       <article className={`daybook-entry${featured ? " daybook-featured" : ""}${archived ? " daybook-past" : ""}`} key={item.id}>
         <div className="daybook-entry-main">
@@ -3455,26 +3460,42 @@ function DailyArrangement({ view = "habits", habits, done, tasks, anniversaries,
           <div className="daybook-copy">
             <h3>{item.title}</h3>
             <time dateTime={targetDate}>{targetDate.replaceAll("-", ".")} · {new Date(`${targetDate}T00:00:00`).toLocaleDateString("zh-CN", { weekday: "long" })}</time>
-            <p>{typeInfo.label} · {calendarLabel} · {anniversaryRepeatLabel(item.repeat || (type === "countdown" ? "once" : "annual"))}{secondary ? ` · ${secondary}` : ""}</p>
+            <p>{typeInfo.label} · {calendarLabel}{repeatLabel}{payday ? " · 节假日提前发薪" : ""}{secondary ? ` · ${secondary}` : ""}</p>
           </div>
           <div className="daybook-number" aria-label={primary}>
-            {archived || meta.nextDays === null ? <b className="daybook-past-label">{primary}</b> : <><b>{meta.nextDays === 0 ? "今天" : meta.nextDays}</b><span>{meta.nextDays === 0 ? ["memorial", "qingming"].includes(icon.id) ? "留一份思念" : "好日子就在此刻" : "天后"}</span></>}
+            {archived || meta.nextDays === null ? <b className="daybook-past-label">{primary}</b> : <><b>{meta.nextDays === 0 ? "今天" : meta.nextDays}</b><span>{meta.nextDays === 0 ? ["memorial", "qingming"].includes(icon.id) ? "留一份思念" : recurring ? "今天提醒" : "好日子就在此刻" : recurring ? "天后提醒" : "天后"}</span></>}
           </div>
         </div>
         {timeline && <div className="daybook-timeline"><div className="daybook-track" role="progressbar" aria-label={`${item.title}日期进度`} aria-valuenow={timeline.percent} aria-valuemin={0} aria-valuemax={100}><span style={{ transform: `scaleX(${timeline.percent / 100})` }} /></div>{featured && <div className="daybook-progress-copy"><span>已过 {timeline.elapsed}/{timeline.total} 天 · {timeline.percent}%</span><span>按自然日计算</span></div>}</div>}
-        {featured && <div className="daybook-metrics"><div><strong>{timeline ? `${timeline.percent}%` : targetDate.slice(5).replace("-", ".")}</strong><span>{timeline ? "日期进度" : "目标日期"}</span></div><div><strong>{Math.floor(meta.nextDays / 7)} <small>周</small></strong><span>余 {meta.nextDays % 7} 天</span></div><div><strong>{meta.nextDays.toLocaleString()}</strong><span>剩余天数</span></div></div>}
-        <div className="daybook-entry-actions"><span>{featured ? ["memorial", "qingming"].includes(icon.id) ? "把思念，留给重要的人" : anniversaryMessage(item, meta.nextDays) : ""}</span><button className="daybook-delete" type="button" aria-label={`删除${item.title}`} onClick={() => onDeleteAnniversary(item.id)}>删除</button></div>
+        {featured && (recurring ? <div className="daybook-metrics"><div><strong>{anniversaryRepeatLabel(repeat)}</strong><span>提醒周期</span></div><div><strong>{targetDate.slice(5).replace("-", ".")}</strong><span>下次提醒</span></div><div><strong>{meta.nextDays === 0 ? "今天" : `${meta.nextDays} 天`}</strong><span>距提醒</span></div></div> : <div className="daybook-metrics"><div><strong>{timeline ? `${timeline.percent}%` : targetDate.slice(5).replace("-", ".")}</strong><span>{timeline ? "日期进度" : "目标日期"}</span></div><div><strong>{Math.floor(meta.nextDays / 7)} <small>周</small></strong><span>余 {meta.nextDays % 7} 天</span></div><div><strong>{meta.nextDays.toLocaleString()}</strong><span>剩余天数</span></div></div>)}
+        <div className="daybook-entry-actions"><span>{featured ? ["memorial", "qingming"].includes(icon.id) ? "把思念，留给重要的人" : anniversaryMessage(item, meta.nextDays) : ""}</span><div className="daybook-entry-controls">{isAnniversaryArchived(item) && <button className="daybook-edit" type="button" onClick={() => onRestoreAnniversary(item.id)}>恢复</button>}<button className="daybook-edit" type="button" onClick={() => editAnniversary(item)}>编辑</button><button className="daybook-delete" type="button" aria-label={`删除${item.title}`} onClick={() => onDeleteAnniversary(item.id)}>删除</button></div></div>
         {editingAnniversaryIcon === item.id && <div className="daybook-inline-picker"><div className="daybook-picker-head"><strong>选择日子图标</strong><button type="button" onClick={() => setEditingAnniversaryIcon(null)}>收起</button></div><AnniversaryIconPicker value={icon.id} onChange={(iconId) => { onUpdateAnniversaryIcon(item.id, iconId); setEditingAnniversaryIcon(null); }} /></div>}
       </article>
     );
   };
 
-  function submitAnniversary(event) {
-    if (onAddAnniversary(event) === false) return;
+  function resetAnniversaryForm() {
+    setEditingAnniversary(null);
     setAnniversaryType("countdown");
     setAnniversaryRepeat("once");
     setAnniversaryCalendarType("solar");
+    setPaydayHolidayAdvance(false);
     setSelectedAnniversaryIcon("");
+  }
+
+  function submitAnniversary(event) {
+    const save = editingAnniversary ? onSaveAnniversary : onAddAnniversary;
+    if (save(event, editingAnniversary?.id) === false) return;
+    resetAnniversaryForm();
+  }
+
+  function editAnniversary(item) {
+    setEditingAnniversary(item);
+    setAnniversaryType(isRecurringAnniversary(item) ? "recurring" : item.type || "memory");
+    setAnniversaryRepeat(getAnniversaryRepeat(item));
+    setAnniversaryCalendarType(item.calendarType === "lunar" ? "lunar" : "solar");
+    setPaydayHolidayAdvance(isPaydayAnniversary(item));
+    setSelectedAnniversaryIcon(item.icon || "");
   }
 
   return (
@@ -3542,14 +3563,14 @@ function DailyArrangement({ view = "habits", habits, done, tasks, anniversaries,
             <h2>岁时纪往</h2>
             <p>把值得期待的日子，认真记下来。</p>
           </div>
-          <span className="daybook-total">共 {anniversaries.length} 个日子</span>
+          <span className="daybook-total">共 {visibleAnniversaries.length} 个日子</span>
         </div>
-        <details className="daybook-add" open={anniversaries.length === 0 ? true : undefined}>
-          <summary><span>＋ 添加日子</span><SelectChevron /></summary>
-        <form className="anniversary-form" onSubmit={submitAnniversary}>
-          <input name="title" placeholder="名称，例如 高考、结婚纪念、生日、春节" required />
-          <div className="anniversary-fields">
-            <input name="date" type="date" required />
+        <details className="daybook-add" open={editingAnniversary || anniversaries.length === 0 ? true : undefined}>
+          <summary><span>{editingAnniversary ? "编辑日子" : "＋ 添加日子"}</span><SelectChevron /></summary>
+        <form className="anniversary-form" key={editingAnniversary?.id || "new-anniversary"} onSubmit={submitAnniversary}>
+          <input name="title" defaultValue={editingAnniversary?.title || ""} placeholder="名称，例如 高考、结婚纪念、生日、春节" onChange={(event) => { if (/发薪|工资|薪水/.test(event.target.value)) setPaydayHolidayAdvance(true); }} required />
+          <div className={`anniversary-fields${anniversaryType === "recurring" ? " recurring" : ""}`}>
+            {anniversaryType === "recurring" ? <label className="anniversary-first-date">首次提醒日期<input name="date" type="date" defaultValue={editingAnniversary?.date || ""} required /><small>从这一天开始，按所选周期重复提醒。</small></label> : <input name="date" type="date" defaultValue={editingAnniversary?.date || ""} aria-label="目标日期" required />}
             <WorkbenchSelect
               name="type"
               value={anniversaryType}
@@ -3557,12 +3578,15 @@ function DailyArrangement({ view = "habits", habits, done, tasks, anniversaries,
                 const nextType = event.target.value;
                 setAnniversaryType(nextType);
                 if (nextType === "countdown") setAnniversaryRepeat("once");
-                else if (anniversaryRepeat === "once") setAnniversaryRepeat("annual");
+                else if (nextType === "recurring") {
+                  setAnniversaryRepeat("monthly");
+                  setAnniversaryCalendarType("solar");
+                } else setAnniversaryRepeat("annual");
               }}
               className="anniversary-type-menu"
               aria-label="选择纪念日类型"
             >{anniversaryTypes.map((type) => <option value={type.id} key={type.id}>{type.label}</option>)}</WorkbenchSelect>
-            <WorkbenchSelect
+            {anniversaryType === "recurring" ? <><input type="hidden" name="calendarType" value="solar" /><span className="anniversary-cycle-calendar">公历周期</span></> : <WorkbenchSelect
               name="calendarType"
               value={anniversaryCalendarType}
               onChange={(event) => {
@@ -3572,34 +3596,40 @@ function DailyArrangement({ view = "habits", habits, done, tasks, anniversaries,
               }}
               className="anniversary-calendar-menu"
               aria-label="选择日历类型"
-            ><option value="solar">公历</option><option value="lunar">农历</option></WorkbenchSelect>
-            <fieldset className="anniversary-repeat-control">
-              <legend>重复周期</legend>
+            ><option value="solar">公历</option><option value="lunar">农历</option></WorkbenchSelect>}
+            {anniversaryType !== "countdown" && <fieldset className="anniversary-repeat-control">
+              <legend>{anniversaryType === "recurring" ? "提醒频率" : "重复周期"}</legend>
               <input type="hidden" name="repeat" value={anniversaryRepeat} />
-              <div className="anniversary-repeat-options" role="radiogroup" aria-label="选择重复周期">
+              <div className={`anniversary-repeat-options${anniversaryType === "recurring" ? " recurring" : ""}`} role="radiogroup" aria-label={anniversaryType === "recurring" ? "选择提醒频率" : "选择重复周期"}>
                 {anniversaryRepeatOptions.map(([value, label]) => <button key={value} type="button" role="radio" aria-checked={anniversaryRepeat === value} onClick={() => setAnniversaryRepeat(value)}>{label}</button>)}
               </div>
-            </fieldset>
+            </fieldset>}
+            {anniversaryType === "recurring" && anniversaryRepeat === "monthly" && <label className="anniversary-payday-option">
+              <input type="hidden" name="holidayAdvance" value="none" />
+              <input type="checkbox" name="holidayAdvance" value="before-workday" checked={paydayHolidayAdvance} onChange={(event) => setPaydayHolidayAdvance(event.target.checked)} />
+              <span>避开节假日</span>
+            </label>}
           </div>
-          {anniversaryType === "countdown" && <label className="daybook-start-date">倒数起始日期<input name="startDate" type="date" defaultValue={todayKey()} onInput={(event) => event.currentTarget.setCustomValidity("")} required /><small>用于计算已过天数和日期进度</small></label>}
+          {anniversaryType === "countdown" && <label className="daybook-start-date">倒数起始日期<input name="startDate" type="date" defaultValue={editingAnniversary?.startDate || todayKey()} onInput={(event) => event.currentTarget.setCustomValidity("")} required /><small>用于计算已过天数和日期进度</small></label>}
           <input type="hidden" name="icon" value={formIcon.id} />
           <details className="daybook-form-icons">
             <summary><span><img src={bundledAssetUrl(formIcon.image)} width="32" height="32" alt="" />日子图标 · {formIcon.label}</span><span>更换 <SelectChevron /></span></summary>
             <AnniversaryIconPicker value={formIcon.id} onChange={setSelectedAnniversaryIcon} />
           </details>
-          <button type="submit">添加纪念日</button>
+          <div className="daybook-form-actions"><button type="submit">{editingAnniversary ? "保存修改" : "添加日子"}</button>{editingAnniversary && <button className="daybook-form-cancel" type="button" onClick={resetAnniversaryForm}>取消</button>}</div>
         </form>
         </details>
         <div className="daybook-filters" role="group" aria-label="筛选纪念日">
           {[{ id: "all", label: "全部日子", icon: "thiings:notebook-223yak" }, ...anniversaryTypes].map((type) => (
-            <button key={type.id} type="button" aria-pressed={anniversaryFilter === type.id} onClick={() => setAnniversaryFilter(type.id)}><img className="daybook-filter-icon" src={bundledAssetUrl(thiingsIconByKey[type.icon])} width="24" height="24" alt="" />{type.label}<span>{anniversaries.filter((item) => type.id === "all" || (item.type || "memory") === type.id).length}</span></button>
+            <button key={type.id} type="button" aria-pressed={anniversaryFilter === type.id} onClick={() => setAnniversaryFilter(type.id)}><img className="daybook-filter-icon" src={bundledAssetUrl(thiingsIconByKey[type.icon])} width="24" height="24" alt="" />{type.label}<span>{visibleAnniversaries.filter((item) => type.id === "all" || (isRecurringAnniversary(item) ? "recurring" : item.type || "memory") === type.id).length}</span></button>
           ))}
         </div>
         <div className="daybook-events">
           {featuredAnniversary && renderAnniversary(featuredAnniversary, true)}
           {upcomingAnniversaries.slice(1).map((item) => renderAnniversary(item))}
-          {upcomingAnniversaries.length === 0 && <p className="daybook-empty">{anniversaries.length === 0 ? "还没有记录，添加一个值得期待的日子吧。" : filteredAnniversaries.length === 0 ? "还没有这类日子，可以在上方添加。" : "暂时没有未到的日子，已过记录收在下方。"}</p>}
+          {upcomingAnniversaries.length === 0 && <p className="daybook-empty">{visibleAnniversaries.length === 0 ? archivedAnniversaries.length === 0 ? "还没有记录，添加一个值得期待的日子吧。" : "暂时没有待到的日子，已归档记录收在下方。" : filteredAnniversaries.length === 0 ? "还没有这类日子，可以在上方添加。" : "暂时没有未到的日子，已过记录收在下方。"}</p>}
           {pastAnniversaries.length > 0 && <details className="daybook-archive"><summary><span>已过日子 <b>{pastAnniversaries.length}</b></span><span className="daybook-archive-toggle">查看记录 <SelectChevron /></span></summary><div className="daybook-events">{pastAnniversaries.map((item) => renderAnniversary(item, false, true))}</div></details>}
+          {archivedAnniversaries.length > 0 && <details className="daybook-archive"><summary><span>已归档节日 <b>{archivedAnniversaries.length}</b></span><span className="daybook-archive-toggle">查看并恢复 <SelectChevron /></span></summary><div className="daybook-events">{archivedAnniversaries.map((item) => renderAnniversary(item, false, true))}</div></details>}
         </div>
 
       </section>
@@ -6399,8 +6429,11 @@ export default function Workbench() {
       writeStorage("subscriptionRecords", cloud.subscriptionRecords);
     }
     if (Array.isArray(cloud.anniversaries)) {
-      setAnniversaries(cloud.anniversaries);
-      writeStorage("anniversaries", cloud.anniversaries);
+      const nextAnniversaries = activeAccountId() === "test-workbench"
+        ? archive2026HolidayRecords(cloud.anniversaries)
+        : withDefaultChineseHolidays(cloud.anniversaries, mergeDeletedIds("anniversaries", cloud));
+      setAnniversaries(nextAnniversaries);
+      writeStorage("anniversaries", nextAnniversaries);
     }
     if (Array.isArray(cloud.lifeGoals)) {
       setLifeGoals(cloud.lifeGoals);
@@ -6592,12 +6625,11 @@ export default function Workbench() {
     setAssetItems(readAssetRecords());
     setSubscriptionRecords(readStorage("subscriptionRecords", []));
     setTravelRecords(readStorage("travelRecords", []));
-    let nextAnniversaries = readStorage("anniversaries", []);
-    if (activeAccountId() !== "test-workbench" && localStorage.getItem(key(defaultChineseHolidaysSeedKey)) !== "true") {
-      nextAnniversaries = withDefaultChineseHolidays(nextAnniversaries);
-      writeStorage("anniversaries", nextAnniversaries);
-      localStorage.setItem(key(defaultChineseHolidaysSeedKey), "true");
-    }
+    const savedAnniversaries = readStorage("anniversaries", []);
+    const nextAnniversaries = activeAccountId() === "test-workbench"
+      ? archive2026HolidayRecords(savedAnniversaries)
+      : withDefaultChineseHolidays(savedAnniversaries, readDeletedIds("anniversaries"));
+    if (nextAnniversaries !== savedAnniversaries) writeStorage("anniversaries", nextAnniversaries);
     setAnniversaries(nextAnniversaries);
     setLifeGoals(readStorage("lifeGoals", []));
     setWaterTarget(readStorage("waterTarget", defaultWaterTarget));
@@ -6671,9 +6703,7 @@ export default function Workbench() {
     };
   }, [consultations, dietRecords, exerciseRecords, done, habits, notes, plans]);
 
-  const recent = [
-    ...consultations.slice(0, 3).map((record) => ({ type: "咨询", title: record.title, time: record.time, page: "consultations" })),
-  ].slice(0, 5);
+  const recentWatched = recentWatchedMedia(watchCheckins, consultations, todayKey());
   const todayPlans = plans.filter((plan) => plan.date === todayKey() && plan.status !== "已完成").slice(0, 3);
 
   useEffect(() => {
@@ -7397,23 +7427,31 @@ export default function Workbench() {
     persist("lifeGoals", next);
   }
 
-  function addAnniversary(event) {
+  function addAnniversary(event, id = null) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
+    const existing = id ? anniversaries.find((item) => item.id === id) : null;
+    if (id && !existing) return false;
     const title = String(data.get("title") || "").trim();
     const date = String(data.get("date") || "");
     const type = String(data.get("type") || "countdown");
-    const calendarType = String(data.get("calendarType") || "solar");
-    const repeat = String(data.get("repeat") || (type === "countdown" ? "once" : "annual"));
+    const repeat = String(data.get("repeat") || (type === "countdown" ? "once" : type === "recurring" ? "monthly" : "annual"));
+    const recurring = type === "recurring" || ["weekly", "monthly", "quarterly"].includes(repeat);
+    const calendarType = recurring ? "solar" : String(data.get("calendarType") || "solar");
     const icon = anniversaryIcon({ type, icon: String(data.get("icon") || "") }).id;
-    const startDate = type === "countdown" ? String(data.get("startDate") || "") : "";
+    const startDate = type === "countdown" && !recurring ? String(data.get("startDate") || "") : "";
+    const holidayAdvance = recurring && repeat === "monthly" && data.getAll("holidayAdvance").includes("before-workday") ? "before-workday" : recurring && repeat === "monthly" && data.has("holidayAdvance") ? "none" : "";
     if (!title || !date) return;
     if (startDate && startDate > date) {
       event.currentTarget.elements.namedItem("startDate").setCustomValidity("起始日期不能晚于目标日期");
       event.currentTarget.reportValidity();
       return false;
     }
-    const next = [stampItem({ id: crypto.randomUUID(), title, date, type, repeat, calendarType, icon, startDate }), ...anniversaries];
+    const nextItem = { ...existing, id: existing?.id || crypto.randomUUID(), title, date, type, repeat, calendarType, icon, startDate };
+    if (holidayAdvance) nextItem.holidayAdvance = holidayAdvance;
+    else delete nextItem.holidayAdvance;
+    const savedItem = stampItem(nextItem);
+    const next = existing ? anniversaries.map((item) => item.id === id ? savedItem : item) : [savedItem, ...anniversaries];
     setAnniversaries(next);
     persist("anniversaries", next);
     event.currentTarget.reset();
@@ -7423,6 +7461,12 @@ export default function Workbench() {
   function updateAnniversaryIcon(id, icon) {
     if (!anniversaryIcons.some((entry) => entry.id === icon)) return;
     const next = anniversaries.map((item) => item.id === id ? stampItem({ ...item, icon }) : item);
+    setAnniversaries(next);
+    persist("anniversaries", next);
+  }
+
+  function restoreAnniversary(id) {
+    const next = anniversaries.map((item) => item.id === id ? stampItem({ ...item, archived: false }) : item);
     setAnniversaries(next);
     persist("anniversaries", next);
   }
@@ -7954,8 +7998,11 @@ export default function Workbench() {
         persist("weightRecords", payload.weightRecords);
       }
       if (Array.isArray(payload.anniversaries)) {
-        setAnniversaries(payload.anniversaries);
-        persist("anniversaries", payload.anniversaries);
+        const nextAnniversaries = activeAccountId() === "test-workbench"
+          ? archive2026HolidayRecords(payload.anniversaries)
+          : withDefaultChineseHolidays(payload.anniversaries, readDeletedIds("anniversaries"));
+        setAnniversaries(nextAnniversaries);
+        persist("anniversaries", nextAnniversaries);
       }
       if (Array.isArray(payload.lifeGoals)) {
         setLifeGoals(payload.lifeGoals);
@@ -8095,7 +8142,6 @@ export default function Workbench() {
     setEditing(null);
   }
 
-  const sortedRecent = [...recent].sort((a, b) => String(b.time || "").localeCompare(String(a.time || "")));
   const recentIdeas = notes.filter((note) => note.type === "idea" || note.tags?.includes("闪念")).slice(0, 3);
   const dateKey = visibleTodayKey(clock);
   const expiringSubscriptions = upcomingSubscriptions(subscriptionRecords, dateKey);
@@ -8233,10 +8279,10 @@ export default function Workbench() {
           {activePage === "today" && (
             <>
               <TodayTimePanel />
+              <DailyQuoteCard />
               {androidApp && <NativeNotificationPanel compact onSettings={() => switchPage("settings")} />}
-              {androidApp && todayTasksPanel}
               <WeatherCard compact clock={clock} phoneApp={androidApp} />
-              {!androidApp && <>{quickRecorder}<DailyQuoteCard /></>}
+              {!androidApp && quickRecorder}
               <section className="panel quick-note-panel" aria-label="随手记想法">
                 <div className="panel-head"><h2>随手记想法</h2><button className="chip-button" type="button" onClick={() => switchPage("notes")}>全部笔记 · {notes.length}</button></div>
                 <form className="quick-note-bar" onSubmit={addQuickNote}>
@@ -8259,7 +8305,6 @@ export default function Workbench() {
                   <small>饮食与饮水记录</small>
                 </div>
               </section>
-              {!androidApp && todayTasksPanel}
               <section className="panel today-subscriptions">
                 <div className="panel-head"><div><h2>订阅与话费提醒</h2><p>未来 30 天到期或需充值</p></div><button className="chip-button" type="button" onClick={() => { setAssetSection("subscriptions"); switchPage("assets"); }}>管理订阅</button></div>
                 {expiringSubscriptions.length === 0 ? <p className="empty">未来 30 天暂无到期订阅或需充值的话费。</p> : <div className="subscription-expiry-list">{expiringSubscriptions.map((item) => <button className="subscription-expiry-row" type="button" key={item.id} onClick={() => { setAssetSection("subscriptions"); switchPage("assets"); }}><AssetIcon name={item.icon || "thiings-subscribe:credit-card"} size={36} /><span><strong>{item.title}</strong><small>{item.endDate} {item.purchaseType === "手机话费" ? "扣费前充值" : "到期"}{item.billingCycle ? ` · ${item.billingCycle}` : ""}</small></span><b className={item.daysRemaining <= 7 ? "urgent" : ""}>{item.purchaseType === "手机话费" && item.daysRemaining <= 0 ? "需充值" : item.daysRemaining === 0 ? "今天到期" : `剩 ${item.daysRemaining} 天`}</b></button>)}</div>}
@@ -8270,15 +8315,15 @@ export default function Workbench() {
                 <StatButton label="饮食记录" value={`${stats.dietToday} 条`} onClick={() => switchPage("diet")} />
                 <StatButton label="观影记录" value={`${stats.consultations} 条`} onClick={() => switchPage("consultations")} />
               </section>
+              {todayTasksPanel}
               <MarketBoard compact onAssetsChange={syncAssetsToCloud} />
-              {androidApp && <DailyQuoteCard />}
               <section className="panel">
-                <div className="panel-head"><h2>最近整理</h2><span className="tag">最新</span></div>
+                <div className="panel-head"><h2>最近观看</h2><span className="tag">近三部</span></div>
                 <div className="timeline">
-                  {sortedRecent.length === 0 && <p className="empty">还没有动态，先添加一条记录或咨询。</p>}
-                  {sortedRecent.map((record) => (
-                    <button className="timeline-row" type="button" key={`${record.type}-${record.title}-${record.time}`} onClick={() => switchPage(record.page)}>
-                      <span>{record.type}</span><strong>{record.page === "consultations" ? mediaTitle(record) : record.title}</strong><small>{record.time}</small>
+                  {recentWatched.length === 0 && <p className="empty">还没有观看记录，记录剧集或电影后会显示在这里。</p>}
+                  {recentWatched.map((record) => (
+                    <button className="timeline-row" type="button" key={record.id} onClick={() => switchPage("consultations")}>
+                      <span>{record.type}</span><strong>{record.title}</strong><small>{record.date}</small>
                     </button>
                   ))}
                 </div>
@@ -8324,7 +8369,9 @@ export default function Workbench() {
               onToggleTask={togglePlan}
               onDeleteTask={deletePlan}
               onAddAnniversary={addAnniversary}
+              onSaveAnniversary={addAnniversary}
               onDeleteAnniversary={deleteAnniversary}
+              onRestoreAnniversary={restoreAnniversary}
               onUpdateAnniversaryIcon={updateAnniversaryIcon}
             />
           )}

@@ -576,6 +576,18 @@ textarea { resize: vertical; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.anniversary-payday-option {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  justify-self: start;
+  gap: 7px;
+  padding: 4px 0;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 750;
+}
+.anniversary-payday-option input { width: 16px; height: 16px; margin: 0; accent-color: var(--theme-main); }
 .anniversary-sections { display: grid; gap: 12px; }
 .anniversary-section { display: grid; gap: 10px; padding: 12px; border: 1px solid color-mix(in srgb, var(--theme-main) 16%, var(--line)); border-radius: 14px; background: linear-gradient(180deg, rgba(255, 255, 255, 0.92), color-mix(in srgb, var(--theme-soft) 52%, #fff)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72); }
 .anniversary-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -8016,7 +8028,7 @@ textarea::placeholder {
 .ios18-shell .water-target-form button,
 .ios18-shell .asset-submit,
 .ios18-shell .task-form button,
-.ios18-shell .anniversary-form button {
+.ios18-shell .anniversary-form .daybook-form-actions > button[type="submit"] {
   color: #f4f7fb !important;
   background: var(--ios-blue) !important;
   box-shadow: 0 6px 14px rgba(23, 105, 209, 0.22) !important;
@@ -9410,8 +9422,9 @@ body:has(.ios18-shell.pony-theme-moon) { --select-accent: #496b82; --select-acce
 .daybook-metrics small { font-size: 12px; font-weight: 500; }
 .daybook-metrics span { color: var(--daybook-muted); font-size: 11px; }
 .daybook-entry-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 30px; color: var(--daybook-muted); font-size: 11px; }
-.ios18-shell .daybook-delete { min-width: 44px; min-height: 30px; padding: 4px; border: 0; border-radius: 8px; color: var(--daybook-muted); background: transparent; font-size: 11px; }
-.ios18-shell .daybook-delete:hover, .ios18-shell .daybook-icon:hover { background: var(--ios-blue-soft); }
+.daybook-entry-controls { display: flex; align-items: center; gap: 4px; }
+.ios18-shell .daybook-entry-controls button { min-width: 44px; min-height: 30px; padding: 4px; border: 0; border-radius: 8px; color: var(--daybook-muted); background: transparent; font-size: 11px; }
+.ios18-shell .daybook-entry-controls button:hover, .ios18-shell .daybook-icon:hover { background: var(--ios-blue-soft); }
 .ios18-shell .daybook-past .daybook-number { border-radius: 12px; background: transparent; }
 .ios18-shell .daybook-past .daybook-number .daybook-past-label { max-width: 86px; font-size: 14px; text-align: right; line-height: 1.5; letter-spacing: 0; }
 .daybook-archive { margin-top: 4px; }
@@ -9449,12 +9462,18 @@ body:has(.ios18-shell.pony-theme-moon) { --select-accent: #496b82; --select-acce
 .daybook-start-date small { color: var(--daybook-muted); font-size: 11px; }
 .ios18-shell .daybook-board .anniversary-form input:not([type="hidden"]), .ios18-shell .daybook-board .ui-select-trigger { color: var(--daybook-ink) !important; border-color: var(--daybook-line) !important; background: var(--ios-panel-muted) !important; color-scheme: light; }
 .ios18-shell .daybook-board .anniversary-form input::placeholder { color: var(--daybook-muted) !important; opacity: 1; }
-.ios18-shell .daybook-board .anniversary-form > button { color: #fff !important; background: var(--daybook-accent) !important; border: 0; }
+.ios18-shell .daybook-board .anniversary-form .daybook-form-actions > button[type="submit"] { color: #fff !important; background: var(--daybook-accent) !important; border: 0; }
+.ios18-shell .daybook-board .anniversary-form .daybook-form-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.ios18-shell .daybook-board .anniversary-form .daybook-form-actions .daybook-form-cancel { padding: 0 16px; border: 1px solid var(--daybook-line); color: var(--daybook-muted) !important; background: transparent !important; box-shadow: none !important; }
 .ios18-shell .daybook-board .anniversary-form .daybook-icon-options button { color: var(--daybook-ink) !important; background: var(--ios-panel-muted) !important; box-shadow: none !important; }
 .ios18-shell .daybook-board .anniversary-form .daybook-icon-options button[aria-pressed="true"] { color: var(--daybook-ink) !important; background: var(--ios-blue-soft) !important; box-shadow: inset 0 0 0 1px var(--daybook-accent) !important; }
 .ios18-shell .daybook-board .anniversary-form .daybook-icon-options button:hover { background: var(--ios-blue-soft) !important; }
 .ios18-shell .daybook-board .anniversary-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .ios18-shell .daybook-board .anniversary-fields .anniversary-type-menu { grid-column: auto; }
+.ios18-shell .daybook-board .anniversary-fields.recurring { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ios18-shell .daybook-board .anniversary-first-date { display: grid; grid-column: 1 / -1; gap: 7px; color: var(--daybook-ink); font-size: 13px; }
+.ios18-shell .daybook-board .anniversary-first-date small { color: var(--daybook-muted); font-size: 11px; }
+.ios18-shell .daybook-board .anniversary-cycle-calendar { display: flex; align-items: center; min-height: 48px; padding-inline: 14px; border: 1px solid var(--daybook-line); border-radius: 14px; color: var(--daybook-muted); background: var(--ios-panel-muted); font-size: 13px; }
 .ios18-shell .daybook-board .anniversary-repeat-control {
   display: grid;
   grid-column: 1 / -1;
@@ -9471,6 +9490,7 @@ body:has(.ios18-shell.pony-theme-moon) { --select-accent: #496b82; --select-acce
   font-weight: 600;
 }
 .anniversary-repeat-options { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.ios18-shell .anniversary-fields.recurring .anniversary-repeat-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .ios18-shell .anniversary-repeat-options button {
   min-width: 0;
   min-height: 44px;

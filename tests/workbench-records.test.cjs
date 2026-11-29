@@ -46,6 +46,20 @@ test('every editable record category writes its own existing collection in one b
   assert.ok(Object.values(reversed.collections).every((items) => items.length === 0));
 });
 
+test('quick records accept and preserve recurring anniversary frequency', () => {
+  const result = plan([draft('anniversary', { title: '发薪日', date: '2026-11-30', type: 'recurring', repeat: 'monthly', holidayAdvance: 'before-workday' })]);
+  assert.equal(result.collections.anniversaries[0].type, 'recurring');
+  assert.equal(result.collections.anniversaries[0].repeat, 'monthly');
+  assert.equal(result.collections.anniversaries[0].holidayAdvance, 'before-workday');
+
+  const salary = normalize([draft('anniversary', { title: '发薪日', date: '2026-12-05', type: 'recurring', repeat: 'monthly', holidayAdvance: 'before-workday' })]);
+  assert.equal(salary.records[0].value.holidayAdvance, 'before-workday');
+
+  const normalized = normalize([draft('anniversary', { title: '季度房租', date: '2026-12-01', type: 'recurring', repeat: 'quarterly' })]);
+  assert.equal(normalized.records[0].value.type, 'recurring');
+  assert.equal(normalized.records[0].value.repeat, 'quarterly');
+});
+
 test('model fields are whitelisted, evidence is required, and invalid commands produce no write', () => {
   const clean = normalize([draft('water', { amount: 250, id: 'injected-id', date: '2026-11-04', unknown: 'secret' })]);
   assert.deepEqual(clean.records[0].value, { amount: 250, date: '2026-11-04', time: '' });

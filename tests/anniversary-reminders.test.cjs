@@ -1,11 +1,48 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
+test('seeded 2026 holiday records archive without changing restored or personal dates', async () => {
+  const { archive2026HolidayRecords, isAnniversaryArchived } = await import('../lib/anniversary-archive.js');
+  const restored = { id: 'holiday-2026-labor-day', archived: false };
+  const records = [{ id: 'holiday-2026-new-year' }, restored, { id: 'my-festival', title: '家庭节日' }];
+  const archived = archive2026HolidayRecords(records);
+  assert.equal(archived[0].archived, true);
+  assert.equal(isAnniversaryArchived(archived[0]), true);
+  assert.equal(isAnniversaryArchived(restored), false);
+  assert.equal(isAnniversaryArchived(archived[2]), false);
+  assert.strictEqual(archive2026HolidayRecords(archived), archived);
+});
+
+test('default Chinese holidays include visible 2027 records and preserve archive and deletion state', async () => {
+  const { withDefaultChineseHolidays } = await import('../lib/china-holidays.js');
+  const records = withDefaultChineseHolidays([{ id: 'personal-date', title: '个人日子' }]);
+  const holidays2026 = records.filter(item => item.id.startsWith('holiday-2026-'));
+  const holidays2027 = records.filter(item => item.id.startsWith('holiday-2027-'));
+  assert.equal(holidays2026.length, 7);
+  assert.ok(holidays2026.every(item => item.archived === true));
+  assert.equal(holidays2027.length, 7);
+  assert.ok(holidays2027.every(item => item.archived !== true));
+  assert.deepEqual(holidays2027.map(({ id, date }) => [id, date]), [
+    ['holiday-2027-new-year', '2027-01-01'],
+    ['holiday-2027-spring-festival', '2027-02-05'],
+    ['holiday-2027-qingming', '2027-04-03'],
+    ['holiday-2027-labor-day', '2027-05-01'],
+    ['holiday-2027-dragon-boat', '2027-06-09'],
+    ['holiday-2027-mid-autumn', '2027-09-15'],
+    ['holiday-2027-national-day', '2027-10-01'],
+  ]);
+  assert.equal(records.some(item => item.id === 'personal-date'), true);
+  assert.equal(withDefaultChineseHolidays([], ['holiday-2027-new-year']).some(item => item.id === 'holiday-2027-new-year'), false);
+  assert.equal(withDefaultChineseHolidays([{ id: 'holiday-2026-labor-day', archived: false }]).find(item => item.id === 'holiday-2026-labor-day').archived, false);
+});
+
 test('solar anniversaries repeat across year boundaries while countdowns and dated holidays stay fixed', async () => {
-  const { anniversaryDates } = await import('../lib/anniversary-dates.js');
-  assert.deepEqual(anniversaryDates({ date: '2000-01-01', type: 'birthday' }, '2026-12-31'), ['2026-01-01', '2027-01-01', '2028-01-01']);
+  const { anniversaryDates, isOfficialHolidayRecord } = await import('../lib/anniversary-dates.js');
+  assert.deepEqual(anniversaryDates({ date: '2000-01-01', type: 'birthday' }, '2026-12-31'), ['2027-01-01', '2028-01-01', '2029-01-01']);
   assert.deepEqual(anniversaryDates({ date: '2026-12-01', type: 'countdown' }, '2027-01-01'), ['2026-12-01']);
   assert.deepEqual(anniversaryDates({ id: 'holiday-2026-x', date: '2026-12-01' }, '2027-01-01'), ['2026-12-01']);
+  assert.equal(isOfficialHolidayRecord({ id: 'holiday-2027-new-year' }), true);
+  assert.equal(isOfficialHolidayRecord({ id: 'my-festival', type: 'festival' }), false);
   for (const date of ['bad', '2026-02-30', '2026-13-01']) assert.deepEqual(anniversaryDates({ date }, '2026-11-26'), []);
 });
 
@@ -14,12 +51,56 @@ test('recurring anniversaries support weekly, monthly and quarterly cycles', asy
   assert.deepEqual(anniversaryDates({ date: '2026-11-02', repeat: 'weekly' }, '2026-11-04'), ['2026-11-09', '2026-11-16', '2026-11-23']);
   assert.deepEqual(anniversaryDates({ date: '2026-01-31', repeat: 'monthly' }, '2026-02-01'), ['2026-02-28', '2026-03-31', '2026-04-30']);
   assert.deepEqual(anniversaryDates({ date: '2026-01-15', repeat: 'quarterly' }, '2026-02-01'), ['2026-04-15', '2026-07-15', '2026-10-15']);
+  assert.deepEqual(anniversaryDates({ type: 'recurring', date: '2026-11-02' }, '2026-11-02'), ['2026-11-02', '2026-12-02', '2027-01-02']);
+  assert.deepEqual(anniversaryDates({ type: 'recurring', repeat: 'monthly', date: '2026-11-01' }, '2026-11-02'), ['2026-12-01', '2027-01-01', '2027-02-01']);
+  assert.deepEqual(anniversaryDates({ type: 'recurring', repeat: 'quarterly', date: '2026-01-15' }, '2026-04-15'), ['2026-04-15', '2026-07-15', '2026-10-15']);
+});
+
+test('payday reminders advance from known holidays and weekends', async () => {
+  const { anniversaryDates, isPaydayAnniversary } = await import('../lib/anniversary-dates.js');
+  assert.equal(isPaydayAnniversary({ title: '工资', repeat: 'monthly' }), true);
+  assert.deepEqual(anniversaryDates({ title: '发薪日', type: 'recurring', repeat: 'monthly', date: '2026-04-05' }, '2026-04-01'), ['2026-04-03', '2026-04-30', '2026-06-05']);
+  assert.deepEqual(anniversaryDates({ title: '发薪日', type: 'recurring', repeat: 'monthly', date: '2026-11-05' }, '2026-11-06'), ['2026-12-04', '2027-01-05', '2027-02-04']);
+  assert.deepEqual(anniversaryDates({ title: '工资', type: 'recurring', repeat: 'monthly', date: '2026-07-05' }, '2026-07-01'), ['2026-07-03', '2026-08-05', '2026-09-04']);
+  assert.deepEqual(anniversaryDates({ title: '每月提醒', type: 'recurring', repeat: 'monthly', date: '2026-04-05' }, '2026-04-01'), ['2026-04-05', '2026-05-05', '2026-06-05']);
+  assert.deepEqual(anniversaryDates({ title: '每月提醒', type: 'recurring', repeat: 'monthly', holidayAdvance: 'before-workday', date: '2026-04-05' }, '2026-04-01'), ['2026-04-03', '2026-04-30', '2026-06-05']);
+  assert.deepEqual(anniversaryDates({ title: '工资', type: 'recurring', repeat: 'monthly', holidayAdvance: 'none', date: '2026-04-05' }, '2026-04-01'), ['2026-04-05', '2026-05-05', '2026-06-05']);
+});
+
+test('workday adjustment honors makeup workdays supplied by a yearly calendar', async () => {
+  const { adjustToPreviousWorkday, isChinaWorkday } = await import('../lib/china-workdays.js');
+  const calendar = { holidayDates: new Set(['2026-05-01', '2026-05-02', '2026-05-03', '2026-05-04', '2026-05-05']), makeupWorkdays: new Set(['2026-05-09']) };
+  assert.equal(isChinaWorkday('2026-05-09', calendar), true);
+  assert.equal(adjustToPreviousWorkday('2026-05-09', calendar), '2026-05-09');
+  assert.equal(adjustToPreviousWorkday('2026-05-05', calendar), '2026-04-30');
+});
+
+test('built-in 2026 and 2027 calendars include official holidays and makeup workdays', async () => {
+  const { chinaWorkdayCalendar, isChinaWorkday } = await import('../lib/china-workdays.js');
+  const calendar2026 = chinaWorkdayCalendar(2026);
+  const calendar2027 = chinaWorkdayCalendar(2027);
+  assert.deepEqual([...calendar2026.makeupWorkdays].sort(), ['2026-01-04', '2026-02-14', '2026-02-28', '2026-05-09', '2026-09-20', '2026-10-10']);
+  assert.deepEqual([...calendar2027.makeupWorkdays].sort(), ['2027-01-31', '2027-02-14', '2027-05-08', '2027-09-26', '2027-10-09']);
+  for (const date of ['2026-10-01', '2026-10-07', '2027-01-01', '2027-02-05', '2027-02-13', '2027-04-03', '2027-05-05', '2027-06-09', '2027-09-15', '2027-10-07']) {
+    assert.equal(isChinaWorkday(date), false, `${date} should be a holiday`);
+  }
+  for (const date of [...calendar2026.makeupWorkdays, ...calendar2027.makeupWorkdays]) {
+    assert.equal(isChinaWorkday(date), true, `${date} should be a makeup workday`);
+  }
+});
+
+test('payday reminders advance before 2027 public holidays but respect makeup workdays', async () => {
+  const { anniversaryDates } = await import('../lib/anniversary-dates.js');
+  const payday = { title: '发薪日', type: 'recurring', repeat: 'monthly', holidayAdvance: 'before-workday', date: '2027-02-05' };
+  assert.deepEqual(anniversaryDates(payday, '2027-02-01'), ['2027-02-04', '2027-03-05', '2027-04-02']);
+  const makeupSaturday = { ...payday, date: '2027-05-08' };
+  assert.deepEqual(anniversaryDates(makeupSaturday, '2027-05-01'), ['2027-05-08', '2027-06-08', '2027-07-08']);
 });
 
 test('lunar birthdays use actual Chinese calendar dates, including the lunar year crossing January', async () => {
   const { anniversaryDates, beijingDateKey } = await import('../lib/anniversary-dates.js');
-  assert.equal(anniversaryDates({ date: '2000-01-01', calendarType: 'lunar' }, '2026-01-01')[1], '2026-02-17');
-  assert.equal(anniversaryDates({ date: '2000-08-15', calendarType: 'lunar' }, '2026-11-26')[0], '2026-09-25');
+  assert.equal(anniversaryDates({ date: '2000-01-01', calendarType: 'lunar' }, '2026-01-01')[0], '2026-02-17');
+  assert.equal(anniversaryDates({ date: '2000-08-15', calendarType: 'lunar' }, '2026-11-26')[0], '2027-09-15');
   assert.equal(beijingDateKey(Date.parse('2026-11-25T16:01Z')), '2026-11-26');
 });
 
@@ -34,7 +115,7 @@ test('all four reminder types have stable IDs, Beijing times and no private note
       { id: 'same', tmdbId: 42, title: '去重', nextAirDate: '2026-11-27', updateEpisodes: '8' },
       { id: 'stopped', title: '不提醒', status: '暂停/弃剧', nextAirDate: '2026-11-27' },
     ],
-    anniversaries: [{ id: 'birthday', title: '生日', date: '2000-11-27', type: 'birthday', note: 'private' }],
+    anniversaries: [{ id: 'birthday', title: '生日', date: '2000-11-27', type: 'birthday', note: 'private' }, { id: 'holiday', title: '已归档节日', date: '2026-12-01', type: 'countdown', archived: true }],
     subscriptionRecords: [{ id: 'sub', title: '订阅', endDate: '2026-11-29', purchaseType: '订阅会员' }, { id: 'permanent', title: '永久', endDate: '2026-11-29', purchaseType: '永久会员' }],
   };
   const schedule = nativeReminderSchedule(source, now);
@@ -45,6 +126,7 @@ test('all four reminder types have stable IDs, Beijing times and no private note
   assert.equal(schedule.filter(item => item.id.startsWith('watch:tmdb-tv-42')).length, 1);
   assert.match(schedule.find(item => item.id.startsWith('watch:tmdb-tv-42')).title, /7、8/);
   assert.equal(schedule.find(item => item.id === 'anniversary:birthday:2026-11-27:1').at, Date.parse('2026-11-26T09:00:00+08:00'));
+  assert.equal(schedule.some(item => item.id.startsWith('anniversary:holiday:')), false);
   assert.equal(schedule.find(item => item.id === 'subscription:sub:2026-11-29:3').at, Date.parse('2026-11-26T09:00:00+08:00'));
   assert.equal(JSON.stringify(schedule).includes('private'), false);
   assert.equal(JSON.stringify(schedule).includes('不提醒'), false);
@@ -64,10 +146,24 @@ test('reminders omit records over a day late and calculate phone recharge estima
   assert.match(schedule[0].title, /按当前余额估算/);
 });
 
+test('periodic anniversary reminders are scheduled before and on their next occurrence', async () => {
+  const { nativeReminderSchedule } = await import('../lib/native-reminders.js');
+  const schedule = nativeReminderSchedule({ anniversaries: [{ id: 'periodic', title: '周期提醒', type: 'recurring', repeat: 'monthly', date: '2026-11-29' }] }, Date.parse('2026-11-28T08:00:00+08:00'));
+  assert.equal(schedule.find(item => item.id === 'anniversary:periodic:2026-11-29:1').at, Date.parse('2026-11-28T09:00:00+08:00'));
+  assert.equal(schedule.find(item => item.id === 'anniversary:periodic:2026-11-29:0').at, Date.parse('2026-11-29T09:00:00+08:00'));
+});
+
+test('payday notifications use the adjusted workday', async () => {
+  const { nativeReminderSchedule } = await import('../lib/native-reminders.js');
+  const schedule = nativeReminderSchedule({ anniversaries: [{ id: 'payday', title: '发薪日', type: 'recurring', repeat: 'monthly', date: '2026-11-05' }] }, Date.parse('2026-11-01T08:00:00+08:00'));
+  assert.equal(schedule.find(item => item.id === 'anniversary:payday:2026-12-04:0').at, Date.parse('2026-12-04T09:00:00+08:00'));
+});
+
 test('anniversary card snapshot shares target dates but not original years or private notes', async () => {
   const { widgetSnapshot } = await import('../lib/native-widgets.js');
-  const snapshot = widgetSnapshot([], [], 2000, '2026-11-26', [], [], {}, [{ id: 'ann', title: '纪念日', date: '2000-11-27', note: 'private' }]);
+  const snapshot = widgetSnapshot([], [], 2000, '2026-11-26', [], [], {}, [{ id: 'ann', title: '纪念日', date: '2000-11-27', note: 'private' }, { id: 'archived', title: '已归档节日', date: '2026-12-01', archived: true }]);
   assert.equal(snapshot.anniversaryDetails[0].dates[0], '2026-11-27');
+  assert.equal(snapshot.anniversaryDetails.some(item => item.id === 'archived'), false);
   assert.equal(snapshot.anniversaryDetails[0].annual, true);
   assert.match(snapshot.anniversaryDetails[0].icon, /^\/assets-icons\/thiings\/.+\.webp$/);
   assert.ok(snapshot.anniversaryDetails[0].hints.today);
