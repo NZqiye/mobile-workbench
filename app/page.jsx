@@ -15,6 +15,7 @@ import AppUpdatePanel from "./components/app-update-panel";
 import WatchEpisodeList from "./components/watch-episode-list";
 import WhaleCompanion from "./components/whale-companion";
 import MobileNavigation from "./components/mobile-navigation";
+import BookShelf from "./components/book-shelf";
 import { bundledAssetUrl } from "../lib/bundled-assets";
 import NativeNotificationPanel from "./components/native-notification-panel";
 import { nativeReminderTasks, nativeReminderSchedule } from "../lib/native-reminders";
@@ -173,6 +174,7 @@ const pages = [
   { id: "assets", name: "资产记录", icon: "diamond" },
   { id: "exercise", name: "运动记录", icon: "exercise" },
   { id: "life", name: "星光计划", icon: "life" },
+  { id: "bookShelf", name: "七夜书屋", icon: "books" },
   { id: "settings", name: "设置", icon: "settings" },
 ];
 const pageNames = Object.fromEntries(pages.map((page) => [page.id, page.name]));
@@ -190,6 +192,7 @@ const pageDescriptions = {
   exercise: "记录跑步、球类训练与每日对战战绩",
   settings: "账号、通知与数据备份",
   record: "语音或文字录入，自动整理到对应栏目",
+  bookShelf: "收好想读与正在读的书，随时接着上次的章节",
 };
 const defaultPetSupplies = { bone: 0, water: 0, toy: 0, stick: 0, gift: 0, cat: 0, happiness: 0 };
 const petSupplyItems = [
@@ -302,7 +305,7 @@ const marketSymbolNames = {
   sh603629: "利通电子",
   sh688507: "索辰科技",
 };
-const syncedCollections = ["notes", "plans", "consultations", "dietRecords", "anniversaries", "habits", "fundPortfolio", "indexTrackerItems", "watchCheckins", "assetRecords", "subscriptionRecords", "travelRecords", "exerciseRecords", "weightRecords", "lifeGoals"];
+const syncedCollections = ["notes", "plans", "consultations", "dietRecords", "anniversaries", "habits", "fundPortfolio", "indexTrackerItems", "watchCheckins", "assetRecords", "subscriptionRecords", "travelRecords", "exerciseRecords", "weightRecords", "lifeGoals", "bookShelf"];
 const marketCacheVersion = 5;
 const fundCacheVersion = 2;
 const indexTrackerCacheVersion = 2;
@@ -660,6 +663,7 @@ const crewImgById = {
   diamond: "/crew/franky.png",
   settings: "/crew/jinbe.png",
   exercise: "/crew/zoro.png",
+  books: "/crew/ace-transparent.png",
 };
 
 function CrewNavIcon({ name }) {
@@ -1096,6 +1100,7 @@ function mergeCloudWithLocal(cloud) {
       ? archive2026HolidayRecords(mergedAnniversaries)
       : withDefaultChineseHolidays(mergedAnniversaries, mergeDeletedIds("anniversaries", cloud)),
     lifeGoals: mergeSyncedItems("lifeGoals", readStorage("lifeGoals", []), cloud.lifeGoals, cloud),
+    bookShelf: mergeSyncedItems("bookShelf", readStorage("bookShelf", []), cloud.bookShelf, cloud),
     waterTarget: cloud.waterTarget != null && Number.isFinite(Number(cloud.waterTarget))
       ? Number(cloud.waterTarget)
       : Number(readStorage("waterTarget", defaultWaterTarget)) || defaultWaterTarget,
@@ -6267,6 +6272,7 @@ export default function Workbench() {
   const [quickSaved, setQuickSaved] = useState(null);
   const [anniversaries, setAnniversaries] = useState([]);
   const [lifeGoals, setLifeGoals] = useState([]);
+  const [bookShelf, setBookShelf] = useState([]);
   const [waterTarget, setWaterTarget] = useState(defaultWaterTarget);
   const [habits, setHabits] = useState([]);
   const [done, setDone] = useState({});
@@ -6439,6 +6445,10 @@ export default function Workbench() {
       setLifeGoals(cloud.lifeGoals);
       writeStorage("lifeGoals", cloud.lifeGoals);
     }
+    if (Array.isArray(cloud.bookShelf)) {
+      setBookShelf(cloud.bookShelf);
+      writeStorage("bookShelf", cloud.bookShelf);
+    }
     if (cloud.waterTarget != null && Number.isFinite(Number(cloud.waterTarget))) {
       setWaterTarget(Number(cloud.waterTarget));
       writeStorage("waterTarget", Number(cloud.waterTarget));
@@ -6514,6 +6524,7 @@ export default function Workbench() {
         saveCloudItem(nextSession, "watchCheckins", merged.watchCheckins),
         saveCloudItem(nextSession, "anniversaries", merged.anniversaries),
         saveCloudItem(nextSession, "lifeGoals", merged.lifeGoals),
+        saveCloudItem(nextSession, "bookShelf", merged.bookShelf),
         saveCloudItem(nextSession, "waterTarget", merged.waterTarget),
         saveCloudItem(nextSession, "habits", merged.habits),
         saveCloudItem(nextSession, "deletedHabitIds", merged.deletedHabitIds),
@@ -6553,6 +6564,7 @@ export default function Workbench() {
         saveCloudItem(nextSession, "watchCheckins", merged.watchCheckins),
         saveCloudItem(nextSession, "anniversaries", merged.anniversaries),
         saveCloudItem(nextSession, "lifeGoals", merged.lifeGoals),
+        saveCloudItem(nextSession, "bookShelf", merged.bookShelf),
         saveCloudItem(nextSession, "waterTarget", merged.waterTarget),
         saveCloudItem(nextSession, "habits", merged.habits),
         saveCloudItem(nextSession, "deletedHabitIds", merged.deletedHabitIds),
@@ -6632,6 +6644,7 @@ export default function Workbench() {
     if (nextAnniversaries !== savedAnniversaries) writeStorage("anniversaries", nextAnniversaries);
     setAnniversaries(nextAnniversaries);
     setLifeGoals(readStorage("lifeGoals", []));
+    setBookShelf(readStorage("bookShelf", []));
     setWaterTarget(readStorage("waterTarget", defaultWaterTarget));
     setHabits(readStorage("habits", readStorage("checkins", [])));
     setDone(readStorage(`done:${todayKey()}`, {}));
@@ -7494,6 +7507,16 @@ export default function Workbench() {
     persist("plans", next);
   }
 
+  function saveBookShelf(next) {
+    setBookShelf(next);
+    persist("bookShelf", next);
+  }
+
+  function deleteBookFromShelf(id) {
+    markDeleted("bookShelf", id);
+    saveBookShelf(bookShelf.filter((book) => book.id !== id));
+  }
+
   function saveNote(note) {
     const existing = notes.some((item) => item.id === note.id);
     const next = existing
@@ -7855,6 +7878,9 @@ export default function Workbench() {
       "## 运动记录",
       ...exerciseRecords.map((item) => `- ${item.date} ${item.time} ${item.label} ${item.duration}分钟 ${item.calories}kcal`),
       "",
+      "## 七夜书屋",
+      ...bookShelf.map((item) => `- ${item.title}${item.author ? ` · ${item.author}` : ""} · ${item.status || "想读"} · 第 ${Number(item.currentChapter || 0)} 章${Number(item.totalChapters) > 0 ? ` / 共 ${Number(item.totalChapters)} 章` : ""}`),
+      "",
       "## 订阅记录",
       ...subscriptionRecords.map((item) => `- ${item.title} ¥${item.price} · ${item.purchaseType}${item.billingCycle ? ` · ${item.billingCycle}` : ""} · 购买日期 ${item.purchaseDate}${item.endDate ? ` · 结束日期 ${item.endDate}` : ""}${item.usageNote ? ` · 使用说明：${item.usageNote}` : ""}`),
       "",
@@ -7879,6 +7905,7 @@ export default function Workbench() {
       weightRecords,
       anniversaries,
       lifeGoals,
+      bookShelf,
       waterTarget,
       habits,
       deletedHabitIds: readStorage("deletedHabitIds", []),
@@ -8008,6 +8035,7 @@ export default function Workbench() {
         setLifeGoals(payload.lifeGoals);
         persist("lifeGoals", payload.lifeGoals);
       }
+      if (Array.isArray(payload.bookShelf)) saveBookShelf(payload.bookShelf);
       if (Number(payload.waterTarget)) {
         setWaterTarget(Number(payload.waterTarget));
         persist("waterTarget", Number(payload.waterTarget));
@@ -8156,6 +8184,7 @@ export default function Workbench() {
     { id: "assets", name: "资产记录", icon: "diamond", badge: "资产", summary: `¥${(assetItems || []).filter((item) => item.status === "服役中").reduce((s, i) => s + (Number(i.price) || 0), 0).toLocaleString()}` },
     { id: "exercise", name: "运动记录", icon: "exercise", badge: "运动", summary: `${exerciseRecords.filter((item) => item.date === todayKey()).length} 条` },
     { id: "life", name: "星光计划", icon: "life", badge: "目标", summary: `${lifeGoals.length} 个目标` },
+    { id: "bookShelf", name: "七夜书屋", icon: "books", badge: "书架", summary: `${bookShelf.length} 本藏书` },
     { id: "settings", name: "数据设置", icon: "settings", badge: "备份", summary: session ? "云同步在线" : "本地模式" },
   ];
   const quickRecorder = <VoiceQuickRecord session={session} onPrepare={prepareQuickRecords} onSave={saveQuickRecords} onUndo={undoQuickRecords} onOpen={openQuickRecord} onSettings={() => switchPage("settings")} saved={quickSaved} onSaved={setQuickSaved} />;
@@ -8194,7 +8223,7 @@ export default function Workbench() {
               </button>
             ))}
             <span className="nav-section-label">记录</span>
-            {pages.filter((page) => ["notes", "diet", "assets", "exercise", "life"].includes(page.id)).map((page) => (
+            {pages.filter((page) => ["notes", "diet", "assets", "exercise", "life", "bookShelf"].includes(page.id)).map((page) => (
               <button className={`nav-item ${activePage === page.id ? "active" : ""}`} aria-current={activePage === page.id ? "page" : undefined} type="button" key={page.id} onClick={() => switchPage(page.id)}>
                 <span className="nav-symbol"><CrewNavIcon name={page.icon} /></span>
                 <small>{page.name}</small>
@@ -8212,7 +8241,7 @@ export default function Workbench() {
         <section className="work-area">
           {activePage !== "today" && (
             <>
-              <div className="day-line"><span>📅</span><strong>{dateKey}（今天）</strong></div>
+              {activePage !== "bookShelf" && <div className="day-line"><span>📅</span><strong>{dateKey}（今天）</strong></div>}
 
               <header className="module-head">
                 <div className="module-title-row">
@@ -8256,7 +8285,7 @@ export default function Workbench() {
                       <button key={tab.id} className={exerciseView === tab.id ? "active" : ""} type="button" aria-pressed={exerciseView === tab.id} onClick={() => setExerciseView(tab.id)}>{tab.label}</button>
                     ))}
                   </div>
-                ) : ["notes", "assets", "settings", "record"].includes(activePage) ? null : (
+                ) : ["notes", "assets", "settings", "record", "bookShelf"].includes(activePage) ? null : (
                   <div className="module-tabs" aria-label="内容切换">
                     <button className="active" type="button">{activePage === "life" ? "目标清单" : "今日内容"}</button>
                   </div>
@@ -8354,6 +8383,8 @@ export default function Workbench() {
               {editing?.kind !== "note" && noteEditor}
             </>
           )}
+
+          {activePage === "bookShelf" && <BookShelf items={bookShelf} onSave={saveBookShelf} onDelete={deleteBookFromShelf} />}
 
           {activePage === "plans" && (
             <DailyArrangement
@@ -8499,6 +8530,7 @@ export default function Workbench() {
           { id: "exercise", label: "运动记录", icon: "exercise" },
           { id: "news", label: "热榜时讯", icon: "news" },
           { id: "life", label: "星光计划", icon: "life" },
+          { id: "bookShelf", label: "七夜书屋", icon: "books" },
           { id: "settings", label: "设置", icon: "settings" },
         ]).map((item) => (
           <button

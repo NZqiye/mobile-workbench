@@ -157,7 +157,7 @@ test('cloud sync accepts all current client collections, settings, deletion mark
   const page = fs.readFileSync(path.join(__dirname, '../app/page.jsx'), 'utf8');
   const names = [...page.matchAll(/saveCloudItem\([^,]+, "([^"]+)"/g)].map(match => match[1]);
   assert.ok(names.length > 20);
-  for (const name of [...names, 'deletedIds:notes', 'deletedIds:travelRecords', 'done:2026-11-08']) {
+  for (const name of [...names, 'bookShelf', 'deletedIds:notes', 'deletedIds:travelRecords', 'deletedIds:bookShelf', 'done:2026-11-08']) {
     assert.equal(context.validSyncName(name), true, name);
   }
   for (const name of ['__proto__', 'constructor', 'prototype', 'other-owner:notes', 'deletedIds:__proto__', 'arbitrary', 'done:bad-date', null]) {

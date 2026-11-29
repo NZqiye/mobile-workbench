@@ -9,7 +9,7 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '../lib/markdown-backup.js'
 
 function payload() {
   const result = {version:1,exportedAt:'2026-11-07T00:00:00Z',assets:'sh603629',watchAssets:'sh600519',fundCodes:'000001',waterTarget:1800,done:{reading:true},petSupplies:{food:3},petSuppliesUpdatedAt:123,petRewardHistory:{reading:'2026-11-07'},weatherCache:{current:14},marketCache:{quotes:[]}};
-  for(const field of ['plans','notes','consultations','watchCheckins','assetRecords','subscriptionRecords','travelRecords','dietRecords','exerciseRecords','weightRecords','anniversaries','lifeGoals','habits','fundPortfolio','indexTrackerItems']) result[field] = [{id:field,title:'中文记录',extra:{preserved:true}}];
+  for(const field of ['plans','notes','consultations','watchCheckins','assetRecords','subscriptionRecords','travelRecords','dietRecords','exerciseRecords','weightRecords','anniversaries','lifeGoals','habits','fundPortfolio','indexTrackerItems','bookShelf']) result[field] = [{id:field,title:'中文记录',extra:{preserved:true}}];
   result.deletedHabitIds = ['deleted'];
   result.notes[0].content = '# 日记\n```json\n{"version":999}\n```\n<!-- qiyeworkbench-backup:v1 -->';
   result.petSupplies = { bone: 2, water: 3, toy: 4, stick: 5, gift: 6, cat: 7, happiness: 42 };
@@ -27,6 +27,9 @@ test('Markdown backup round-trip preserves every collection and nested field, in
 test('legacy version 1 JSON backups remain importable', () => {
   assert.deepEqual(JSON.parse(JSON.stringify(backup.decodeMarkdownBackup(JSON.stringify(payload())))), payload());
   assert.deepEqual(JSON.parse(JSON.stringify(backup.decodeMarkdownBackup('{"version":1,"notes":[]}'))), {version:1,notes:[]});
+  const legacy = payload(); delete legacy.bookShelf;
+  assert.deepEqual(JSON.parse(JSON.stringify(backup.decodeMarkdownBackup(JSON.stringify(legacy)))), legacy);
+  assert.deepEqual(JSON.parse(JSON.stringify(backup.decodeMarkdownBackup(backup.encodeMarkdownBackup('# 七夜online', legacy)))), legacy);
 });
 
 test('unrelated Markdown, corrupt data, unknown versions and missing collections fail before restoration', () => {
@@ -39,7 +42,7 @@ test('unrelated Markdown, corrupt data, unknown versions and missing collections
 });
 
 test('invalid record collections and settings are rejected before any state can be written', () => {
-  for (const patch of [{plans:{}},{notes:[null]},{done:[]},{assets:{}},{waterTarget:-1}]) {
+  for (const patch of [{plans:{}},{notes:[null]},{bookShelf:{}},{bookShelf:[null]},{done:[]},{assets:{}},{waterTarget:-1}]) {
     assert.throws(() => backup.decodeMarkdownBackup(backup.encodeMarkdownBackup('# Export',{...payload(),...patch})));
   }
 });
