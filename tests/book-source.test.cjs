@@ -73,6 +73,13 @@ test('search normalizes books and always calls the configured HTTPS host', async
   });
 });
 
+test('a missing or invalid main cover can use the alternate image field and a protocol-relative URL', () => {
+  const ctx = load();
+  const book = { source: 's', book_id: '1', title: '样书', cover: 'invalid', coverImg: '//img.example/cover.jpg' };
+  assert.equal(ctx.normalizeBookFields(book, {}).cover, 'https://img.example/cover.jpg');
+  assert.equal(ctx.normalizeBookFields({ ...book, coverImg: 'data:text/plain,invalid' }, {}).cover, '');
+});
+
 test('search keeps books after row 50 and allows another page until an empty upstream page or the page limit', async () => {
   const rows = Array.from({ length: 56 }, (_, index) => ({ source: '书源A', book_id: String(index), title: `书${index}` }));
   const context = load({}, async url => {

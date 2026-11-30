@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import BookReader from "./book-reader";
+import BookCoverPicker from "./book-cover-picker";
 import ZLibrarySearch from "./z-library-search";
 import styles from "./book-source-browser.module.css";
 
@@ -203,7 +204,12 @@ function BackButton({ onClick, children }) {
   return <button type="button" className={styles.backButton} onClick={onClick}><Icon name="back" />{children}</button>;
 }
 
-export default function BookSourceBrowser({ onAddBook, onProgress, onReadTime, accountKey = "default", initialBookRef = null, mode = "search", onClose }) {
+function SourceCover({ url }) {
+  const [failed, setFailed] = useState(false);
+  return url && !failed ? <img src={url} alt="" loading="lazy" onError={() => setFailed(true)} onLoad={event => { if (event.currentTarget.naturalWidth <= 1) setFailed(true); }} /> : <Icon name="book" />;
+}
+
+export default function BookSourceBrowser({ onAddBook, onProgress, onReadTime, accountKey = "default", initialBookRef = null, mode = "search", onClose, shelfBooks = [], onSaveCover }) {
   const scopedAccountKey = String(accountKey || "default");
   const tokenStorageKey = useMemo(() => `book-source-token:${scopedAccountKey}`, [scopedAccountKey]);
   const emailStorageKey = `book-source-email:${scopedAccountKey}`;
@@ -229,6 +235,8 @@ export default function BookSourceBrowser({ onAddBook, onProgress, onReadTime, a
   const [notice, setNotice] = useState("");
   const [selectedBook, setSelectedBook] = useState(null);
   const [bookDetail, setBookDetail] = useState(null);
+  const [coverChoices, setCoverChoices] = useState({});
+  const savedByRef = new Map(shelfBooks.filter(book => book.sourceProvider === "shushan" && book.sourceRef).map(book => [searchBookKey({ ref: book.sourceRef }), book]));
   const [chapters, setChapters] = useState([]);
   const [chapterQuery, setChapterQuery] = useState("");
   const [catalogError, setCatalogError] = useState("");
@@ -252,6 +260,7 @@ export default function BookSourceBrowser({ onAddBook, onProgress, onReadTime, a
     setNotice("");
     setSelectedBook(null);
     setBookDetail(null);
+    setCoverChoices({});
     setChapters([]);
     setChapterQuery("");
     setCatalogError("");
@@ -519,7 +528,7 @@ export default function BookSourceBrowser({ onAddBook, onProgress, onReadTime, a
       const data = await requestBookSource(scopedAccountKey, { action: "content", token, bookRef: { ...detail, title, ref }, chapterRef: chapterRef(sample) });
       if (!isCurrentRequest(requestId)) return;
       if (!contentText(data).trim()) throw new Error("这一版本没有返回正文，请选其他版本或重试。");
-      const problem = onAddBook({ sourceRef: ref, title, author, coverUrl: itemCover(detail) || itemCover(selectedBook), category: textValue(detail?.category, detail?.type, selectedBook?.category, selectedBook?.type), intro: itemDescription(detail) || itemDescription(selectedBook), totalChapters: chapters.length });
+      const problem = onAddBook({ sourceRef: ref, title, author, coverUrl: displayCover, coverSource: displayChoice?.source, category: textValue(detail?.category, detail?.type, selectedBook?.category, selectedBook?.type), intro: itemDescription(detail) || itemDescription(selectedBook), totalChapters: chapters.length });
       if (problem) setError(problem);
     } catch (requestError) {
       if (isCurrentRequest(requestId)) handleRequestError(requestError, "无法确认正文，请稍后重试。");
@@ -556,6 +565,10 @@ export default function BookSourceBrowser({ onAddBook, onProgress, onReadTime, a
 
   const displayBook = bookDetail || selectedBook;
   const displayBookTitle = displayBook ? itemTitle(displayBook) : "";
+  const displayKey = selectedBook && searchBookKey(selectedBook);
+  const displayChoice = coverChoices[displayKey];
+  const savedBook = savedByRef.get(displayKey);
+  const displayCover = displayChoice?.coverUrl || itemCover(savedBook) || itemCover(displayBook) || itemCover(selectedBook);
   const activeChapterTitle = activeChapter ? chapterTitle(activeChapter, activeChapterIndex) : "";
   const results = useMemo(() => {
     const list = matchingBooks(searchResult, exactOnly);
@@ -620,10 +633,11 @@ export default function BookSourceBrowser({ onAddBook, onProgress, onReadTime, a
               <div className={styles.sectionHeading}><strong>搜索结果</strong><span role="status">已显示 {results.length} 本</span></div>
               <div className={styles.resultList}>
                 {results.map((book) => {
-                  const cover = itemCover(book);
+                  const key = searchBookKey(book);
+                  const cover = coverChoices[key]?.coverUrl || itemCover(savedByRef.get(key)) || itemCover(book);
                   return <button type="button" className={styles.resultItem} key={searchBookKey(book)} onClick={() => openBook(book)} disabled={busy === "detail"}>
                     <span className={styles.resultCover}>
-                      {cover ? <img src={cover} alt="" loading="lazy" /> : <Icon name="book" />}
+                      <SourceCover key={cover} url={cover} />
                     </span>
                     <span className={styles.resultCopy}><strong>{itemTitle(book)}</strong><span>{itemAuthor(book) || "作者未收录"}</span><small>{textValue(book?.latestChapterTitle, book?.latestChapter, book?.lastChapter, book?.lastChapterName, book?.category) || "查看书籍详情与目录"}</small></span>
                     <span className={styles.resultArrow} aria-hidden="true">›</span>
@@ -648,7 +662,7 @@ export default function BookSourceBrowser({ onAddBook, onProgress, onReadTime, a
             {busy === "detail" && !displayBook && <div className={styles.loadingPanel}><span className={styles.spinner} aria-hidden="true" />正在获取书籍信息…</div>}
             {displayBook && <>
               <article className={styles.detailCard}>
-                <div className={styles.detailCover}>{itemCover(displayBook) ? <img src={itemCover(displayBook)} alt="" /> : <Icon name="book" />}</div>
+                <div className={styles.detailCover}><SourceCover key={displayCover} url={displayCover} /></div>
                 <div className={styles.detailCopy}>
                   <h3>{displayBookTitle}</h3>
                   <p className={styles.byline}>{itemAuthor(displayBook) || "作者未收录"}</p>
@@ -656,6 +670,10 @@ export default function BookSourceBrowser({ onAddBook, onProgress, onReadTime, a
                   {itemDescription(displayBook) && <p className={styles.description}>{itemDescription(displayBook)}</p>}
                   {!shelfMode && <button type="button" className={styles.addButton} onClick={addSelectedBook} disabled={Boolean(busy) || !chapters.some(canReadChapter)}>{busy === "verify" ? "正在验证正文…" : busy === "detail" ? "正在检查目录…" : !chapters.some(canReadChapter) ? "暂无可验证的正文" : linkBook ? "关联到这本书" : "加入书架"}</button>}
                 </div>
+                <BookCoverPicker key={displayKey} disabled={Boolean(busy)} book={{ title: displayBookTitle, author: itemAuthor(displayBook) || itemAuthor(selectedBook), coverUrl: displayCover }} onSelect={candidate => {
+                  setCoverChoices(current => ({ ...current, [displayKey]: candidate }));
+                  if (savedBook) onSaveCover?.(savedBook.id, candidate);
+                }} />
               </article>
               <div className={styles.catalogPanel}>
                 <div className={styles.sectionHeading}><strong>章节目录</strong><span>{chapters.length ? chapterQuery.trim() ? `找到 ${visibleChapters.length} 章 / 共 ${chapters.length} 章` : `${chapters.length} 章` : ""}</span></div>

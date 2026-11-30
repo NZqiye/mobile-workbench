@@ -1,7 +1,7 @@
 {
-  "version": "1.1.20",
-  "versionCode": 22,
-  "url": "https://github.com/NZqiye/mobile-workbench/releases/download/android-v1.1.20/qiyeonline-1.1.20.apk",
-  "sha256": "5969d529eac83f40d77a1b6d6e28bf3e377a913c06e47f4e8d3c54d0fa18de24",
-  "notes": "七夜书屋现可导入文字版 EPUB / TXT，或给旧书架记录关联正文。书山支持精准书名搜索和加载更多，新增 Z-Library 网页搜书入口。封面完整显示，阅读支持仿真翻页，并可查看本周、本月和今年的阅读时间。可直接覆盖安装，请勿先卸载。"
+  "version": "1.1.21",
+  "versionCode": 23,
+  "url": "https://github.com/NZqiye/mobile-workbench/releases/download/android-v1.1.21/qiyeonline-1.1.21.apk",
+  "sha256": "1329677bae145bd32852b59c81fa50bc7dd49aac2e90ea3e32cd3b3f0ab7e9a2",
+  "notes": "七夜书屋恢复立体书脊：横向滑动抽出选中的书，显示整张封面。搜书详情和已有藏书均可单独更换封面，新增起点中文网来源，保留原正文、进度和阅读时长。请直接覆盖安装，无需卸载。"
 }

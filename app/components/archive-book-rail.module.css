@@ -1,0 +1,39 @@
+.archive { --paper: #f6f9fc; --ink: #222a31; --muted: #515c62; --edge: #9fa7a94d; width: 100%; max-width: 520px; min-width: 0; justify-self: center; position: relative; isolation: isolate; overflow: hidden; color: var(--ink); background: var(--paper); padding: 22px 0 12px; }
+.kicker { display: flex; align-items: center; gap: 10px; margin: 0 18px; color: var(--muted); font: 10px/1.3 ui-monospace, monospace; letter-spacing: .13em; }
+.kicker i { flex: 1; height: 1px; background: var(--edge); }
+.kicker::after { content: ''; width: 3px; height: 3px; background: var(--muted); }
+.label { display: block; margin: 7px 18px 0; font-size: 17px; font-weight: 630; }
+.rail { --pitch: 27px; --spine: 16px; --cover: 116px; --height: 189px; position: relative; isolation: isolate; display: flex; align-items: stretch; height: var(--stage, 395px); overflow: auto hidden; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; overflow-anchor: none; user-select: none; -webkit-user-select: none; background-image: linear-gradient(0deg,var(--paper),transparent 28%,transparent 80%,var(--paper)), linear-gradient(#93aabc0c 1px,transparent 1px), linear-gradient(90deg,#93aabc0c 1px,transparent 1px); background-size: auto,48px 48px,48px 48px; }
+.rail::-webkit-scrollbar { display: none; }
+.rail::before,.rail::after { content: ''; flex: 0 0 calc((100% - var(--pitch)) / 2); }
+.rail .slot { position: relative; flex: 0 0 var(--pitch); min-width: 0; width: var(--pitch); min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: none; color: var(--ink); scroll-snap-align: center; pointer-events: none; }
+.slot[aria-pressed=true] { z-index: 1; }
+.volume { position: absolute; inset: 0 auto auto 0; width: var(--spine); height: var(--height); pointer-events: none; }
+.side,.cap,.spine { position: absolute; left: 0; top: 0; box-sizing: border-box; transform-origin: top left; pointer-events: auto; }
+.side { left: var(--spine); top: calc(var(--spine) * .1); width: var(--cover); height: var(--height); transform: matrix(.66,-.30,0,1,0,0); border: 1px solid var(--edge); background: #f3f7f9; }
+.cap { width: var(--spine); height: var(--cover); transform: matrix(1,.1,.66,-.3,0,0); background: linear-gradient(90deg,#e5e1d4,#f3f0e6); border: 1px solid #aaa3914a; }
+.spine { display: grid; grid-template-rows: auto 1fr auto; place-items: center; width: var(--spine); height: var(--height); padding: 8px 0; transform: matrix(1,.1,0,1,0,0); background: #f2f0e9; border: 1px solid #9a978b80; }
+.spine small { color: #596064; font: 8px/1 ui-monospace, monospace; }
+.spine b { writing-mode: vertical-rl; max-height: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 10px/1.1 system-ui,sans-serif; letter-spacing: .03em; }
+.spine i { width: 5px; height: 5px; border: 1px solid #888e8c; border-radius: 50%; }
+.side { width: var(--solid-width, var(--cover)); }
+.cap { height: var(--solid-width, var(--cover)); }
+.spine, .side { height: var(--solid-height, var(--height)); }
+.bookJacket { display: grid; place-items: center; border: 0; background: #252e32; }
+.bookJacket img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.typeJacket { display: grid; align-content: center; justify-items: center; gap: 14px; padding: 10px; width: 100%; height: 100%; box-sizing: border-box; color: #f2f0e9; background: #282b2e; }
+.typeJacket strong { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; font-size: 16px; line-height: 1.4; overflow-wrap: anywhere; }
+.typeJacket small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 10px; }
+.slot:focus-visible { outline: none; }
+.slot:focus-visible .spine { outline: 2px solid #48718a; outline-offset: 1px; }
+.caption { margin: 0 18px; min-height: 48px; }
+.caption h2 { margin: 0; color: var(--ink); font: 650 17px/1.4 system-ui,sans-serif; overflow-wrap: anywhere; }
+.caption p { margin: 3px 0 0; color: var(--muted); font: 12px/1.5 system-ui,sans-serif; }
+.navigation { display: flex; align-items: center; justify-content: flex-end; margin: 5px 8px 0; color: var(--muted); font: 10px/1 ui-monospace,monospace; letter-spacing: .1em; }
+.navigation button { display: grid; place-items: center; min-width: 44px; min-height: 44px; padding: 0; color: inherit; background: none; border: 0; font-size: 20px; }
+.navigation button:disabled { opacity: .28; }
+@media (prefers-color-scheme: dark) {
+  .archive { --paper: #23282c; --ink: #ebece7; --muted: #b5c1c8; }
+  .spine { color: #272c30; }
+  .side:not(.bookJacket) { background: #dbe1e1; }
+}

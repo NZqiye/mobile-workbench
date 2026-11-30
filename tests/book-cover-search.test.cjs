@@ -20,11 +20,12 @@ test('cover search prefers ISBN and encodes title and author queries', () => {
   assert.equal(titleSearch.searchParams.get('q'), 'intitle:刀剑神域 inauthor:川原礫');
 });
 
-test('cover candidates include source and edition details, omit records without covers, and dedupe ISBNs', () => {
+test('cover candidates retain different images for the same ISBN and deduplicate identical images', () => {
   const results = context.normalizeCoverResults({
     items: [
       { id: 'g1', volumeInfo: { title: '刀剑神域 1', authors: ['川原礫'], publisher: '角川', publishedDate: '2009-04', industryIdentifiers: [{ type: 'ISBN_13', identifier: '9781234567890' }], imageLinks: { thumbnail: 'http://books.google.test/cover.jpg' } } },
       { id: 'g2', volumeInfo: { title: 'No cover', authors: ['Writer'] } },
+      { id: 'g3', volumeInfo: { title: 'Same image', imageLinks: { thumbnail: 'https://books.google.test/cover.jpg' } } },
     ],
   }, {
     docs: [
@@ -34,14 +35,26 @@ test('cover candidates include source and edition details, omit records without 
     ],
   });
 
-  assert.equal(results.length, 2);
+  assert.equal(results.length, 3);
   assert.equal(results[0].source, 'Google Books');
   assert.equal(results[0].coverUrl, 'https://books.google.test/cover.jpg');
   assert.equal(results[0].isbn, '9781234567890');
   assert.equal(results[1].source, 'Open Library');
-  assert.equal(results[1].year, '2001');
-  assert.equal(results[1].publisher, 'Press');
+  assert.equal(results[1].isbn, results[0].isbn);
+  assert.notEqual(results[1].coverUrl, results[0].coverUrl);
+  assert.equal(results[2].year, '2001');
+  assert.equal(results[2].publisher, 'Press');
   assert.equal(results.some((item) => item.title === 'No cover'), false);
+});
+
+test('a Chinese novel only offers its own title and known author, even if a different author ranks first', () => {
+  const rows = [['召唤万岁', '诸熏'], ['召唤万岁续', '霞飞双颊'], ['召唤万岁', '霞飞双颊'], ['召唤万岁', '']].map(([bName, bAuth], i) => ({ bName, bAuth, bid: i, imgUrl: `//bookcover.yuewen.com/qdbimg/349573/${i}/180` }));
+  const html = `<script id="vite-plugin-ssr_pageContext" type="application/json">${JSON.stringify({ pageContext: { pageProps: { pageData: { bookInfo: { records: rows } } } } })}</script>`;
+  const candidates = context.qidianCovers(html);
+  const results = context.normalizeCoverResults(null, null, candidates, { title: '《召唤万岁》', author: '霞飞双颊' });
+  assert.deepEqual(Array.from(results, r => [r.title, r.author, r.coverUrl]), [['召唤万岁', '霞飞双颊', 'https://bookcover.yuewen.com/qdbimg/349573/2/600']]);
+  assert.equal(context.normalizeCoverResults(null, null, candidates, { title: '召唤万岁', author: '另一位作者' }).length, 0);
+  assert.throws(() => context.qidianCovers('<html>不可用</html>'));
 });
 
 test('cover URL normalization rejects unsupported protocols', () => {

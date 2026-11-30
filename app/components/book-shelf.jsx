@@ -2,6 +2,8 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import BookSourceBrowser from "./book-source-browser";
+import ArchiveBookRail from "./archive-book-rail";
+import BookCoverPicker from "./book-cover-picker";
 import LocalBookReader from "./local-book-reader";
 import { localBookBody, parseLocalBook } from "../../lib/local-ebook";
 import { formatReadingTime, getReadingTimeParts, safeBookUrl } from "../../lib/book-shelf";
@@ -30,106 +32,14 @@ function ReadingTime({ seconds, className }) {
   </strong>;
 }
 
-function bookTone(book) {
-  const tones = ["leaf", "night", "gold", "rose", "blue", "teal"];
-  if (tones.includes(book.coverTone)) return book.coverTone;
-  return tones[Math.max(0, categories.indexOf(book.category)) % tones.length];
-}
-
 function BookForm({ value, onChange, onSubmit, onCancel, submitLabel }) {
   const update = (field) => (event) => onChange((current) => ({ ...current, [field]: event.target.value }));
-  const [coverSearch, setCoverSearch] = useState(null);
-  const [unavailableCoverIds, setUnavailableCoverIds] = useState([]);
   const [showOptionalFields, setShowOptionalFields] = useState(Boolean(value.id));
-  const isbn = String(value.isbn || "").trim();
-  const title = String(value.title || "").trim();
-  const author = String(value.author || "").trim();
-  const searchKey = JSON.stringify([isbn, title, author]);
-  const currentCoverSearch = coverSearch?.key === searchKey ? coverSearch : null;
-
-  async function searchCoverCandidates() {
-    if (!isbn && !title) {
-      setCoverSearch({ key: searchKey, status: "error", message: "请先填写书名或 ISBN。", results: [], errors: [] });
-      return;
-    }
-
-    setCoverSearch({ key: searchKey, status: "loading", results: [], errors: [] });
-    setUnavailableCoverIds([]);
-    const params = new URLSearchParams();
-    if (isbn) params.set("isbn", isbn);
-    if (title) params.set("title", title);
-    if (author) params.set("author", author);
-
-    try {
-      const response = await fetch(`/api/book-covers?${params.toString()}`);
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "封面搜索失败，请稍后重试。");
-      setCoverSearch({
-        key: searchKey,
-        status: "done",
-        results: Array.isArray(data.results) ? data.results : [],
-        errors: Array.isArray(data.errors) ? data.errors : [],
-      });
-    } catch (error) {
-      setCoverSearch({
-        key: searchKey,
-        status: "error",
-        message: error.message || "封面来源暂时无法连接，请稍后重试。",
-        results: [],
-        errors: [],
-      });
-    }
-  }
-
-  function selectCover(candidate) {
-    const nextIsbn = isbn || candidate.isbn || "";
-    const nextAuthor = author.trim() ? author : candidate.author || "";
-    onChange((current) => ({ ...current, coverUrl: candidate.coverUrl, coverSource: candidate.source, isbn: nextIsbn, author: String(current.author || "").trim() ? current.author : nextAuthor }));
-    setCoverSearch((current) => current?.key === searchKey ? { ...current, key: JSON.stringify([nextIsbn, title, nextAuthor]) } : current);
-  }
-
   return (
     <form className={styles.form} onSubmit={onSubmit}>
-      <div className={styles.quickAddRow}>
+      <BookCoverPicker book={value} onSelect={candidate => onChange(current => ({ ...current, coverUrl: candidate.coverUrl, coverSource: candidate.source, isbn: current.isbn || candidate.isbn || "", author: current.author.trim() || candidate.author || "" }))}>
         <label className={styles.titleField}>书名<input value={value.title} onChange={update("title")} autoFocus required maxLength={120} placeholder="输入小说名称" /></label>
-        <button type="button" className={styles.coverSearchButton} onClick={searchCoverCandidates} disabled={currentCoverSearch?.status === "loading"}>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.3" /><path d="m15.5 15.5 4.2 4.2" /></svg>
-        <span>{currentCoverSearch?.status === "loading" ? "搜索中" : "搜索封面"}</span>
-        </button>
-      </div>
-      {currentCoverSearch && <div className={styles.coverSearchResults} role="region" aria-label="封面搜索结果" aria-live="polite">
-        {currentCoverSearch.status === "loading" && <p className={styles.coverSearchMessage}>正在查询书籍版本和封面…</p>}
-        {currentCoverSearch.status === "error" && <p className={styles.coverSearchError} role="alert">{currentCoverSearch.message}</p>}
-        {currentCoverSearch.status === "done" && currentCoverSearch.results.length > 0 && currentCoverSearch.errors.length > 0 && <p className={styles.coverSearchMessage}>部分封面来源暂不可用，以下候选仍可选择。</p>}
-        {currentCoverSearch.status === "done" && currentCoverSearch.results.length === 0 && <p className={currentCoverSearch.errors.length ? styles.coverSearchError : styles.coverSearchMessage}>
-          {currentCoverSearch.errors.length ? "封面来源暂时无法连接，请稍后重试或手动填写链接。" : "没有找到带封面的版本，试试补充 ISBN 或调整书名和作者。"}
-        </p>}
-        {currentCoverSearch.results.length > 0 && <div className={styles.coverCandidateList}>
-          {currentCoverSearch.results.map((candidate) => {
-            const unavailable = unavailableCoverIds.includes(candidate.id);
-            const facts = [candidate.source, candidate.publisher, candidate.year, candidate.isbn && `ISBN ${candidate.isbn}`].filter(Boolean).join(" · ");
-            return <button
-              type="button"
-              key={candidate.id}
-              className={styles.coverCandidate}
-              onClick={() => selectCover(candidate)}
-              disabled={unavailable}
-              aria-pressed={value.coverUrl === candidate.coverUrl}
-              aria-label={`使用《${candidate.title}》封面，来源 ${candidate.source}${candidate.isbn ? `，ISBN ${candidate.isbn}` : ""}`}
-            >
-              <span className={styles.coverCandidateImage}>
-                {unavailable ? <span>不可用</span> : <img src={candidate.coverUrl} alt="" loading="lazy" onError={() => setUnavailableCoverIds((current) => current.includes(candidate.id) ? current : [...current, candidate.id])} />}
-              </span>
-              <span className={styles.coverCandidateCopy}>
-                <strong>{candidate.title}</strong>
-                <small>{candidate.author || "作者信息缺失"}</small>
-                <small>{facts || candidate.source}</small>
-              </span>
-              <span className={styles.coverCandidateAction}>{value.coverUrl === candidate.coverUrl ? "已选择" : unavailable ? "无法使用" : "使用"}</span>
-            </button>;
-          })}
-        </div>}
-      </div>}
+      </BookCoverPicker>
       <details className={styles.optionalFields} open={showOptionalFields} onToggle={(event) => setShowOptionalFields(event.currentTarget.open)}>
         <summary className={styles.optionalSummary}><strong>补充信息（选填）</strong><span>作者、分类、进度、ISBN 和链接</span></summary>
         <div className={styles.optionalGrid}>
@@ -171,8 +81,7 @@ export default function BookShelf({ items = [], onSave, onDelete, accountKey }) 
   const accountKeyRef = useRef(accountKey);
   const timerRef = useRef(null);
   const pauseReadingRef = useRef(() => {});
-  const scrollFrameRef = useRef(null);
-  const books = items.filter((item) => item && typeof item === "object" && typeof item.title === "string");
+  const books = useMemo(() => items.filter((item) => item && typeof item === "object" && typeof item.title === "string"), [items]);
   booksRef.current = books;
   accountKeyRef.current = accountKey;
   const counts = useMemo(() => Object.fromEntries(statuses.map((status) => [status, books.filter((book) => book.status === status).length])), [books]);
@@ -199,23 +108,21 @@ export default function BookShelf({ items = [], onSave, onDelete, accountKey }) 
     return () => { fileChoiceRef.current = null; };
   }, [accountKey]);
 
-  function centerBook(id, immediately = false) {
+  function centerBook(id) {
     const rail = bookRailRef.current;
     const target = Array.from(rail?.children || []).find((element) => element.dataset.bookId === String(id));
     if (!rail || !target) return;
     const targetBounds = target.getBoundingClientRect();
     const railBounds = rail.getBoundingClientRect();
     const left = rail.scrollLeft + targetBounds.left - railBounds.left + targetBounds.width / 2 - rail.clientWidth / 2;
-    rail.scrollTo({ left, behavior: immediately || window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+    rail.scrollTo({ left, behavior: "instant" });
   }
 
   useLayoutEffect(() => {
     const id = revealBookRef.current;
     if (!id || readerBook || view !== "shelf" || !visibleBooks.some(book => book.id === id)) return;
     revealBookRef.current = null;
-    if (scrollFrameRef.current) cancelAnimationFrame(scrollFrameRef.current);
-    scrollFrameRef.current = null;
-    centerBook(id, true);
+    centerBook(id);
   }, [visibleBooks, view, readerBook]);
 
   function revealBook(id) {
@@ -257,7 +164,6 @@ export default function BookShelf({ items = [], onSave, onDelete, accountKey }) 
       document.removeEventListener("visibilitychange", pauseWhenHidden);
       window.removeEventListener("pagehide", pauseOnPageHide);
       pauseReadingRef.current();
-      if (scrollFrameRef.current) cancelAnimationFrame(scrollFrameRef.current);
     };
   }, []);
 
@@ -315,8 +221,8 @@ export default function BookShelf({ items = [], onSave, onDelete, accountKey }) 
       ...target,
       author: target?.author || String(bookRef.author || "").trim(),
       totalChapters: bookRef.totalChapters,
-      coverUrl: safeBookUrl(target?.coverUrl) || safeBookUrl(bookRef.coverUrl),
-      coverSource: safeBookUrl(target?.coverUrl) ? target.coverSource : "书源",
+      coverUrl: (bookRef.coverSource && safeBookUrl(bookRef.coverUrl)) || safeBookUrl(target?.coverUrl) || safeBookUrl(bookRef.coverUrl),
+      coverSource: bookRef.coverSource || (safeBookUrl(target?.coverUrl) ? target.coverSource : "书源"),
       sourceProvider: "shushan",
       sourceRef,
       intro: String(bookRef.intro || "").slice(0, 2000),
@@ -329,6 +235,14 @@ export default function BookShelf({ items = [], onSave, onDelete, accountKey }) 
     }
     revealBook(book.id);
     setNotice(target ? `《${title}》已关联正文。` : existingBook ? `《${title}》已经在书架中。` : `《${title}》已加入书架，可以开始阅读。`);
+  }
+
+  function saveShelfCover(id, candidate) {
+    if (accountKeyRef.current !== accountKey || !booksRef.current.some(book => book.id === id)) return;
+    const next = booksRef.current.map(book => book.id === id ? { ...book, coverUrl: candidate.coverUrl, coverSource: candidate.source, updatedAt: Date.now() } : book);
+    if (view === "shelf" && !readerBook) revealBookRef.current = id;
+    booksRef.current = next;
+    onSave(next);
   }
 
   function saveSourceProgress({ provider = "shushan", sourceRef, chapterIndex, pageIndex }) {
@@ -391,10 +305,9 @@ export default function BookShelf({ items = [], onSave, onDelete, accountKey }) 
     setActiveBookId(book.id);
   }
 
-  function selectBook(id) {
+  function focusShelfBook(id) {
     if (timerRef.current && timerRef.current.bookId !== id) pauseReading();
     setSelectedBookId(id);
-    centerBook(id);
   }
 
   function deleteBook(book) {
@@ -409,25 +322,6 @@ export default function BookShelf({ items = [], onSave, onDelete, accountKey }) 
     setNotice(`《${book.title}》已移出书架。`);
   }
 
-  function handleShelfScroll() {
-    if (scrollFrameRef.current) return;
-    scrollFrameRef.current = requestAnimationFrame(() => {
-      scrollFrameRef.current = null;
-      const rail = bookRailRef.current;
-      if (!rail) return;
-      const center = rail.getBoundingClientRect().left + rail.clientWidth / 2;
-      const closest = Array.from(rail.children).reduce((nearest, element) => {
-        const bounds = element.getBoundingClientRect();
-        const distance = Math.abs(bounds.left + bounds.width / 2 - center);
-        return !nearest || distance < nearest.distance ? { id: element.dataset.bookId, distance } : nearest;
-      }, null);
-      if (closest && closest.id !== String(selectedBookId)) {
-        if (timerRef.current && timerRef.current.bookId !== closest.id) pauseReadingRef.current();
-        setSelectedBookId(closest.id);
-      }
-    });
-  }
-
   function openShelfBook(book) {
     if (timerRef.current) pauseReading();
     setReaderAccountKey(accountKey);
@@ -438,6 +332,7 @@ export default function BookShelf({ items = [], onSave, onDelete, accountKey }) 
   }
 
   function closeShelfBook() {
+    revealBookRef.current ??= selectedBookId;
     setReaderBook(null);
     setView("shelf");
   }
@@ -500,11 +395,11 @@ export default function BookShelf({ items = [], onSave, onDelete, accountKey }) 
       </div>
       {notice && <p className={styles.bookNotice} role="status">{notice}</p>}
       {view === "source" ? (
-        <BookSourceBrowser accountKey={accountKey} onAddBook={addSourceBook} onProgress={saveSourceProgress} onReadTime={saveSourceReadingTime} key="source-search" />
+        <BookSourceBrowser accountKey={accountKey} onAddBook={addSourceBook} onProgress={saveSourceProgress} onReadTime={saveSourceReadingTime} key="source-search" shelfBooks={books} onSaveCover={saveShelfCover} />
       ) : readerBook?.sourceProvider === "local" && readerAccountKey === accountKey ? (
         <LocalBookReader key={readerBook.id} accountKey={accountKey} book={readerBook} onClose={closeShelfBook} onProgress={saveSourceProgress} onReadTime={saveSourceReadingTime} onRestore={chooseFile} />
       ) : readerBook && readerAccountKey === accountKey ? (
-        <BookSourceBrowser mode={readerBook.sourceProvider === "shushan" ? "shelf" : "link"} accountKey={accountKey} initialBookRef={readerBook} onClose={closeShelfBook} onAddBook={(book) => addSourceBook(book, readerBook.id)} onProgress={saveSourceProgress} onReadTime={saveSourceReadingTime} key={`shelf-reader-${readerBook.id}`} />
+        <BookSourceBrowser mode={readerBook.sourceProvider === "shushan" ? "shelf" : "link"} accountKey={accountKey} initialBookRef={readerBook} onClose={closeShelfBook} onAddBook={(book) => addSourceBook(book, readerBook.id)} onProgress={saveSourceProgress} onReadTime={saveSourceReadingTime} key={`shelf-reader-${readerBook.id}`} shelfBooks={books} onSaveCover={saveShelfCover} />
       ) : <>
       <div className={styles.overview}>
         <div className={styles.countGroup} aria-label="书架统计">
@@ -543,54 +438,17 @@ export default function BookShelf({ items = [], onSave, onDelete, accountKey }) 
 
       {visibleBooks.length ? (
         <>
-          <div className={styles.bookshelfStage}>
-            <div className={styles.bookRail} ref={bookRailRef} onScroll={handleShelfScroll} role="group" aria-label="左右滑动选择书籍">
-              {visibleBooks.map((book) => {
-                const selected = book.id === selectedBook?.id;
-                const coverUrl = safeBookUrl(book.coverUrl);
-                return <button
-                  className={`${styles.bookSpine}${selected ? ` ${styles.bookSpineSelected}` : ""}`}
-                  key={book.id}
-                  type="button"
-                  data-book-id={book.id}
-                  data-tone={bookTone(book)}
-                  aria-pressed={selected}
-                  aria-label={`${book.title}${selected ? "，已选中" : ""}${book.id === activeBookId ? "，计时中" : ""}`}
-                  onClick={() => selectBook(book.id)}
-                  onKeyDown={(event) => {
-                    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-                    event.preventDefault();
-                    const currentIndex = visibleBooks.findIndex((item) => item.id === book.id);
-                    const nextIndex = Math.max(0, Math.min(visibleBooks.length - 1, currentIndex + (event.key === "ArrowRight" ? 1 : -1)));
-                    selectBook(visibleBooks[nextIndex].id);
-                    requestAnimationFrame(() => Array.from(bookRailRef.current?.children || []).find((element) => element.dataset.bookId === String(visibleBooks[nextIndex].id))?.focus({ preventScroll: true }));
-                  }}
-                >
-                  <span className={`${styles.bookCoverFace}${coverUrl ? ` ${styles.bookCoverHasImage}` : ""}`} data-tone={bookTone(book)} aria-hidden="true">
-                    {coverUrl && <img key={coverUrl} src={coverUrl} alt="" loading="lazy" draggable="false" onLoad={(event) => { event.currentTarget.parentElement?.classList.add(styles.bookCoverHasImage); }} onError={(event) => { event.currentTarget.style.display = "none"; event.currentTarget.parentElement?.classList.remove(styles.bookCoverHasImage); }} />}
-                    <span className={styles.bookCoverTitle}>{book.title}</span>
-                    <span className={styles.bookCoverAuthor}>{book.author || "未署名"}</span>
-                  </span>
-                </button>;
-              })}
-            </div>
-          </div>
+          <ArchiveBookRail railRef={bookRailRef} books={visibleBooks} selectedBook={selectedBook} activeBookId={activeBookId} onFocusBook={focusShelfBook} />
           {selectedBook && (() => {
             const progress = Number(selectedBook.totalChapters) > 0 ? Math.min(100, Math.round(Number(selectedBook.currentChapter || 0) / Number(selectedBook.totalChapters) * 100)) : null;
-            const coverUrl = safeBookUrl(selectedBook.coverUrl);
             const sourceUrl = safeBookUrl(selectedBook.sourceUrl);
             const isSourceBook = ["shushan", "local"].includes(selectedBook.sourceProvider) && Boolean(selectedBook.sourceRef);
             const isTimed = selectedBook.id === activeBookId;
             const bookSeconds = Math.max(0, Math.floor(Number(selectedBook.readingSeconds) || 0)) + (isTimed ? elapsedSeconds : 0);
             const statusIndex = statuses.indexOf(selectedBook.status);
             return <article className={styles.selectedBook}>
-              <div className={`${styles.selectedCover}${coverUrl ? ` ${styles.selectedCoverImage}` : ""}`} data-tone={bookTone(selectedBook)} aria-hidden="true">
-                <span className={styles.coverFallback}>{selectedBook.title}</span>
-                {coverUrl && <img key={coverUrl} src={coverUrl} alt="" loading="lazy" onLoad={(event) => { event.currentTarget.parentElement?.classList.add(styles.selectedCoverImage); }} onError={(event) => { event.currentTarget.style.display = "none"; event.currentTarget.parentElement?.classList.remove(styles.selectedCoverImage); }} />}
-              </div>
               <div className={styles.selectedDetails}>
                 <div className={styles.selectedHeading}>
-                  <div className={styles.bookTitles} aria-live="polite" aria-atomic="true"><h2>{selectedBook.title}</h2><p>{selectedBook.author || "作者未填写"}</p></div>
                   <span className={`${styles.status} ${styles[`status${statusIndex >= 0 ? statusIndex : 0}`]}`}>{selectedBook.status || "想读"}</span>
                 </div>
                 <div className={styles.meta}><span>{selectedBook.category || "未分类"}</span><span>第 {Number(selectedBook.currentChapter || 0).toLocaleString()} 章{Number(selectedBook.totalChapters) > 0 ? ` / 共 ${Number(selectedBook.totalChapters).toLocaleString()} 章` : ""}</span></div>
@@ -604,6 +462,7 @@ export default function BookShelf({ items = [], onSave, onDelete, accountKey }) 
                 </div>
                 {isSourceBook && <button type="button" className={styles.readButton} onClick={() => openShelfBook(selectedBook)}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4.7a1 1 0 0 1 1.5-.86l7.2 4.16a2.3 2.3 0 0 1 0 4L8.5 16.16A1 1 0 0 1 7 15.3z" /></svg>{Number(selectedBook.currentChapter) > 0 ? "继续阅读" : "开始阅读"}</button>}
                 {!isSourceBook && <button type="button" className={styles.readButton} onClick={() => openShelfBook(selectedBook)}>查找并关联正文</button>}
+                <BookCoverPicker key={selectedBook.id} book={selectedBook} onSelect={candidate => saveShelfCover(selectedBook.id, candidate)} />
                 <div className={styles.bookActions}>
                   {!isSourceBook && <button type="button" disabled={importing} onClick={() => chooseFile(selectedBook)}>导入本地正文</button>}
                   {selectedBook.status !== "已读" && <button type="button" onClick={() => advance(selectedBook)}>＋1 章</button>}

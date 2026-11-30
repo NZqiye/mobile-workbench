@@ -13,6 +13,7 @@ function navigationContext(overrides = {}) {
   const context = vm.createContext({
     accountKey: 'personal-workbench',
     timerRef: { current: null },
+    revealBookRef: { current: null }, selectedBookId: 'book-1',
     setReaderAccountKey: value => { state.readerAccountKey = value; },
     setReaderBook: value => { state.readerBook = value; },
     setSelectedBookId: value => { state.selectedBookId = value; },
@@ -78,7 +79,7 @@ test('account switches hide the old reader immediately and reset the saved reade
 });
 
 test('search and shelf readers have separate stable identities so mode switches do not reuse state or pending requests', () => {
-  assert.match(source, /<BookSourceBrowser accountKey=\{accountKey\} onAddBook=\{addSourceBook\} onProgress=\{saveSourceProgress\} onReadTime=\{saveSourceReadingTime\} key="source-search" \/>/);
+  assert.match(source, /<BookSourceBrowser accountKey=\{accountKey\}[^\n]+key="source-search"/);
   const readerKey = source.match(/<BookSourceBrowser mode=[^\n]+key=\{(`shelf-reader-\$\{readerBook\.id\}`)\}/)?.[1];
   assert.ok(readerKey);
   const firstBookKey = vm.runInNewContext(readerKey, { readerBook: { id: 'book-1' } });
