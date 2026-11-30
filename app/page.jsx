@@ -6781,6 +6781,7 @@ export default function Workbench() {
   useEffect(() => {
     if (!androidApp) return;
     const back = () => {
+      if (!window.dispatchEvent(new Event("qiye-reader-back", { cancelable: true }))) return true;
       if (menuOpen) { setMenuOpen(false); return true; }
       if (overviewOpen) { setOverviewOpen(false); return true; }
       if (editing) { cancelEditing(); return true; }

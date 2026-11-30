@@ -38,11 +38,16 @@
     }).then(data => data.notifications);
   };
   window.QiyeNative = {
-    version: '1.1.16',
+    version: '1.1.20',
     updateStatus: '',
     checkUpdates() {
       if (!port) return false;
       send('update-check');
+      return true;
+    },
+    setReaderFullscreen(enabled) {
+      if (!port || typeof enabled !== 'boolean') return false;
+      port.postMessage(JSON.stringify({ action: 'reader-fullscreen', enabled }));
       return true;
     },
     recordAudio(onStarted) {

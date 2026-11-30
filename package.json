@@ -15,6 +15,7 @@
     "@next/third-parties": "latest",
     "@radix-ui/react-select": "^2.4.1",
     "@supabase/supabase-js": "^2.111.0",
+    "fflate": "0.8.2",
     "next": "^16.4.6",
     "react": "latest",
     "react-dom": "latest",

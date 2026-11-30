@@ -18,6 +18,7 @@ import android.provider.MediaStore;
 import android.util.Base64;
 import android.view.View;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
 import android.webkit.PermissionRequest;
@@ -60,6 +61,7 @@ public final class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable recordingLimit = () -> finishNativeAudio(false);
     private boolean keyboardVisible;
+    private boolean readerFullscreen;
     private AppUpdater updater;
     private String notificationId;
 
@@ -80,11 +82,27 @@ public final class MainActivity extends Activity {
             boolean previousKeyboard = keyboardVisible;
             if (Build.VERSION.SDK_INT >= 30) {
                 keyboardVisible = insets.isVisible(WindowInsets.Type.ime());
-                android.graphics.Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                int types = WindowInsets.Type.displayCutout() | WindowInsets.Type.ime();
+                if (!readerFullscreen) types |= WindowInsets.Type.systemBars();
+                android.graphics.Insets safe = insets.getInsets(types);
                 view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
             } else {
                 keyboardVisible = insets.getSystemWindowInsetBottom() > getResources().getDisplayMetrics().density * 100;
-                view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(), insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+                if (readerFullscreen) {
+                    int left = 0, top = 0, right = 0, bottom = keyboardVisible ? insets.getSystemWindowInsetBottom() : 0;
+                    if (Build.VERSION.SDK_INT >= 28) {
+                        android.view.DisplayCutout cutout = insets.getDisplayCutout();
+                        if (cutout != null) {
+                            left = cutout.getSafeInsetLeft();
+                            top = cutout.getSafeInsetTop();
+                            right = cutout.getSafeInsetRight();
+                            bottom = Math.max(bottom, cutout.getSafeInsetBottom());
+                        }
+                    }
+                    view.setPadding(left, top, right, bottom);
+                } else {
+                    view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(), insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+                }
             }
             if (web != null && previousKeyboard != keyboardVisible) web.evaluateJavascript("document.documentElement.classList.toggle('android-keyboard', " + keyboardVisible + ")", null);
             return insets;
@@ -117,6 +135,7 @@ public final class MainActivity extends Activity {
                 return true;
             }
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+                setReaderFullscreen(false);
                 finishNativeAudio(true);
                 if (nativePort != null) { nativePort.close(); nativePort = null; }
                 if (downloadPort != null) { downloadPort.close(); downloadPort = null; }
@@ -203,6 +222,12 @@ public final class MainActivity extends Activity {
                         try {
                             data = new JSONObject(message.getData());
                             switch (data.optString("action")) {
+                                case "reader-fullscreen":
+                                    if (data.opt("enabled") instanceof Boolean) {
+                                        boolean enabled = data.getBoolean("enabled");
+                                        runOnUiThread(() -> { if (web != null && trusted(Uri.parse(web.getUrl()))) setReaderFullscreen(enabled); });
+                                    }
+                                    break;
                                 case "notification-state": replyNotifications(data.optString("id")); break;
                                 case "notification-sync": NativeReminders.sync(MainActivity.this, data.getJSONArray("tasks"), data.optString("owner", "personal-workbench")); replyNotifications(data.optString("id")); break;
                                 case "notification-configure": NativeReminders.configure(MainActivity.this, data.getJSONObject("settings")); replyNotifications(data.optString("id")); break;
@@ -404,6 +429,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showNetworkError() {
+        setReaderFullscreen(false);
         web.setVisibility(View.GONE);
         if (errorView != null) return;
         errorView = new LinearLayout(this);
@@ -429,6 +455,28 @@ public final class MainActivity extends Activity {
     }
 
     private void toast(String text) { Toast.makeText(this, text, Toast.LENGTH_LONG).show(); }
+    private void setReaderFullscreen(boolean enabled) {
+        readerFullscreen = enabled;
+        View decor = getWindow().getDecorView();
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller != null) {
+                controller.setSystemBarsBehavior(enabled ? WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE : WindowInsetsController.BEHAVIOR_DEFAULT);
+                if (enabled) controller.hide(WindowInsets.Type.systemBars());
+                else {
+                    controller.show(WindowInsets.Type.systemBars());
+                    controller.setSystemBarsAppearance(WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS, WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS);
+                }
+            }
+            if (!enabled) decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        } else {
+            int flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            if (enabled) flags |= View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+            decor.setSystemUiVisibility(flags);
+        }
+        root.requestApplyInsets();
+    }
+
     private void goBack() {
         if (keyboardVisible) {
             ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(web.getWindowToken(), 0);
@@ -448,6 +496,7 @@ public final class MainActivity extends Activity {
     @Override public void onPause() { if (updater != null) updater.pause(); if (nativeRecorder != null) finishNativeAudio(true); CookieManager.getInstance().flush(); web.onPause(); super.onPause(); }
     @Override public void onResume() {
         super.onResume();
+        if (readerFullscreen) setReaderFullscreen(true);
         if (web != null) web.onResume();
         NativeReminders.refresh(this);
         if (web != null && trusted(Uri.parse(web.getUrl()))) {
@@ -456,7 +505,12 @@ public final class MainActivity extends Activity {
         }
         if (updater != null) updater.resume();
     }
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && readerFullscreen) setReaderFullscreen(true);
+    }
     @Override public void onDestroy() {
+        setReaderFullscreen(false);
         if (updater != null) updater.close();
         finishNativeAudio(true);
         if (nativePort != null) nativePort.close();

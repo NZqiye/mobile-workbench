@@ -2,7 +2,7 @@ import { isAuthorized, isSameOrigin, readJson, unauthorizedResponse } from "../.
 import { BookSourceError, handleShushanAction } from "../../../lib/shushan-book-source";
 
 export const runtime = "nodejs";
-export const maxDuration = 20;
+export const maxDuration = 60;
 
 const maxRequestBytes = 16 * 1024;
 const responseHeaders = { "Cache-Control": "private, no-store" };
@@ -27,6 +27,7 @@ export async function POST(request) {
   } catch (error) {
     const status = error instanceof BookSourceError ? error.status : 502;
     const message = error instanceof BookSourceError ? error.message : "书源暂时无法连接，请稍后重试";
-    return Response.json({ error: message }, { status, headers: responseHeaders });
+    const code = error instanceof BookSourceError ? error.code : "";
+    return Response.json({ error: message, ...(code ? { code } : {}) }, { status, headers: responseHeaders });
   }
 }
