@@ -130,6 +130,9 @@
 .externalSearch details label { display: grid; gap: 8px; margin-top: 8px; }
 .externalSearch .externalKeyword { display: grid; gap: 6px; min-width: 0; }
 .externalSearch .searchPanel { align-items: end; }
+.loginPanel .rememberLogin { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.loginPanel .rememberLogin input { width: 18px; height: 18px; }
+.zLibraryResult { composes: resultItem; text-decoration: none; grid-template-columns: 48px minmax(0,1fr); }
 .matchOptions { display: flex; gap: 4px; justify-self: start; }
 .matchOptions button { min-height: 44px; padding: 0 13px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--ios-muted, var(--muted)); font-size: 13px; }
 .matchOptions button[aria-pressed="true"] { border-bottom-color: currentColor; color: var(--ios-blue, var(--theme-main)); font-weight: 650; }

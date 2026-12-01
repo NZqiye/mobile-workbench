@@ -1,7 +1,7 @@
 {
-  "version": "1.1.21",
-  "versionCode": 23,
-  "url": "https://github.com/NZqiye/mobile-workbench/releases/download/android-v1.1.21/qiyeonline-1.1.21.apk",
-  "sha256": "1329677bae145bd32852b59c81fa50bc7dd49aac2e90ea3e32cd3b3f0ab7e9a2",
-  "notes": "七夜书屋恢复立体书脊：横向滑动抽出选中的书，显示整张封面。搜书详情和已有藏书均可单独更换封面，新增起点中文网来源，保留原正文、进度和阅读时长。请直接覆盖安装，无需卸载。"
+  "version": "1.1.22",
+  "versionCode": 24,
+  "url": "https://github.com/NZqiye/mobile-workbench/releases/download/android-v1.1.22/qiyeonline-1.1.22.apk",
+  "sha256": "b677347bcd527a95aae6afd5dfe8e2ebd11b6cdc2c6e0f28b39d694f28337e7c",
+  "notes": "新增 Z-Library 账号登录和站内资源搜索，手机可加密记住账号密码。书架新增页面内确认移除，修复安卓点删除无反应。Z-Library 是否可用取决于站点线路与账号状态，访问拦截会明确提示。请直接覆盖安装。"
 }

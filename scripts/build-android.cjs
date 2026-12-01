@@ -19,7 +19,7 @@ fs.copyFileSync(path.join(root, 'public', 'icons', 'icon-512.png'), path.join(re
 fs.cpSync(path.join(root, 'android', 'res'), path.join(build, 'res'), { recursive: true });
 fs.copyFileSync(path.join(root, 'android', 'AndroidManifest.xml'), path.join(build, 'AndroidManifest.xml'));
 fs.copyFileSync(path.join(root, 'android', 'src', 'cc', 'qiyeonline', 'workbench', 'MainActivity.java'), path.join(build, 'MainActivity.java'));
-const sources = ['MainActivity.java', 'BundledAssets.java', 'BundledAssetPolicy.java', 'AppUpdater.java', 'UpdateFileProvider.java', 'FoodPhotoProvider.java', 'WorkbenchWidgets.java', 'WidgetWatchService.java', 'WidgetAssetConfigActivity.java', 'WidgetAnniversaryConfigActivity.java', 'WidgetPolicy.java', 'WidgetImages.java', 'UpdateSecurity.java', 'NativeReminders.java', 'ReminderReceiver.java', 'ReminderPolicy.java'];
+const sources = ['MainActivity.java', 'BookCredentials.java', 'BundledAssets.java', 'BundledAssetPolicy.java', 'AppUpdater.java', 'UpdateFileProvider.java', 'FoodPhotoProvider.java', 'WorkbenchWidgets.java', 'WidgetWatchService.java', 'WidgetAssetConfigActivity.java', 'WidgetAnniversaryConfigActivity.java', 'WidgetPolicy.java', 'WidgetImages.java', 'UpdateSecurity.java', 'NativeReminders.java', 'ReminderReceiver.java', 'ReminderPolicy.java'];
 for (const name of sources.slice(1)) fs.copyFileSync(path.join(root, 'android', 'src', 'cc', 'qiyeonline', 'workbench', name), path.join(build, name));
 const windows = process.platform === 'win32';
 const javaTool = name => process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 'bin', name + (windows ? '.exe' : '')) : name;
@@ -60,7 +60,7 @@ fs.copyFileSync(builtApk, apk);
 const checksum = crypto.createHash('sha256').update(fs.readFileSync(apk)).digest('hex');
 fs.writeFileSync(path.join(output, 'SHA256SUMS.txt'), `${checksum}  ${path.basename(apk)}\n`);
 const versionCode = Number(fs.readFileSync(path.join(root, 'android', 'AndroidManifest.xml'), 'utf8').match(/android:versionCode="(\d+)"/)[1]);
-const updateManifest = JSON.stringify({ version, versionCode, url: `https://github.com/NZqiye/mobile-workbench/releases/download/android-v${version}/${path.basename(apk)}`, sha256: checksum, notes: '七夜书屋恢复立体书脊：横向滑动抽出选中的书，显示整张封面。搜书详情和已有藏书均可单独更换封面，新增起点中文网来源，保留原正文、进度和阅读时长。请直接覆盖安装，无需卸载。' }, null, 2) + '\n';
+const updateManifest = JSON.stringify({ version, versionCode, url: `https://github.com/NZqiye/mobile-workbench/releases/download/android-v${version}/${path.basename(apk)}`, sha256: checksum, notes: '新增 Z-Library 账号登录和站内资源搜索，手机可加密记住账号密码。书架新增页面内确认移除，修复安卓点删除无反应。Z-Library 是否可用取决于站点线路与账号状态，访问拦截会明确提示。请直接覆盖安装。' }, null, 2) + '\n';
 fs.writeFileSync(path.join(output, 'app-update.json'), updateManifest);
 fs.writeFileSync(path.join(root, 'public', 'app-update.json'), updateManifest);
 console.log(`APK: ${apk}\nSHA-256: ${checksum}`);

@@ -222,6 +222,12 @@ public final class MainActivity extends Activity {
                         try {
                             data = new JSONObject(message.getData());
                             switch (data.optString("action")) {
+                                case "book-credentials":
+                                    try {
+                                        JSONObject result = BookCredentials.handle(MainActivity.this, data);
+                                        port.postMessage(new WebMessage(new JSONObject().put("id", data.getString("id")).put("credentials", result).toString()));
+                                    } catch (Exception credentialError) { replyNative(data.optString("id"), "无法读取或保存登录信息，请重试。", "Error"); }
+                                    break;
                                 case "reader-fullscreen":
                                     if (data.opt("enabled") instanceof Boolean) {
                                         boolean enabled = data.getBoolean("enabled");

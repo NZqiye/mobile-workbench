@@ -65,6 +65,7 @@ function BookForm({ value, onChange, onSubmit, onCancel, submitLabel }) {
 export default function BookShelf({ items = [], onSave, onDelete, accountKey }) {
   const [view, setView] = useState("shelf");
   const [zLibraryQuery, setZLibraryQuery] = useState("");
+  const [deleteCandidate, setDeleteCandidate] = useState(null);
   const [notice, setNotice] = useState("");
   const [filter, setFilter] = useState("全部");
   const [query, setQuery] = useState("");
@@ -106,6 +107,7 @@ export default function BookShelf({ items = [], onSave, onDelete, accountKey }) 
     setReaderBook(null);
     setReaderAccountKey(accountKey);
     setZLibraryQuery("");
+    setDeleteCandidate(null);
     setImporting(false);
     setNotice("");
     return () => { fileChoiceRef.current = null; };
@@ -313,8 +315,9 @@ export default function BookShelf({ items = [], onSave, onDelete, accountKey }) 
     setSelectedBookId(id);
   }
 
-  function deleteBook(book) {
-    if (!window.confirm(`将《${book.title}》移出书架？这本书的阅读进度和时长也会删除。`)) return;
+  function deleteBook(book, confirmed = false) {
+    if (!confirmed) { setDeleteCandidate(book.id); return; }
+    setDeleteCandidate(null);
     if (timerRef.current?.bookId === book.id) {
       timerRef.current = null;
       setActiveBookId(null);
@@ -459,7 +462,13 @@ export default function BookShelf({ items = [], onSave, onDelete, accountKey }) 
               <div className={styles.selectedDetails}>
                 <div className={styles.selectedHeading}>
                   <span className={`${styles.status} ${styles[`status${statusIndex >= 0 ? statusIndex : 0}`]}`}>{selectedBook.status || "想读"}</span>
+                  <button type="button" className={styles.removeBook} onClick={() => deleteBook(selectedBook)}>移出书架</button>
                 </div>
+                {deleteCandidate === selectedBook.id && <div className={styles.removeConfirmation} role="group" aria-label={`确认移出《${selectedBook.title}》`}>
+                  <p>移出《{selectedBook.title}》？这本书的阅读进度和时长也会删除。{selectedBook.sourceProvider === "local" && "本机导入的正文也会移除。"}</p>
+                  <button type="button" onClick={() => setDeleteCandidate(null)}>取消</button>
+                  <button type="button" className={styles.deleteButton} onClick={() => deleteBook(selectedBook, true)}>确认移出</button>
+                </div>}
                 <div className={styles.meta}><span>{selectedBook.category || "未分类"}</span><span>第 {Number(selectedBook.currentChapter || 0).toLocaleString()} 章{Number(selectedBook.totalChapters) > 0 ? ` / 共 ${Number(selectedBook.totalChapters).toLocaleString()} 章` : ""}</span></div>
                 {progress !== null && <div className={styles.progressLine}><div role="progressbar" aria-label={`${selectedBook.title}阅读进度`} aria-valuemin="0" aria-valuemax="100" aria-valuenow={progress}><span style={{ width: `${progress}%` }} /></div><small>{progress}%</small></div>}
                 <div className={styles.readingLine}>
@@ -477,7 +486,6 @@ export default function BookShelf({ items = [], onSave, onDelete, accountKey }) 
                   {selectedBook.status !== "已读" && <button type="button" onClick={() => advance(selectedBook)}>＋1 章</button>}
                   {sourceUrl && <a href={sourceUrl} target="_blank" rel="noreferrer">打开原文</a>}
                   <button type="button" onClick={() => startEditing(selectedBook)}>编辑</button>
-                  <button type="button" className={styles.deleteButton} onClick={() => deleteBook(selectedBook)}>删除</button>
                 </div>
               </div>
             </article>;

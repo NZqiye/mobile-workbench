@@ -13,7 +13,7 @@ function deletionContext(confirmed, activeBookId = 'book-1') {
   const state = { activeBookId, elapsedSeconds: 37, deleted: [], notice: '' };
   const timerRef = { current: session };
   const context = vm.createContext({
-    window: { confirm: message => { state.confirmation = message; return confirmed; } },
+    setDeleteCandidate: value => { state.deleteCandidate = value; },
     timerRef,
     setActiveBookId: value => { state.activeBookId = value; },
     setElapsedSeconds: value => { state.elapsedSeconds = value; },
@@ -30,7 +30,7 @@ function deletionContext(confirmed, activeBookId = 'book-1') {
 test('cancelling book removal preserves the book and running reading timer', () => {
   const { state, timerRef, session, context } = deletionContext(false);
   context.deleteBook({ id: 'book-1', title: '测试书名' });
-  assert.match(state.confirmation, /测试书名/);
+  assert.equal(state.deleteCandidate, 'book-1');
   assert.deepEqual(state.deleted, []);
   assert.equal(timerRef.current, session);
   assert.equal(state.activeBookId, 'book-1');
@@ -40,7 +40,7 @@ test('cancelling book removal preserves the book and running reading timer', () 
 
 test('confirmed removal deletes only the selected book and clears its timer', () => {
   const { state, timerRef, context } = deletionContext(true);
-  context.deleteBook({ id: 'book-1', title: '测试书名' });
+  context.deleteBook({ id: 'book-1', title: '测试书名' }, true);
   assert.deepEqual(state.deleted, ['book-1']);
   assert.equal(timerRef.current, null);
   assert.equal(state.activeBookId, null);
@@ -50,7 +50,7 @@ test('confirmed removal deletes only the selected book and clears its timer', ()
 
 test('removing a different book does not reset the active reading session', () => {
   const { state, timerRef, session, context } = deletionContext(true, 'book-2');
-  context.deleteBook({ id: 'book-1', title: '测试书名' });
+  context.deleteBook({ id: 'book-1', title: '测试书名' }, true);
   assert.deepEqual(state.deleted, ['book-1']);
   assert.equal(timerRef.current, session);
   assert.equal(state.activeBookId, 'book-2');
