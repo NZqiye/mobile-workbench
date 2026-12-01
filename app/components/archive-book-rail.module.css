@@ -12,15 +12,14 @@
 .side,.cap,.spine { position: absolute; left: 0; top: 0; box-sizing: border-box; transform-origin: top left; pointer-events: auto; }
 .side { left: var(--spine); top: calc(var(--spine) * .1); width: var(--cover); height: var(--height); transform: matrix(.66,-.30,0,1,0,0); border: 1px solid var(--edge); background: #f3f7f9; }
 .cap { width: var(--spine); height: var(--cover); transform: matrix(1,.1,.66,-.3,0,0); background: linear-gradient(90deg,#e5e1d4,#f3f0e6); border: 1px solid #aaa3914a; }
-.spine { display: grid; grid-template-rows: auto 1fr auto; place-items: center; width: var(--spine); height: var(--height); padding: 8px 0; transform: matrix(1,.1,0,1,0,0); background: #f2f0e9; border: 1px solid #9a978b80; }
+.spine { display: grid; grid-template-rows: 8px minmax(0,1fr) 5px; row-gap: 12px; place-items: center; width: var(--spine); height: var(--height); padding: 8px 0; transform: matrix(1,.1,0,1,0,0); background: #f2f0e9; border: 1px solid #9a978b80; }
 .spine small { color: #596064; font: 8px/1 ui-monospace, monospace; }
-.spine b { writing-mode: vertical-rl; max-height: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 10px/1.1 system-ui,sans-serif; letter-spacing: .03em; }
+.spine b { writing-mode: vertical-rl; align-self: stretch; min-height: 0; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; font: 500 10px/1.1 system-ui,sans-serif; letter-spacing: .03em; }
 .spine i { width: 5px; height: 5px; border: 1px solid #888e8c; border-radius: 50%; }
-.side { width: var(--solid-width, var(--cover)); }
-.cap { height: var(--solid-width, var(--cover)); }
-.spine, .side { height: var(--solid-height, var(--height)); }
 .bookJacket { display: grid; place-items: center; border: 0; background: #252e32; }
-.bookJacket img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.jacketArt { position: absolute; inset: 0; overflow: hidden; }
+.jacketArt::before { content: ''; position: absolute; inset: -20px; background: var(--art) center / cover; filter: blur(20px); opacity: .6; }
+.jacketArt img { position: relative; display: block; width: 100%; height: 100%; object-fit: contain; }
 .typeJacket { display: grid; align-content: center; justify-items: center; gap: 14px; padding: 10px; width: 100%; height: 100%; box-sizing: border-box; color: #f2f0e9; background: #282b2e; }
 .typeJacket strong { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; font-size: 16px; line-height: 1.4; overflow-wrap: anywhere; }
 .typeJacket small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 10px; }

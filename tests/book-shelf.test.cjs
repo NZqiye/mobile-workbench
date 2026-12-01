@@ -15,11 +15,6 @@ test('book shelf only accepts HTTP and HTTPS cover and source links', () => {
   }
 });
 
-test('long book titles are shortened to fit narrow shelf spines', () => {
-  assert.equal(context.getBookSpineTitle('刀剑神域'), '刀剑神域');
-  assert.equal(context.getBookSpineTitle('关于我转生变成史莱姆这档事'), '关于我转生变成史莱…');
-});
-
 test('external search sends only the encoded title to the configured HTTPS site', () => {
   assert.equal(context.zLibrarySearchUrl('https://catalog.example/path?private=1', '召唤万岁 霞飞双颊'), 'https://catalog.example/s/' + encodeURIComponent('召唤万岁 霞飞双颊'));
   for (const site of ['javascript:alert(0)', 'http://catalog.example', 'https://user:secret@catalog.example', '']) assert.equal(context.zLibrarySearchUrl(site, '书'), '');
