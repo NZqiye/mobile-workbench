@@ -48,9 +48,9 @@ export default function ArchiveBookRail({ railRef, books, selectedBook, onFocusB
     function measure() {
       const width = el.clientWidth;
       const spine = clamp(width * .043, 14, 18), pitch = Math.round(spine + 11), cover = clamp(width * .36, 112, 144);
-      const height = cover * 4 / 3, base = cover * .30 + height * .60 + 12;
+      const height = cover * 4 / 3, base = cover * .30 + height * .60 - 20;
       metrics.current = { pitch, cover, height, base, reduce, range: Math.ceil(width / pitch / 2) + 6, start: pitch / 2 - (spine + cover * .66) / 2 + cover * .84 * .66 };
-      for (const [k, v] of Object.entries({ pitch, spine, cover, height, stage: base + height + 52 })) el.style.setProperty(`--${k}`, `${v}px`);
+      for (const [k, v] of Object.entries({ pitch, spine, cover, height, stage: base + height + 24 })) el.style.setProperty(`--${k}`, `${v}px`);
       el.scrollTo({ left: (pad + Math.max(0, current.current.selected)) * pitch, behavior: "instant" });
       paint();
     }
@@ -103,7 +103,6 @@ export default function ArchiveBookRail({ railRef, books, selectedBook, onFocusB
 
   const ordinal = number(selected + 1);
   return <div className={styles.archive}>
-    <div className={styles.kicker}><span>01 / CATALOG</span><i /></div><strong className={styles.label}>我的藏书</strong>
     <div ref={railRef} className={styles.rail} role="group" aria-label="左右滑动选择书籍" onScroll={() => { if (!frame.current) frame.current = requestAnimationFrame(paint); }}
       onWheel={() => { goal.current = null; }} onPointerDown={event => {
         goal.current = null; ignoreClick.current = false;

@@ -71,6 +71,12 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        getSharedPreferences("book-credentials", MODE_PRIVATE).edit().clear().apply();
+        try {
+            java.security.KeyStore oldKeys = java.security.KeyStore.getInstance("AndroidKeyStore");
+            oldKeys.load(null);
+            if (oldKeys.containsAlias("qiye-zlibrary-credentials")) oldKeys.deleteEntry("qiye-zlibrary-credentials");
+        } catch (Exception ignored) { }
         foodPhoto = new File(getCacheDir(), "food-photo.jpg");
         foodPhoto.delete();
         root = new LinearLayout(this);
@@ -222,12 +228,6 @@ public final class MainActivity extends Activity {
                         try {
                             data = new JSONObject(message.getData());
                             switch (data.optString("action")) {
-                                case "book-credentials":
-                                    try {
-                                        JSONObject result = BookCredentials.handle(MainActivity.this, data);
-                                        port.postMessage(new WebMessage(new JSONObject().put("id", data.getString("id")).put("credentials", result).toString()));
-                                    } catch (Exception credentialError) { replyNative(data.optString("id"), "无法读取或保存登录信息，请重试。", "Error"); }
-                                    break;
                                 case "reader-fullscreen":
                                     if (data.opt("enabled") instanceof Boolean) {
                                         boolean enabled = data.getBoolean("enabled");

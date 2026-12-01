@@ -38,16 +38,8 @@
     }).then(data => data.notifications);
   };
   window.QiyeNative = {
-    version: '1.1.22',
+    version: '1.1.23',
     updateStatus: '',
-    bookCredentials(operation, owner, email, password) {
-      if (!port) return Promise.reject(new Error('手机连接尚未就绪，请稍后重试'));
-      return new Promise((resolve, reject) => {
-        const id = String(++sequence);
-        pending.set(id, { resolve, reject, action: 'book-credentials' });
-        port.postMessage(JSON.stringify({ id, action: 'book-credentials', operation, owner, ...(operation === 'put' ? { email, password } : {}) }));
-      }).then(data => data.credentials);
-    },
     checkUpdates() {
       if (!port) return false;
       send('update-check');

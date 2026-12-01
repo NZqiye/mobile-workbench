@@ -2,7 +2,6 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import BookSourceBrowser from "./book-source-browser";
-import ZLibrarySearch from "./z-library-search";
 import ArchiveBookRail from "./archive-book-rail";
 import BookCoverPicker from "./book-cover-picker";
 import LocalBookReader from "./local-book-reader";
@@ -64,7 +63,7 @@ function BookForm({ value, onChange, onSubmit, onCancel, submitLabel }) {
 
 export default function BookShelf({ items = [], onSave, onDelete, accountKey }) {
   const [view, setView] = useState("shelf");
-  const [zLibraryQuery, setZLibraryQuery] = useState("");
+  const [showAddOptions, setShowAddOptions] = useState(false);
   const [deleteCandidate, setDeleteCandidate] = useState(null);
   const [notice, setNotice] = useState("");
   const [filter, setFilter] = useState("全部");
@@ -106,12 +105,25 @@ export default function BookShelf({ items = [], onSave, onDelete, accountKey }) 
   useEffect(() => {
     setReaderBook(null);
     setReaderAccountKey(accountKey);
-    setZLibraryQuery("");
+    setShowAddOptions(false);
     setDeleteCandidate(null);
     setImporting(false);
     setNotice("");
     return () => { fileChoiceRef.current = null; };
   }, [accountKey]);
+
+  useEffect(() => {
+    const clearOldCredentials = () => {
+      for (const owner of ["personal-workbench", "test-workbench"]) window.QiyeNative?.bookCredentials?.("delete", owner).catch(() => {});
+    };
+    for (const owner of ["personal-workbench", "test-workbench"]) {
+      for (const prefix of ["zlibrary-email:", "book-external-site:"]) localStorage.removeItem(prefix + owner);
+    }
+    clearOldCredentials();
+    window.addEventListener("qiye-native-ready", clearOldCredentials);
+    fetch("/api/zlibrary", { method: "POST", credentials: "same-origin" }).catch(() => {});
+    return () => window.removeEventListener("qiye-native-ready", clearOldCredentials);
+  }, []);
 
   function centerBook(id) {
     const rail = bookRailRef.current;
@@ -395,25 +407,24 @@ export default function BookShelf({ items = [], onSave, onDelete, accountKey }) 
   return (
     <section className={styles.shelf} aria-label="七夜书屋书架">
       <input hidden type="file" ref={fileInputRef} accept=".epub,.txt,application/epub+zip,text/plain" aria-label="选择电子书文件" onChange={importFile} />
+      <header className={styles.libraryHeader}>
+        <p>{books.length ? `${books.length} 本藏书 · ${counts["在读"] || 0} 本在读` : "把想读的故事，收进自己的书架。"}</p>
+        <button type="button" className={styles.importButton} disabled={importing} onClick={() => chooseFile()}>导入书籍</button>
+      </header>
       <div className={styles.viewTabs} role="group" aria-label="七夜书屋功能">
-        <button type="button" aria-pressed={view === "shelf"} className={view === "shelf" ? styles.viewTabActive : ""} onClick={closeShelfBook}>我的书架</button>
-        <button type="button" aria-pressed={view === "source"} className={view === "source" ? styles.viewTabActive : ""} onClick={showSourceSearch}>搜小说</button>
-        <button type="button" aria-pressed={view === "zlibrary"} onClick={() => { if (timerRef.current) pauseReading(); setReaderBook(null); setView("zlibrary"); }}>Z-Library 搜书</button>
+        <button type="button" aria-pressed={view === "shelf"} onClick={closeShelfBook}>我的书架</button>
+        <button type="button" aria-pressed={view === "source"} onClick={showSourceSearch}>搜小说</button>
+        <button type="button" aria-pressed={view === "stats"} onClick={() => { if (timerRef.current) pauseReading(); setReaderBook(null); setView("stats"); }}>阅读统计</button>
       </div>
       {notice && <p className={styles.bookNotice} role="status">{notice}</p>}
-      {view === "source" || view === "zlibrary" ? <>
-        <div hidden={view !== "source"}>
+      {view === "source" ? (
         <BookSourceBrowser accountKey={accountKey} onAddBook={addSourceBook} onProgress={saveSourceProgress} onReadTime={saveSourceReadingTime} key="source-search" shelfBooks={books} onSaveCover={saveShelfCover} />
-        </div>
-        <div hidden={view !== "zlibrary"}>
-          <ZLibrarySearch key={accountKey} accountKey={accountKey} title={zLibraryQuery} onTitleChange={setZLibraryQuery} />
-        </div>
-      </> : readerBook?.sourceProvider === "local" && readerAccountKey === accountKey ? (
+      ) : readerBook?.sourceProvider === "local" && readerAccountKey === accountKey ? (
         <LocalBookReader key={readerBook.id} accountKey={accountKey} book={readerBook} onClose={closeShelfBook} onProgress={saveSourceProgress} onReadTime={saveSourceReadingTime} onRestore={chooseFile} />
       ) : readerBook && readerAccountKey === accountKey ? (
         <BookSourceBrowser mode={readerBook.sourceProvider === "shushan" ? "shelf" : "link"} accountKey={accountKey} initialBookRef={readerBook} onClose={closeShelfBook} onAddBook={(book) => addSourceBook(book, readerBook.id)} onProgress={saveSourceProgress} onReadTime={saveSourceReadingTime} key={`shelf-reader-${readerBook.id}`} shelfBooks={books} onSaveCover={saveShelfCover} />
       ) : <>
-      <div className={styles.overview}>
+      {view === "stats" ? <section className={styles.overview} aria-label="阅读统计"><h3>阅读的积累</h3>
         <div className={styles.countGroup} aria-label="书架统计">
           <div><strong>{books.length}</strong><span>本藏书</span></div>
           <div><strong>{counts["在读"] || 0}</strong><span>正在读</span></div>
@@ -426,16 +437,7 @@ export default function BookShelf({ items = [], onSave, onDelete, accountKey }) 
           <div><ReadingTime seconds={readingPeriods.year} className={styles.timeAmount} /><span>今年阅读</span></div>
         </div>
         <p className={styles.periodNote}>周一开始计算本周，按自然月和自然年汇总。{readingPeriods.untracked > 0 && "旧记录中未标注日期的时长仅保留在累计阅读中。"}</p>
-      </div>
-
-      <button type="button" className={styles.addBookCard} onClick={showSourceSearch}>
-        <span className={styles.addBookMark} aria-hidden="true">＋</span>
-        <span className={styles.addBookCopy}><strong>添加书籍</strong><small>从书源查找有正文的小说</small></span>
-        <span className={styles.addBookArrow} aria-hidden="true">›</span>
-      </button>
-
-      {!draft && <div className={styles.importActions}><button type="button" disabled={importing} onClick={() => chooseFile()}>导入 EPUB / TXT</button><button type="button" onClick={() => { if (timerRef.current) pauseReading(); setDraft(emptyDraft()); }}>手动记书（仅记录进度）</button></div>}
-      {draft && <BookForm value={draft} onChange={setDraft} onSubmit={saveBook} onCancel={() => setDraft(null)} submitLabel={draft.id ? "保存修改" : "保存阅读记录"} />}
+      </section> : <>
 
       <div className={styles.controls}>
         <div className={styles.searchBox} role="search">
@@ -450,6 +452,7 @@ export default function BookShelf({ items = [], onSave, onDelete, accountKey }) 
 
       {visibleBooks.length ? (
         <>
+          <div className={styles.readingWorkspace}>
           <ArchiveBookRail railRef={bookRailRef} books={visibleBooks} selectedBook={selectedBook} activeBookId={activeBookId} onFocusBook={focusShelfBook} />
           {selectedBook && (() => {
             const progress = Number(selectedBook.totalChapters) > 0 ? Math.min(100, Math.round(Number(selectedBook.currentChapter || 0) / Number(selectedBook.totalChapters) * 100)) : null;
@@ -460,6 +463,7 @@ export default function BookShelf({ items = [], onSave, onDelete, accountKey }) 
             const statusIndex = statuses.indexOf(selectedBook.status);
             return <article className={styles.selectedBook}>
               <div className={styles.selectedDetails}>
+                <h3 className={styles.readingHeading}>这本书的阅读进度</h3>
                 <div className={styles.selectedHeading}>
                   <span className={`${styles.status} ${styles[`status${statusIndex >= 0 ? statusIndex : 0}`]}`}>{selectedBook.status || "想读"}</span>
                   <button type="button" className={styles.removeBook} onClick={() => deleteBook(selectedBook)}>移出书架</button>
@@ -480,6 +484,7 @@ export default function BookShelf({ items = [], onSave, onDelete, accountKey }) 
                 </div>
                 {isSourceBook && <button type="button" className={styles.readButton} onClick={() => openShelfBook(selectedBook)}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4.7a1 1 0 0 1 1.5-.86l7.2 4.16a2.3 2.3 0 0 1 0 4L8.5 16.16A1 1 0 0 1 7 15.3z" /></svg>{Number(selectedBook.currentChapter) > 0 ? "继续阅读" : "开始阅读"}</button>}
                 {!isSourceBook && <button type="button" className={styles.readButton} onClick={() => openShelfBook(selectedBook)}>查找并关联正文</button>}
+                <details className={styles.bookManagement} key={selectedBook.id}><summary>管理这本书<span>换封面、编辑与进度</span></summary>
                 <BookCoverPicker key={selectedBook.id} book={selectedBook} onSelect={candidate => saveShelfCover(selectedBook.id, candidate)} />
                 <div className={styles.bookActions}>
                   {!isSourceBook && <button type="button" disabled={importing} onClick={() => chooseFile(selectedBook)}>导入本地正文</button>}
@@ -487,9 +492,11 @@ export default function BookShelf({ items = [], onSave, onDelete, accountKey }) 
                   {sourceUrl && <a href={sourceUrl} target="_blank" rel="noreferrer">打开原文</a>}
                   <button type="button" onClick={() => startEditing(selectedBook)}>编辑</button>
                 </div>
+                </details>
               </div>
             </article>;
           })()}
+          </div>
         </>
       ) : (
         <div className={styles.emptyState}>
@@ -499,6 +506,13 @@ export default function BookShelf({ items = [], onSave, onDelete, accountKey }) 
           {books.length > 0 && <button type="button" className={styles.primaryButton} onClick={() => { setQuery(""); setFilter("全部"); }}>清除搜索与筛选</button>}
         </div>
       )}
+      <div className={styles.addOptions}>
+        <button type="button" className={styles.primaryButton} onClick={showSourceSearch}>查找新书</button>
+        <button type="button" className={styles.quietButton} aria-expanded={showAddOptions} onClick={() => setShowAddOptions(value => !value)}>其他添加方式</button>
+        {showAddOptions && <div className={styles.importActions}><button type="button" disabled={importing} onClick={() => chooseFile()}>导入 EPUB / TXT</button><button type="button" onClick={() => { if (timerRef.current) pauseReading(); setDraft(emptyDraft()); }}>手动记书（仅记录进度）</button></div>}
+      </div>
+      {draft && <BookForm key={draft.id || "new"} value={draft} onChange={setDraft} onSubmit={saveBook} onCancel={() => setDraft(null)} submitLabel={draft.id ? "保存修改" : "保存阅读记录"} />}
+      </>}
       </>}
     </section>
   );
