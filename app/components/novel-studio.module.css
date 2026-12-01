@@ -1,0 +1,51 @@
+.studio { display: grid; gap: 16px; min-width: 0; color: var(--ios-ink, var(--ink)); }
+.top, .tools, .documentHead, .workMeta { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
+.top h3 { margin: 0; font-size: 20px; line-height: 1.5; }
+.top p, .hint { margin: 4px 0 0; color: var(--ios-muted, var(--muted)); font-size: 12px; line-height: 1.65; }
+.studio button, .studio summary { min-height: 44px; cursor: pointer; }
+.studio button { padding: 0 12px; border: 1px solid var(--glass-edge, var(--line)); border-radius: 8px; color: var(--ios-ink, var(--ink)); background: var(--glass-raised, var(--panel)); font-size: 12px; }
+.studio button:disabled { opacity: .5; cursor: default; }
+.studio .primary { background: var(--ios-blue, var(--theme-main)); border-color: transparent; color: var(--ios-on-accent, #fff); font-weight: 650; }
+.studio .quiet { border-color: transparent; background: transparent; color: var(--ios-muted, var(--muted)); }
+.studio .danger { color: #ae3b3b; }
+.studio :is(button,input,textarea,select,summary):focus-visible { outline: 2px solid var(--ios-blue, var(--theme-main)); outline-offset: 2px; }
+.studio input, .studio textarea, .studio select { width: 100%; min-width: 0; box-sizing: border-box; border: 1px solid var(--glass-edge, var(--line)); border-radius: 8px; padding: 10px 12px; color: var(--ios-ink, var(--ink)); background: var(--glass-inset, var(--panel)); font: inherit; }
+.studio input, .studio select { min-height: 44px; }
+.studio label { display: grid; gap: 7px; font-size: 12px; color: var(--ios-muted, var(--muted)); }
+.studio textarea { resize: vertical; line-height: 1.9; }
+.status { font-size: 12px; line-height: 1.6; color: var(--ios-muted, var(--muted)); }
+.error { padding: 12px; border: 1px solid #ae3b3b60; border-radius: 8px; color: #ae3b3b; font-size: 12px; line-height: 1.7; }
+.workList { display: grid; gap: 0; border-top: 1px solid var(--glass-edge, var(--line)); }
+.workRow { display: flex; gap: 12px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--glass-edge, var(--line)); padding: 16px 0; }
+.workRow > div { min-width: 0; }
+.workRow strong { display: block; font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
+.workRow small { display: block; margin-top: 5px; color: var(--ios-muted, var(--muted)); font-size: 11px; }
+.workRow button { flex-shrink: 0; }
+.newWork { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--glass-edge, var(--line)); border-radius: 12px; max-width: 540px; }
+.workspace { display: grid; grid-template-columns: 200px minmax(0,1fr); align-items: start; gap: 20px; }
+.chapters { min-width: 0; border-right: 1px solid var(--glass-edge, var(--line)); padding-right: 16px; }
+.chapters > summary { display: none; }
+@media(min-width:721px) { .chapters:not([open]) > :not(summary) { display: block; } .chapters:not([open]) > .chapterList { display: grid; } }
+.chapterList { display: grid; gap: 5px; margin: 12px 0; }
+.chapterList button { text-align: left; height: auto; padding: 10px; line-height: 1.5; border-color: transparent; background: transparent; overflow-wrap: anywhere; }
+.chapterList button[aria-pressed=true] { color: var(--ios-blue, var(--theme-main)); background: var(--glass-inset, var(--panel)); border-color: var(--glass-edge, var(--line)); }
+.chapterList small { display: block; color: var(--ios-muted, var(--muted)); font-size: 10px; margin-top: 3px; }
+.editor { min-width: 0; display: grid; gap: 12px; }
+.documentHead > label { flex: 1 1 180px; }
+.documentHead > label:last-child { flex: 0 1 105px; }
+.studio .manuscript { min-height: 55vh; border-color: var(--glass-edge, var(--line)); padding: 24px; background: var(--glass-raised, var(--panel)); font-family: "Noto Serif SC", "Songti SC", SimSun, serif; font-size: 18px; line-height: 2; caret-color: var(--ios-blue, var(--theme-main)); scroll-margin-block: 100px; }
+.settings, .history, .trash { border-top: 1px solid var(--glass-edge, var(--line)); min-width: 0; padding-top: 8px; }
+.settings summary, .history summary, .trash summary { display: flex; align-items: center; font-size: 13px; font-weight: 600; }
+.settings > div { display: grid; gap: 12px; padding: 8px 0 16px; }
+.settings textarea { min-height: 150px; }
+.confirmation { display: grid; gap: 10px; padding: 12px; background: var(--glass-inset, var(--panel)); border: 1px solid var(--glass-edge, var(--line)); border-radius: 10px; font-size: 12px; line-height: 1.7; }
+.recovery { width: 100%; min-height: 180px; }
+.preview { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 300px; overflow: auto; padding: 12px; font-size: 14px; line-height: 1.8; background: var(--glass-inset, var(--panel)); }
+@media(max-width:720px) {
+ .workspace { grid-template-columns: minmax(0,1fr); gap: 10px; }
+ .chapters { border-right: 0; border-bottom: 1px solid var(--glass-edge, var(--line)); padding: 0 0 8px; }
+ .chapters > summary { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
+ .studio .manuscript { padding: 16px; font-size: 18px; min-height: 52vh; }
+ .workMeta { align-items: flex-start; }
+ .top h3 { font-size: 18px; }
+}

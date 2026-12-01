@@ -10,8 +10,8 @@
 .libraryHeader { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 2px 4px; }
 .libraryHeader p { margin: 0; color: var(--ios-muted, var(--muted)); font-size: 12px; line-height: 1.6; }
 .importButton { flex-shrink: 0; min-height: 44px; padding: 0 13px; color: var(--ios-blue, var(--theme-main)); background: var(--glass-raised, var(--panel)); border: 1px solid var(--glass-edge, var(--line)); border-radius: 10px; font-size: 12px; }
-.viewTabs { display: flex; gap: 20px; border-bottom: 1px solid var(--glass-edge, var(--line)); }
-.viewTabs button { min-width: 0; min-height: 44px; padding: 0 1px 10px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--ios-muted, var(--muted)); background: transparent; font-size: 14px; font-weight: 600; }
+.viewTabs { display: flex; gap: clamp(12px, 3vw, 20px); overflow-x: auto; border-bottom: 1px solid var(--glass-edge, var(--line)); }
+.viewTabs button { flex: 0 0 auto; min-width: 0; min-height: 44px; padding: 0 1px 10px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--ios-muted, var(--muted)); background: transparent; font-size: 14px; font-weight: 600; }
 .viewTabs button[aria-pressed="true"] { color: var(--ios-blue, var(--theme-main)); border-bottom-color: currentColor; }
 .viewTabs button:focus-visible { outline: 2px solid var(--ios-blue, var(--theme-main)); outline-offset: 2px; }
 .bookNotice { margin: -6px 0 0; color: var(--ios-muted, var(--muted)); font-size: 12px; }

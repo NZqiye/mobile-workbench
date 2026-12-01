@@ -1,4 +1,5 @@
 "use client";
+import { mergeNovelDocuments } from "../lib/novel-studio";
 
 import { upcomingSubscriptions, phoneFeeProjection } from "../lib/subscriptions";
 
@@ -305,7 +306,7 @@ const marketSymbolNames = {
   sh603629: "利通电子",
   sh688507: "索辰科技",
 };
-const syncedCollections = ["notes", "plans", "consultations", "dietRecords", "anniversaries", "habits", "fundPortfolio", "indexTrackerItems", "watchCheckins", "assetRecords", "subscriptionRecords", "travelRecords", "exerciseRecords", "weightRecords", "lifeGoals", "bookShelf"];
+const syncedCollections = ["notes", "plans", "consultations", "dietRecords", "anniversaries", "habits", "fundPortfolio", "indexTrackerItems", "watchCheckins", "assetRecords", "subscriptionRecords", "travelRecords", "exerciseRecords", "weightRecords", "lifeGoals", "bookShelf", "novelDocuments"];
 const marketCacheVersion = 5;
 const fundCacheVersion = 2;
 const indexTrackerCacheVersion = 2;
@@ -1013,6 +1014,7 @@ function mergeDeletedIds(name, cloud) {
 }
 
 function mergeSyncedItems(name, localItems, cloudItems, cloud) {
+  if (name === "novelDocuments") return mergeNovelDocuments(localItems, cloudItems);
   if (name === "consultations") return mergeConsultations(localItems, cloudItems, cloud);
   const deletedIds = new Set(mergeDeletedIds(name, cloud));
   return mergeById(localItems, cloudItems, name === "assetRecords")
@@ -1101,6 +1103,7 @@ function mergeCloudWithLocal(cloud) {
       : withDefaultChineseHolidays(mergedAnniversaries, mergeDeletedIds("anniversaries", cloud)),
     lifeGoals: mergeSyncedItems("lifeGoals", readStorage("lifeGoals", []), cloud.lifeGoals, cloud),
     bookShelf: mergeSyncedItems("bookShelf", readStorage("bookShelf", []), cloud.bookShelf, cloud),
+    novelDocuments: mergeNovelDocuments(readStorage("novelDocuments", []), cloud.novelDocuments),
     waterTarget: cloud.waterTarget != null && Number.isFinite(Number(cloud.waterTarget))
       ? Number(cloud.waterTarget)
       : Number(readStorage("waterTarget", defaultWaterTarget)) || defaultWaterTarget,
@@ -6273,6 +6276,10 @@ export default function Workbench() {
   const [anniversaries, setAnniversaries] = useState([]);
   const [lifeGoals, setLifeGoals] = useState([]);
   const [bookShelf, setBookShelf] = useState([]);
+  const [novelDocuments, setNovelDocuments] = useState([]);
+  const [novelSyncStatus, setNovelSyncStatus] = useState("未登录时仅保存在本机");
+  const novelSyncTimer = useRef(null);
+  const novelSyncGeneration = useRef(0);
   const [waterTarget, setWaterTarget] = useState(defaultWaterTarget);
   const [habits, setHabits] = useState([]);
   const [done, setDone] = useState({});
@@ -6445,6 +6452,11 @@ export default function Workbench() {
       setLifeGoals(cloud.lifeGoals);
       writeStorage("lifeGoals", cloud.lifeGoals);
     }
+    if (Array.isArray(cloud.novelDocuments)) {
+      const next = mergeNovelDocuments(readStorage("novelDocuments", []), cloud.novelDocuments);
+      localStorage.setItem(key("novelDocuments"), JSON.stringify(next));
+      setNovelDocuments(next);
+    }
     if (Array.isArray(cloud.bookShelf)) {
       setBookShelf(cloud.bookShelf);
       writeStorage("bookShelf", cloud.bookShelf);
@@ -6525,6 +6537,7 @@ export default function Workbench() {
         saveCloudItem(nextSession, "anniversaries", merged.anniversaries),
         saveCloudItem(nextSession, "lifeGoals", merged.lifeGoals),
         saveCloudItem(nextSession, "bookShelf", merged.bookShelf),
+        saveCloudItem(nextSession, "novelDocuments", merged.novelDocuments),
         saveCloudItem(nextSession, "waterTarget", merged.waterTarget),
         saveCloudItem(nextSession, "habits", merged.habits),
         saveCloudItem(nextSession, "deletedHabitIds", merged.deletedHabitIds),
@@ -6565,6 +6578,7 @@ export default function Workbench() {
         saveCloudItem(nextSession, "anniversaries", merged.anniversaries),
         saveCloudItem(nextSession, "lifeGoals", merged.lifeGoals),
         saveCloudItem(nextSession, "bookShelf", merged.bookShelf),
+        saveCloudItem(nextSession, "novelDocuments", merged.novelDocuments),
         saveCloudItem(nextSession, "waterTarget", merged.waterTarget),
         saveCloudItem(nextSession, "habits", merged.habits),
         saveCloudItem(nextSession, "deletedHabitIds", merged.deletedHabitIds),
@@ -6645,6 +6659,7 @@ export default function Workbench() {
     setAnniversaries(nextAnniversaries);
     setLifeGoals(readStorage("lifeGoals", []));
     setBookShelf(readStorage("bookShelf", []));
+    setNovelDocuments(readStorage("novelDocuments", []));
     setWaterTarget(readStorage("waterTarget", defaultWaterTarget));
     setHabits(readStorage("habits", readStorage("checkins", [])));
     setDone(readStorage(`done:${todayKey()}`, {}));
@@ -7508,6 +7523,38 @@ export default function Workbench() {
     persist("plans", next);
   }
 
+  function saveNovelDocument(doc) {
+    const next = mergeNovelDocuments(readStorage("novelDocuments", []), [doc]);
+    const json = JSON.stringify(next);
+    localStorage.setItem(key("novelDocuments"), json);
+    setNovelDocuments(next);
+    const generation = ++novelSyncGeneration.current;
+    clearTimeout(novelSyncTimer.current);
+    const account = activeAccountId();
+    if (!session) { setNovelSyncStatus("未登录，原稿仅保存在本机"); return; }
+    setNovelSyncStatus("等待同步到云端…");
+    novelSyncTimer.current = setTimeout(async () => {
+      try {
+        const latestCloud = await loadCloudItems(session);
+        if (activeAccountId() !== account) return;
+        const merged = mergeNovelDocuments(readStorage("novelDocuments", []), latestCloud.novelDocuments);
+        localStorage.setItem(key("novelDocuments"), JSON.stringify(merged));
+        setNovelDocuments(merged);
+        if (new Blob([JSON.stringify({ name: "novelDocuments", value: merged })]).size > 3900000) throw new Error("原稿已超过本次云同步容量，请导出完整备份；本机编辑仍可继续");
+        await saveCloudItem(session, "novelDocuments", merged);
+        if (activeAccountId() === account && generation === novelSyncGeneration.current) setNovelSyncStatus("已同步到云端");
+      } catch (error) { if (activeAccountId() === account && generation === novelSyncGeneration.current) setNovelSyncStatus(`云同步失败，原稿仍在本机：${error.message}`); }
+    }, 1500);
+  }
+
+  useEffect(() => {
+    function receiveNovelChanges(event) {
+      if (event.key === key("novelDocuments")) setNovelDocuments(readStorage("novelDocuments", []));
+    }
+    window.addEventListener("storage", receiveNovelChanges);
+    return () => { window.removeEventListener("storage", receiveNovelChanges); clearTimeout(novelSyncTimer.current); };
+  }, []);
+
   function saveBookShelf(next) {
     setBookShelf(next);
     persist("bookShelf", next);
@@ -7907,6 +7954,7 @@ export default function Workbench() {
       anniversaries,
       lifeGoals,
       bookShelf,
+      novelDocuments: readStorage("novelDocuments", novelDocuments),
       waterTarget,
       habits,
       deletedHabitIds: readStorage("deletedHabitIds", []),
@@ -8037,6 +8085,12 @@ export default function Workbench() {
         persist("lifeGoals", payload.lifeGoals);
       }
       if (Array.isArray(payload.bookShelf)) saveBookShelf(payload.bookShelf);
+      if (Array.isArray(payload.novelDocuments)) {
+        const next = mergeNovelDocuments(readStorage("novelDocuments", []), payload.novelDocuments);
+        localStorage.setItem(key("novelDocuments"), JSON.stringify(next));
+        setNovelDocuments(next);
+        if (session) saveCloudItem(session, "novelDocuments", next).catch(error => setNovelSyncStatus(`云同步失败：${error.message}`));
+      }
       if (Number(payload.waterTarget)) {
         setWaterTarget(Number(payload.waterTarget));
         persist("waterTarget", Number(payload.waterTarget));
@@ -8385,7 +8439,7 @@ export default function Workbench() {
             </>
           )}
 
-          {activePage === "bookShelf" && <BookShelf items={bookShelf} onSave={saveBookShelf} onDelete={deleteBookFromShelf} accountKey={activeAccountId()} />}
+          {activePage === "bookShelf" && <BookShelf items={bookShelf} onSave={saveBookShelf} onDelete={deleteBookFromShelf} accountKey={activeAccountId()} novelDocuments={novelDocuments} onSaveNovel={saveNovelDocument} novelSyncStatus={novelSyncStatus} />}
 
           {activePage === "plans" && (
             <DailyArrangement

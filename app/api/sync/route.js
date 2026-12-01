@@ -1,5 +1,6 @@
 import { isAuthorized, isSameOrigin, readJson, unauthorizedResponse } from "../../../lib/access-auth";
 import { nowText, syncBodyLimit, syncConfig, validSyncName } from "../../../lib/sync-server";
+import { mergeNovelDocuments } from "../../../lib/novel-studio";
 
 function unconfigured() {
   return Response.json({ error: "云同步尚未配置服务端密钥" }, { status: 503 });
@@ -21,7 +22,9 @@ export async function GET(request) {
   const latest = new Map();
   for (const row of data || []) {
     const name = String(row.title).slice(config.userId.length + 1);
-    if (validSyncName(name) && !latest.has(name)) latest.set(name, row.note);
+    if (name === "novelDocuments") {
+      try { latest.set(name, JSON.stringify(mergeNovelDocuments(JSON.parse(latest.get(name) || "[]"), JSON.parse(row.note)))); } catch {}
+    } else if (validSyncName(name) && !latest.has(name)) latest.set(name, row.note);
   }
   const items = {};
   for (const [name, note] of latest) {
@@ -60,7 +63,8 @@ export async function POST(request) {
   if (error) return Response.json({ error: "云端记录保存失败，请稍后重试" }, { status: 500 });
 
   const newId = data?.[0]?.id;
-  if (newId) {
+  // Manuscript revisions are append-only: simultaneous devices cannot delete each other's original text.
+  if (newId && name !== "novelDocuments") {
     const { error: deleteError } = await config.supabase
       .from("workbench_records")
       .delete()

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import NovelStudio from "./novel-studio";
 import BookSourceBrowser from "./book-source-browser";
 import ArchiveBookRail from "./archive-book-rail";
 import BookCoverPicker from "./book-cover-picker";
@@ -61,7 +62,7 @@ function BookForm({ value, onChange, onSubmit, onCancel, submitLabel }) {
   );
 }
 
-export default function BookShelf({ items = [], onSave, onDelete, accountKey }) {
+export default function BookShelf({ items = [], onSave, onDelete, accountKey, novelDocuments = [], onSaveNovel, novelSyncStatus }) {
   const [view, setView] = useState("shelf");
   const [showAddOptions, setShowAddOptions] = useState(false);
   const [deleteCandidate, setDeleteCandidate] = useState(null);
@@ -415,9 +416,10 @@ export default function BookShelf({ items = [], onSave, onDelete, accountKey }) 
         <button type="button" aria-pressed={view === "shelf"} onClick={closeShelfBook}>我的书架</button>
         <button type="button" aria-pressed={view === "source"} onClick={showSourceSearch}>搜小说</button>
         <button type="button" aria-pressed={view === "stats"} onClick={() => { if (timerRef.current) pauseReading(); setReaderBook(null); setView("stats"); }}>阅读统计</button>
+        <button type="button" aria-pressed={view === "writing"} onClick={() => { if (timerRef.current) pauseReading(); setReaderBook(null); setView("writing"); }}>小说创作</button>
       </div>
       {notice && <p className={styles.bookNotice} role="status">{notice}</p>}
-      {view === "source" ? (
+      {view === "writing" ? <NovelStudio key={accountKey} accountKey={accountKey} documents={novelDocuments} onSave={onSaveNovel} syncStatus={novelSyncStatus} /> : view === "source" ? (
         <BookSourceBrowser accountKey={accountKey} onAddBook={addSourceBook} onProgress={saveSourceProgress} onReadTime={saveSourceReadingTime} key="source-search" shelfBooks={books} onSaveCover={saveShelfCover} />
       ) : readerBook?.sourceProvider === "local" && readerAccountKey === accountKey ? (
         <LocalBookReader key={readerBook.id} accountKey={accountKey} book={readerBook} onClose={closeShelfBook} onProgress={saveSourceProgress} onReadTime={saveSourceReadingTime} onRestore={chooseFile} />
