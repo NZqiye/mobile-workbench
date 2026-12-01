@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import BookReader from "./book-reader";
 import BookCoverPicker from "./book-cover-picker";
-import ZLibrarySearch from "./z-library-search";
 import styles from "./book-source-browser.module.css";
 
 const API_PATH = "/api/book-source";
@@ -720,7 +719,6 @@ export default function BookSourceBrowser({ onAddBook, onProgress, onReadTime, a
           />}
         </>
       )}
-      {!shelfMode && activeView === "search" && <ZLibrarySearch key={scopedAccountKey} accountKey={scopedAccountKey} title={linkBook?.title || keyword} onTitleChange={linkBook ? undefined : editKeyword} />}
     </section>
   );
 }

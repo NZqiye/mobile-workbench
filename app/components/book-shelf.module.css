@@ -7,7 +7,7 @@
   color: var(--ios-ink, var(--ink));
 }
 
-.viewTabs { display: flex; gap: 4px; width: fit-content; max-width: 100%; padding: 4px; border: 1px solid var(--glass-edge, var(--line)); border-radius: 12px; background: var(--glass-inset, var(--panel)); }
+.viewTabs { display: flex; flex-wrap: wrap; gap: 4px; width: fit-content; max-width: 100%; padding: 4px; border: 1px solid var(--glass-edge, var(--line)); border-radius: 12px; background: var(--glass-inset, var(--panel)); }
 .viewTabs button { min-width: 92px; min-height: 44px; padding: 0 14px; border: 0; border-radius: 9px; color: var(--ios-muted, var(--muted)); background: transparent; font-size: 13px; font-weight: 600; }
 .viewTabs button[aria-pressed="true"] { color: var(--ios-ink, var(--ink)); background: var(--glass-raised, var(--panel)); box-shadow: 0 1px 4px rgb(24 35 45 / .12); }
 .viewTabs button:focus-visible { outline: 2px solid var(--ios-blue, var(--theme-main)); outline-offset: 2px; }

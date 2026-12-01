@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import BookSourceBrowser from "./book-source-browser";
+import ZLibrarySearch from "./z-library-search";
 import ArchiveBookRail from "./archive-book-rail";
 import BookCoverPicker from "./book-cover-picker";
 import LocalBookReader from "./local-book-reader";
@@ -63,6 +64,7 @@ function BookForm({ value, onChange, onSubmit, onCancel, submitLabel }) {
 
 export default function BookShelf({ items = [], onSave, onDelete, accountKey }) {
   const [view, setView] = useState("shelf");
+  const [zLibraryQuery, setZLibraryQuery] = useState("");
   const [notice, setNotice] = useState("");
   const [filter, setFilter] = useState("全部");
   const [query, setQuery] = useState("");
@@ -103,6 +105,7 @@ export default function BookShelf({ items = [], onSave, onDelete, accountKey }) 
   useEffect(() => {
     setReaderBook(null);
     setReaderAccountKey(accountKey);
+    setZLibraryQuery("");
     setImporting(false);
     setNotice("");
     return () => { fileChoiceRef.current = null; };
@@ -392,11 +395,17 @@ export default function BookShelf({ items = [], onSave, onDelete, accountKey }) 
       <div className={styles.viewTabs} role="group" aria-label="七夜书屋功能">
         <button type="button" aria-pressed={view === "shelf"} className={view === "shelf" ? styles.viewTabActive : ""} onClick={closeShelfBook}>我的书架</button>
         <button type="button" aria-pressed={view === "source"} className={view === "source" ? styles.viewTabActive : ""} onClick={showSourceSearch}>搜小说</button>
+        <button type="button" aria-pressed={view === "zlibrary"} onClick={() => { if (timerRef.current) pauseReading(); setReaderBook(null); setView("zlibrary"); }}>Z-Library 搜书</button>
       </div>
       {notice && <p className={styles.bookNotice} role="status">{notice}</p>}
-      {view === "source" ? (
+      {view === "source" || view === "zlibrary" ? <>
+        <div hidden={view !== "source"}>
         <BookSourceBrowser accountKey={accountKey} onAddBook={addSourceBook} onProgress={saveSourceProgress} onReadTime={saveSourceReadingTime} key="source-search" shelfBooks={books} onSaveCover={saveShelfCover} />
-      ) : readerBook?.sourceProvider === "local" && readerAccountKey === accountKey ? (
+        </div>
+        <div hidden={view !== "zlibrary"}>
+          <ZLibrarySearch key={accountKey} accountKey={accountKey} title={zLibraryQuery} onTitleChange={setZLibraryQuery} />
+        </div>
+      </> : readerBook?.sourceProvider === "local" && readerAccountKey === accountKey ? (
         <LocalBookReader key={readerBook.id} accountKey={accountKey} book={readerBook} onClose={closeShelfBook} onProgress={saveSourceProgress} onReadTime={saveSourceReadingTime} onRestore={chooseFile} />
       ) : readerBook && readerAccountKey === accountKey ? (
         <BookSourceBrowser mode={readerBook.sourceProvider === "shushan" ? "shelf" : "link"} accountKey={accountKey} initialBookRef={readerBook} onClose={closeShelfBook} onAddBook={(book) => addSourceBook(book, readerBook.id)} onProgress={saveSourceProgress} onReadTime={saveSourceReadingTime} key={`shelf-reader-${readerBook.id}`} shelfBooks={books} onSaveCover={saveShelfCover} />
