@@ -31,7 +31,7 @@ function readerMotion(reduced = false) {
     performance: { now: () => now },
     window: { matchMedia: () => media },
     document: { createElement: element },
-    styles: { pageTurn: 'paper-turn', turnFront: 'front', turnFold: 'fold', turnBack: 'back', turnShadow: 'shadow' },
+    styles: { pageTurn: 'paper-turn', turnFront: 'front', turnFold: 'fold', turnBack: 'back', turnBackSheet: 'back-sheet', turnShadow: 'shadow' },
     requestAnimationFrame: callback => { frames.set(++sequence, callback); return sequence; },
     cancelAnimationFrame: id => frames.delete(id),
     motionRef: { current: { frame: 0, position: 0, velocity: 0 } },
@@ -135,4 +135,71 @@ test('loading or unavailable content never starts a page animation or saves a ne
   assert.equal(motion.context.pageTurnRef.current, null);
   assert.deepEqual(motion.state.saved, []);
   assert.equal(motion.frames.size, 0);
+});
+
+test('a dragged fold previews without saving, then continues from its current position when committed', () => {
+  const motion = readerMotion();
+  motion.run('startPageTurn(0, 1, true); pageTurnRef.current.draw(.45)');
+  const turn = motion.context.pageTurnRef.current;
+  assert.equal(motion.state.page, 0);
+  assert.deepEqual(motion.state.saved, []);
+  assert.equal(motion.frames.size, 0);
+  assert.equal(turn.progress, .45);
+  assert.equal(turn.layer.children[2].children[0].children[0].className, 'back-sheet');
+  assert.equal(turn.layer.children[2].children[0].children[0].style.width, '320px');
+  motion.run('selectPage(1, true)');
+  assert.equal(motion.context.pageTurnRef.current, turn);
+  assert.equal(turn.progress, .45);
+  assert.equal(turn.dragging, false);
+  assert.deepEqual(motion.state.saved, [1]);
+  motion.advance(100);
+  assert.ok(turn.progress > .45);
+  motion.advance(420);
+  assert.equal(motion.context.textRef.current.style.transform, 'translate3d(-360px, 0, 0)');
+  assert.equal(motion.context.pageTurnRef.current, null);
+});
+
+test('cancelling a dragged fold returns the original page and removes all temporary paper layers', () => {
+  const motion = readerMotion();
+  motion.run('startPageTurn(0, 1, true); pageTurnRef.current.draw(.3); selectPage(0, true)');
+  const turn = motion.context.pageTurnRef.current;
+  motion.advance(50);
+  assert.ok(turn.progress < .3 && turn.progress > 0);
+  motion.advance(420);
+  assert.equal(motion.state.page, 0);
+  assert.equal(motion.context.textRef.current.style.transform, 'translate3d(0px, 0, 0)');
+  assert.equal(motion.context.pageTurnRef.current, null);
+  assert.equal(turn.layer.removed, true);
+  assert.equal(motion.state.turning, false);
+  assert.equal(motion.frames.size, 0);
+});
+
+test('text anchors report exact page ranges and locate the same passage after repagination', () => {
+  const motion = readerMotion();
+  let charactersPerPage = 300;
+  const text = motion.context.textRef.current;
+  text.firstChild = { length: 1200 };
+  text.getBoundingClientRect = () => ({ left: -360 });
+  motion.context.document.createRange = () => {
+    let start = 0;
+    return {
+      setStart(node, offset) { start = offset; },
+      setEnd() {},
+      getClientRects() { return [{ left: -360 + Math.floor(start / charactersPerPage) * 360 }]; },
+    };
+  };
+  assert.equal(motion.run('getPageOffset(0)'), 0);
+  assert.equal(motion.run('getPageOffset(1)'), 300);
+  assert.equal(motion.run('getPageOffset(2)'), 600);
+  assert.equal(motion.run('getPageOffset(4)'), 1200);
+  assert.equal(motion.run('pageAtOffset(650)'), 2);
+  const locations = [];
+  motion.context.callbacksRef.current.onPageChange = (...values) => locations.push(values);
+  motion.run('selectPage(2, false)');
+  assert.deepEqual(locations, [[2, 600, 900]]);
+  charactersPerPage = 200;
+  motion.context.layoutRef.current.count = 6;
+  assert.equal(motion.run('pageAtOffset(650)'), 3);
+  assert.equal(motion.run('getPageOffset(3)'), 600);
+  assert.equal(motion.run('getPageOffset(4)'), 800);
 });

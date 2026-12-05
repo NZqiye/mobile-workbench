@@ -193,7 +193,7 @@ const pageDescriptions = {
   exercise: "记录跑步、球类训练与每日对战战绩",
   settings: "账号、通知与数据备份",
   record: "语音或文字录入，自动整理到对应栏目",
-  bookShelf: "收好想读与正在读的书，随时接着上次的章节",
+  bookShelf: "藏好每一本心动的书，让阅读成为日常。",
 };
 const defaultPetSupplies = { bone: 0, water: 0, toy: 0, stick: 0, gift: 0, cat: 0, happiness: 0 };
 const petSupplyItems = [
@@ -3910,6 +3910,8 @@ function assetCategory(item) {
 function AssetBoard({ items = [], status = "服役中", onAdd, onUpdate, onDelete }) {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
+  const formHeadingRef = useRef(null);
+  const editButtonRef = useRef(null);
   const [formName, setFormName] = useState("");
   const [formPrice, setFormPrice] = useState("");
   const [formDate, setFormDate] = useState(todayKey());
@@ -3941,6 +3943,19 @@ function AssetBoard({ items = [], status = "服役中", onAdd, onUpdate, onDelet
     return sum + price / days - price / (days + 1);
   }, 0);
 
+  useLayoutEffect(() => {
+    if (showForm) {
+      formHeadingRef.current?.focus({ preventScroll: true });
+      formHeadingRef.current?.scrollIntoView({ block: "center", behavior: "auto" });
+    } else {
+      if (editButtonRef.current?.isConnected) {
+        editButtonRef.current.focus({ preventScroll: true });
+        editButtonRef.current.closest(".asset-row")?.scrollIntoView({ block: "center", behavior: "auto" });
+      }
+      editButtonRef.current = null;
+    }
+  }, [showForm, editingId]);
+
   function resetForm() {
     setIconQuery("");
     setFormName(""); setFormPrice(""); setFormDate(todayKey()); setFormCategory("数码科技"); setFormStatus(status); setFormSaleDate(""); setFormSalePrice(""); setFormRetirementDate(""); setFormNotes(""); setFormIcon("thiings:box"); setIconTab("common"); setShowIconPicker(false); setEditingId(null); setShowForm(false);
@@ -3958,7 +3973,9 @@ function AssetBoard({ items = [], status = "服役中", onAdd, onUpdate, onDelet
     resetForm();
   }
 
-  function startEdit(item) {
+  function startEdit(item, button) {
+    editButtonRef.current = button;
+    setShowIconPicker(false); setIconQuery(""); setIconTab("common");
     setEditingId(item.id); setFormName(item.name); setFormPrice(String(item.price || "")); setFormDate(item.purchaseDate || todayKey()); setFormCategory(assetCategory(item)); setFormStatus(item.status || "服役中"); setFormSaleDate(item.saleDate || ""); setFormSalePrice(item.salePrice == null ? "" : String(item.salePrice)); setFormRetirementDate(item.retirementDate || ""); setFormNotes(item.notes || ""); setFormIcon(item.icon || "package"); setShowForm(true);
   }
 
@@ -3971,22 +3988,10 @@ function AssetBoard({ items = [], status = "服役中", onAdd, onUpdate, onDelet
     return Math.max(0, Math.ceil((today - new Date(dateStr)) / 86400000));
   }
 
-  return (
-    <section className="asset-board">
-      <div className="asset-summary">
-        <div className="asset-summary-main">
-          <strong>{activeItems.length} 件物品</strong>
-          <div className="asset-summary-stats">
-            <div><span>总金额</span><strong>¥{totalAmount.toLocaleString()}</strong></div>
-            <div><span>总日均</span><strong>¥{avgDaily.toFixed(2)}<small>/天</small></strong><small>每日约降 ¥{dailyDrop.toFixed(2)}</small></div>
-          </div>
-        </div>
-      </div>
-      <button className="asset-add-btn" type="button" onClick={() => { resetForm(); setShowForm(true); }}>+ 添加物品</button>
-      {showForm && (
-        <form className="asset-form" onSubmit={handleSubmit}>
+  const assetForm = showForm && (
+        <form className="asset-form" aria-label={editingId ? "编辑物品" : "添加物品"} onSubmit={handleSubmit}>
           <div className="asset-form-head">
-            <h3>{editingId ? "编辑物品" : "添加物品"}</h3>
+            <h3 ref={formHeadingRef} tabIndex={-1}>{editingId ? "编辑物品" : "添加物品"}</h3>
             <button type="button" onClick={resetForm}>取消</button>
           </div>
           <div className="asset-name-row">
@@ -4039,11 +4044,25 @@ function AssetBoard({ items = [], status = "服役中", onAdd, onUpdate, onDelet
           <input value={formNotes} onChange={(e) => setFormNotes(e.target.value)} placeholder="备注（选填）" />
           <button type="submit" className="asset-submit">{editingId ? "保存修改" : "添加"}</button>
         </form>
-      )}
+  );
+
+  return (
+    <section className="asset-board">
+      <div className="asset-summary">
+        <div className="asset-summary-main">
+          <strong>{activeItems.length} 件物品</strong>
+          <div className="asset-summary-stats">
+            <div><span>总金额</span><strong>¥{totalAmount.toLocaleString()}</strong></div>
+            <div><span>总日均</span><strong>¥{avgDaily.toFixed(2)}<small>/天</small></strong><small>每日约降 ¥{dailyDrop.toFixed(2)}</small></div>
+          </div>
+        </div>
+      </div>
+      <button className="asset-add-btn" type="button" onClick={() => { editButtonRef.current = null; resetForm(); setShowForm(true); }}>+ 添加物品</button>
+      {!editingId && assetForm}
       <div className="asset-list">
         {visibleItems.length === 0 && <p className="empty">还没有{status}的资产。</p>}
         {visibleItems.map((item) => (
-          <div className={`asset-row ${item.status !== "服役中" ? "asset-retired" : ""}`} key={item.id}>
+          <div className={`asset-row ${item.status !== "服役中" && editingId !== item.id ? "asset-retired" : ""}`} key={item.id}>
             <div className="asset-row-main">
               <div className="asset-row-icon"><AssetIcon name={item.icon} size={36} /></div>
               <div className="asset-row-info">
@@ -4058,9 +4077,10 @@ function AssetBoard({ items = [], status = "服役中", onAdd, onUpdate, onDelet
             </div>
             <div className="asset-row-actions">
               <span className={`asset-status-tag ${item.status === "服役中" ? "active" : ""}`}>{item.status}</span>
-              <button type="button" onClick={() => startEdit(item)}>编辑</button>
-              <button type="button" onClick={() => { if (window.confirm("确定删除" + item.name + "？")) onDelete(item.id); }}>删除</button>
+              <button type="button" aria-expanded={showForm && editingId === item.id} onClick={(event) => startEdit(item, event.currentTarget)}>编辑</button>
+              <button type="button" onClick={() => { if (window.confirm("确定删除" + item.name + "？")) { onDelete(item.id); if (editingId === item.id) resetForm(); } }}>删除</button>
             </div>
+            {editingId === item.id && assetForm}
           </div>
         ))}
       </div>
@@ -8503,7 +8523,7 @@ export default function Workbench() {
                       <button className={assetView === status ? "active" : ""} type="button" key={status} onClick={() => setAssetView(status)}>{status}</button>
                     ))}
                   </div>
-                  <AssetBoard items={assetItems} status={assetView} onAdd={addAsset} onUpdate={updateAsset} onDelete={deleteAsset} />
+                  <AssetBoard key={assetView} items={assetItems} status={assetView} onAdd={addAsset} onUpdate={updateAsset} onDelete={deleteAsset} />
                 </>
               ) : assetSection === "travel" ? (
                 <TravelBoard items={travelRecords} onAdd={addTravel} onUpdate={updateTravel} onDelete={deleteTravel} />

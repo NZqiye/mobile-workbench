@@ -9,7 +9,7 @@ const modulePath = path.join(__dirname, '../lib/book-reading-stats.js');
 const source = fs.readFileSync(modulePath, 'utf8').replace(/export function/g, 'function');
 const context = vm.createContext({ Date });
 vm.runInContext(source, context);
-const { addReadingSeconds, periodReadingSeconds } = context;
+const { addReadingSeconds, periodReadingSeconds, readingStatistics } = context;
 const plain = value => JSON.parse(JSON.stringify(value));
 
 test('new reading seconds preserve metadata and old totals without inventing historical dates', () => {
@@ -92,4 +92,116 @@ test('subsecond boundaries preserve the exact whole-second increment', () => {
   const updated = addReadingSeconds({}, 15, new Date(2026, 10, 30, 0, 0, 7, 500));
   assert.equal(Object.values(updated.readingByDate).reduce((sum, value) => sum + value, 0), 15);
   assert.equal(updated.readingSeconds, 15);
+});
+
+test('reading statistics merge books by date while keeping old undated totals separate', () => {
+  const books = [
+    { readingSeconds: 1000, readingByDate: { '2026-12-31': 120, '2027-01-01': 180, '2027-01-03': 60, '2027-01-04': 45 } },
+    { readingSeconds: 200, readingByDate: { '2027-01-04': 30, '2027-01-02': 90, '2027-01-05': 40, '2027-02-30': 999 } },
+  ];
+  const result = readingStatistics(books, new Date(2027, 0, 4, 12));
+  assert.deepEqual(plain({ today: result.today, week: result.week, month: result.month, year: result.year, total: result.total, untracked: result.untracked }), { today: 75, week: 75, month: 405, year: 405, total: 1200, untracked: 635 });
+  assert.deepEqual(plain(result.byDate), { '2026-12-31': 120, '2027-01-01': 180, '2027-01-02': 90, '2027-01-03': 60, '2027-01-04': 75 });
+  assert.equal(result.activeDays, 5);
+  assert.equal(result.currentStreak, 5);
+  assert.equal(result.longestStreak, 5);
+  assert.deepEqual(plain(result.series.week.slice(-2)), [
+    { key: '2026-12-28', label: '12/28', detail: '2026-12-28 至 2027-01-03', seconds: 450, activeDays: 4, future: false },
+    { key: '2027-01-04', label: '1/4', detail: '2027-01-04 至 2027-01-10', seconds: 75, activeDays: 1, future: false },
+  ]);
+  assert.equal(result.series.year.find(point => point.key === '2026').seconds, 120);
+  assert.equal(result.series.year.find(point => point.key === '2027').seconds, 405);
+});
+
+test('day and week series include zero-record intervals and end with the current natural period', () => {
+  const result = readingStatistics([{ readingSeconds: 120, readingByDate: { '2026-12-22': 30, '2027-01-04': 90 } }], new Date(2027, 0, 4));
+  assert.equal(result.series.day.length, 14);
+  assert.deepEqual(plain(result.series.day[0]), { key: '2026-12-22', label: '12/22', detail: '2026-12-22', seconds: 30, activeDays: 1, future: false });
+  assert.deepEqual(plain(result.series.day[1]), { key: '2026-12-23', label: '12/23', detail: '2026-12-23', seconds: 0, activeDays: 0, future: false });
+  assert.deepEqual(plain(result.series.day.at(-1)), { key: '2027-01-04', label: '1/4', detail: '2027-01-04', seconds: 90, activeDays: 1, future: false });
+  assert.equal(result.series.week.length, 8);
+  assert.equal(result.series.week[0].key, '2026-11-16');
+  assert.equal(result.series.week.at(-1).key, '2027-01-04');
+  assert.equal(result.series.week.at(-1).seconds, result.week);
+});
+
+test('month and year series use this calendar year and five ascending years without admitting future records', () => {
+  const book = { readingSeconds: 600, readingByDate: { '2021-01-01': 10, '2022-12-31': 20, '2025-12-31': 30, '2026-01-01': 40, '2026-07-10': 50, '2026-07-11': 60, '2026-08-01': 70, '2027-01-01': 80 } };
+  const result = readingStatistics([book], new Date(2026, 6, 10));
+  assert.equal(result.series.month.length, 12);
+  assert.deepEqual(plain(result.series.month[6]), { key: '2026-07', label: '7月', detail: '2026年7月', seconds: 50, activeDays: 1, future: false });
+  assert.deepEqual(plain(result.series.month[7]), { key: '2026-08', label: '8月', detail: '2026年8月', seconds: 0, activeDays: 0, future: true });
+  assert.equal(result.series.month.filter(point => point.future).length, 5);
+  assert.deepEqual(plain(result.series.year.map(point => point.key)), ['2022', '2023', '2024', '2025', '2026']);
+  assert.deepEqual(plain(result.series.year.at(-1)), { key: '2026', label: '2026', detail: '2026年', seconds: 90, activeDays: 2, future: false });
+  assert.deepEqual(plain(Object.keys(result.byDate).sort()), ['2021-01-01', '2022-12-31', '2025-12-31', '2026-01-01', '2026-07-10']);
+  assert.equal(result.activeDays, 5);
+});
+
+test('legacy cumulative time never becomes a dated reading day or an invented streak', () => {
+  const result = readingStatistics([{ readingSeconds: 7200 }, { readingSeconds: '60.9' }, { readingSeconds: Infinity }, { readingSeconds: -20 }], new Date(2026, 11, 5));
+  assert.equal(result.total, 7260);
+  assert.equal(result.untracked, 7260);
+  assert.equal(result.today, 0);
+  assert.equal(result.week, 0);
+  assert.equal(result.activeDays, 0);
+  assert.equal(result.currentStreak, 0);
+  assert.equal(result.longestStreak, 0);
+  assert.deepEqual(plain(result.byDate), {});
+  assert.ok(Object.values(result.series).flat().every(point => point.seconds === 0 && point.activeDays === 0));
+});
+
+test('a streak can end yesterday but a missed yesterday breaks the current streak', () => {
+  const book = { readingSeconds: 6, readingByDate: { '2026-11-27': 1, '2026-11-28': 1, '2026-11-29': 1, '2026-12-02': 1, '2026-12-03': 1, '2026-12-04': 1 } };
+  const beforeReadingToday = readingStatistics([book], new Date(2026, 11, 5));
+  assert.equal(beforeReadingToday.currentStreak, 3);
+  assert.equal(beforeReadingToday.longestStreak, 3);
+  assert.equal(readingStatistics([book], new Date(2026, 11, 6)).currentStreak, 0);
+  const withToday = addReadingSeconds(book, 10, new Date(2026, 11, 5, 12));
+  const afterReadingToday = readingStatistics([withToday], new Date(2026, 11, 5, 12));
+  assert.equal(afterReadingToday.currentStreak, 4);
+  assert.equal(afterReadingToday.longestStreak, 4);
+});
+
+test('streaks and daily series accept leap day and reject dates that did not exist', () => {
+  const book = { readingSeconds: 300, readingByDate: { '2023-02-28': 10, '2023-02-29': 999, '2023-03-01': 20, '2024-02-28': 30, '2024-02-29': 40, '2024-03-01': 50, '2024-03-02': 60, 'invalid': 999, '2024-02-27': -1, '2024-02-26': Infinity } };
+  const result = readingStatistics([book], new Date(2024, 2, 1));
+  assert.equal(result.currentStreak, 3);
+  assert.equal(result.longestStreak, 3);
+  assert.equal(result.activeDays, 5);
+  assert.equal(result.byDate['2023-02-29'], undefined);
+  assert.equal(result.byDate['2024-03-02'], undefined);
+  assert.deepEqual(plain(result.series.day.slice(-3).map(point => ({ key: point.key, seconds: point.seconds }))), [{ key: '2024-02-28', seconds: 30 }, { key: '2024-02-29', seconds: 40 }, { key: '2024-03-01', seconds: 50 }]);
+});
+
+test('empty statistics retain complete zero series and do not claim any activity', () => {
+  const result = readingStatistics([], new Date(2026, 11, 5));
+  for (const key of ['today', 'week', 'month', 'year', 'total', 'untracked', 'activeDays', 'currentStreak', 'longestStreak']) assert.equal(result[key], 0);
+  assert.deepEqual(plain(result.byDate), {});
+  assert.deepEqual(plain(Object.fromEntries(Object.entries(result.series).map(([key, value]) => [key, value.length]))), { day: 14, week: 8, month: 12, year: 5 });
+  assert.ok(Object.values(result.series).flat().every(point => point.seconds === 0 && point.activeDays === 0 && point.future === false));
+});
+
+test('statistics do not mutate stored books and a running preview is added exactly once', () => {
+  const original = Object.freeze({ id: 'a', readingSeconds: 120, readingByDate: Object.freeze({ '2026-12-04': 60, '2026-12-05': 60 }) });
+  const books = Object.freeze([original]);
+  const now = new Date(2026, 11, 5, 12);
+  const before = JSON.stringify(books);
+  const base = readingStatistics(books, now);
+  const preview = readingStatistics([addReadingSeconds(original, 15, now)], now);
+  assert.equal(preview.today, base.today + 15);
+  assert.equal(preview.total, base.total + 15);
+  assert.equal(preview.untracked, base.untracked);
+  preview.byDate['2026-12-05'] = 999;
+  assert.equal(readingStatistics(books, now).today, 60);
+  assert.equal(JSON.stringify(books), before);
+});
+
+test('DST transitions retain consecutive local dates in day and week series', () => {
+  const result = inTimezone('America/New_York', `ctx.readingStatistics([{ readingSeconds: 3, readingByDate: { '2026-03-07': 1, '2026-03-08': 1, '2026-03-09': 1 } }], new Date(2026, 2, 9))`);
+  assert.deepEqual(result.series.day.slice(-3).map(point => point.key), ['2026-03-07', '2026-03-08', '2026-03-09']);
+  assert.equal(result.currentStreak, 3);
+  assert.equal(result.longestStreak, 3);
+  assert.equal(result.series.week.at(-1).key, '2026-03-09');
+  assert.equal(result.series.week.at(-2).key, '2026-03-02');
 });

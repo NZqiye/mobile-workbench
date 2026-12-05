@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import BookReader from "./book-reader";
 import BookCoverPicker from "./book-cover-picker";
+import ReaderCatalog, { useReaderBookmarks } from "./reader-catalog";
+import { readerBookmarkExcerpt, readerChapterKey } from "../../lib/reader-bookmarks";
 import styles from "./book-source-browser.module.css";
 
 const API_PATH = "/api/book-source";
@@ -103,18 +105,16 @@ function chapterRestrictionMessage(chapter) {
   return "书源没有确认该章节为免费内容，出于安全考虑未请求正文。";
 }
 
-function matchingChapters(chapters, query) {
-  const keyword = query.trim().toLocaleLowerCase();
-  return chapters.map((chapter, index) => ({ chapter, index }))
-    .filter(({ chapter, index }) => !keyword || chapterTitle(chapter, index).toLocaleLowerCase().includes(keyword));
-}
-
 function resumeChapterIndex(book, chapters) {
   if (!chapters.length) return -1;
-  if (Number.isSafeInteger(book?.lastReadChapterIndex) && book.lastReadChapterIndex >= 0) return Math.min(book.lastReadChapterIndex, chapters.length - 1);
+  let index = -1;
+  if (Number.isSafeInteger(book?.lastReadChapterIndex) && book.lastReadChapterIndex >= 0) index = Math.min(book.lastReadChapterIndex, chapters.length - 1);
   const progress = Number(book?.currentChapter);
-  if (Number.isSafeInteger(progress) && progress > 0) return Math.min(progress - 1, chapters.length - 1);
-  return chapters.findIndex(canReadChapter);
+  if (index < 0 && Number.isSafeInteger(progress) && progress > 0) index = Math.min(progress - 1, chapters.length - 1);
+  if (index < 0) return chapters.findIndex(canReadChapter);
+  while (index < chapters.length && chapters[index]?.isVolume === true) index += 1;
+  if (index < chapters.length) return index;
+  return chapters.findLastIndex(chapter => chapter?.isVolume !== true);
 }
 
 function contentText(value) {
@@ -194,7 +194,6 @@ async function requestBookSource(accountKey, payload) {
 function Icon({ name }) {
   if (name === "search") return <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.3" /><path d="m15.5 15.5 4.2 4.2" /></svg>;
   if (name === "back") return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 5-7 7 7 7M8 12h12" /></svg>;
-  if (name === "lock") return <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></svg>;
   if (name === "book") return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h10.5A3.5 3.5 0 0 1 19 8v12H8a3 3 0 0 1-3-3z" /><path d="M5 16.5h11.5M8 4.5v12" /></svg>;
   return null;
 }
@@ -237,12 +236,14 @@ export default function BookSourceBrowser({ onAddBook, onProgress, onReadTime, a
   const [coverChoices, setCoverChoices] = useState({});
   const savedByRef = new Map(shelfBooks.filter(book => book.sourceProvider === "shushan" && book.sourceRef).map(book => [searchBookKey({ ref: book.sourceRef }), book]));
   const [chapters, setChapters] = useState([]);
-  const [chapterQuery, setChapterQuery] = useState("");
   const [catalogError, setCatalogError] = useState("");
   const [activeChapter, setActiveChapter] = useState(null);
   const [activeChapterIndex, setActiveChapterIndex] = useState(-1);
   const [chapterContent, setChapterContent] = useState("");
   const [readerInitialPage, setReaderInitialPage] = useState(0);
+  const [readerInitialOffset, setReaderInitialOffset] = useState(undefined);
+  const [readerPosition, setReaderPosition] = useState({ pageIndex: 0 });
+  const bookmarkState = useReaderBookmarks(scopedAccountKey, selectedBook ? JSON.stringify(["shushan", searchBookKey(selectedBook)]) : "");
 
   useEffect(() => {
     requestSequence.current += 1;
@@ -261,12 +262,13 @@ export default function BookSourceBrowser({ onAddBook, onProgress, onReadTime, a
     setBookDetail(null);
     setCoverChoices({});
     setChapters([]);
-    setChapterQuery("");
     setCatalogError("");
     setActiveChapter(null);
     setActiveChapterIndex(-1);
     setChapterContent("");
     setReaderInitialPage(0);
+    setReaderInitialOffset(undefined);
+    setReaderPosition({ pageIndex: 0 });
     return () => { requestSequence.current += 1; };
   }, [tokenStorageKey, emailStorageKey, scopedAccountKey]);
 
@@ -324,7 +326,6 @@ export default function BookSourceBrowser({ onAddBook, onProgress, onReadTime, a
     setSelectedBook(null);
     setBookDetail(null);
     setChapters([]);
-    setChapterQuery("");
     setActiveChapter(null);
     setActiveChapterIndex(-1);
     setChapterContent("");
@@ -387,7 +388,10 @@ export default function BookSourceBrowser({ onAddBook, onProgress, onReadTime, a
     setSelectedBook(book);
     setBookDetail(null);
     setChapters([]);
-    setChapterQuery("");
+    setActiveChapter(null);
+    setActiveChapterIndex(-1);
+    setReaderInitialOffset(undefined);
+    setReaderPosition({ pageIndex: 0 });
     setCatalogError("");
     setError("");
     setNotice("");
@@ -436,12 +440,14 @@ export default function BookSourceBrowser({ onAddBook, onProgress, onReadTime, a
     setBusy("");
   }
 
-  async function openChapter(chapter, index, sourceBook = bookDetail || selectedBook, pageIndex = 0) {
+  async function openChapter(chapter, index, sourceBook = bookDetail || selectedBook, pageIndex = 0, textOffset) {
     const requestId = ++requestSequence.current;
     setActiveChapter(chapter);
     setActiveChapterIndex(index);
     setChapterContent("");
     setReaderInitialPage(pageIndex);
+    setReaderInitialOffset(textOffset);
+    setReaderPosition({ pageIndex: Math.max(0, pageIndex), ...(Number.isSafeInteger(textOffset) ? { textOffset } : {}) });
     setError("");
     setNotice("");
     setActiveView("reader");
@@ -477,14 +483,16 @@ export default function BookSourceBrowser({ onAddBook, onProgress, onReadTime, a
   }
 
   function openAdjacentChapter(offset) {
-    const nextIndex = activeChapterIndex + offset;
+    let nextIndex = activeChapterIndex + offset;
+    while (chapters[nextIndex]?.isVolume === true) nextIndex += offset;
     const nextChapter = chapters[nextIndex];
     if (!nextChapter) return;
     openChapter(nextChapter, nextIndex, bookDetail || selectedBook, offset < 0 ? -1 : 0);
   }
 
-  function saveReaderPage(pageIndex) {
+  function saveReaderPage(pageIndex, textOffset, textEndOffset) {
     if (currentAccountRef.current !== scopedAccountKey || activeView !== "reader" || busy || !chapterContent || !Number.isSafeInteger(pageIndex) || pageIndex < 0) return;
+    setReaderPosition({ pageIndex, textOffset, textEndOffset });
     onProgress?.({ sourceRef: itemRef(bookDetail || selectedBook), chapterIndex: activeChapterIndex, pageIndex });
   }
 
@@ -500,13 +508,6 @@ export default function BookSourceBrowser({ onAddBook, onProgress, onReadTime, a
     setChapterContent("");
     setError("");
     setNotice("");
-    setChapterQuery("");
-  }
-
-  function jumpToChapter(event) {
-    event.preventDefault();
-    const match = matchingChapters(chapters, chapterQuery).find(({ chapter }) => chapter?.isVolume !== true);
-    if (match) openChapter(match.chapter, match.index);
   }
 
   async function addSelectedBook() {
@@ -569,6 +570,9 @@ export default function BookSourceBrowser({ onAddBook, onProgress, onReadTime, a
   const savedBook = savedByRef.get(displayKey);
   const displayCover = displayChoice?.coverUrl || itemCover(savedBook) || itemCover(displayBook) || itemCover(selectedBook);
   const activeChapterTitle = activeChapter ? chapterTitle(activeChapter, activeChapterIndex) : "";
+  const readerChapterCount = chapters.filter(chapter => chapter?.isVolume !== true).length;
+  const readerChapterIndex = activeChapterIndex >= 0 ? chapters.slice(0, activeChapterIndex).filter(chapter => chapter?.isVolume !== true).length : -1;
+  const bookmarkPosition = { ...readerPosition, chapterIndex: activeChapterIndex, chapterKey: readerChapterKey(activeChapter), title: activeChapterTitle };
   const results = useMemo(() => {
     const list = matchingBooks(searchResult, exactOnly);
     if (!linkBook?.author) return list;
@@ -582,7 +586,6 @@ export default function BookSourceBrowser({ onAddBook, onProgress, onReadTime, a
     else emptyTitle = searchResult.nextPage ? "本页没有可显示的书籍" : "没有找到相关书籍";
   }
   const moreError = activeView === "search" && searchResult?.nextPage && error;
-  const visibleChapters = useMemo(() => matchingChapters(chapters, chapterQuery), [chapters, chapterQuery]);
 
   if (sessionAccountKey !== scopedAccountKey) return <section className={styles.browser} aria-label="书源搜索"><div className={styles.loadingPanel}>正在恢复书源会话…</div></section>;
 
@@ -665,7 +668,7 @@ export default function BookSourceBrowser({ onAddBook, onProgress, onReadTime, a
                 <div className={styles.detailCopy}>
                   <h3>{displayBookTitle}</h3>
                   <p className={styles.byline}>{itemAuthor(displayBook) || "作者未收录"}</p>
-                  <div className={styles.bookMeta}><span>{textValue(displayBook?.category, displayBook?.type) || "小说"}</span><span>{textValue(displayBook?.wordCount, displayBook?.size, displayBook?.words) || "连载中"}</span><span>{chapters.length ? `${chapters.length} 章` : busy === "detail" ? "目录加载中" : "暂无目录"}</span></div>
+                  <div className={styles.bookMeta}><span>{textValue(displayBook?.category, displayBook?.type) || "小说"}</span>{textValue(displayBook?.wordCount, displayBook?.size, displayBook?.words) && <span>{textValue(displayBook?.wordCount, displayBook?.size, displayBook?.words)}</span>}<span>{chapters.length ? `${readerChapterCount} 章` : busy === "detail" ? "目录加载中" : "暂无目录"}</span></div>
                   {itemDescription(displayBook) && <p className={styles.description}>{itemDescription(displayBook)}</p>}
                   {!shelfMode && <button type="button" className={styles.addButton} onClick={addSelectedBook} disabled={Boolean(busy) || !chapters.some(canReadChapter)}>{busy === "verify" ? "正在验证正文…" : busy === "detail" ? "正在检查目录…" : !chapters.some(canReadChapter) ? "暂无可验证的正文" : linkBook ? "关联到这本书" : "加入书架"}</button>}
                 </div>
@@ -674,48 +677,30 @@ export default function BookSourceBrowser({ onAddBook, onProgress, onReadTime, a
                   if (savedBook) onSaveCover?.(savedBook.id, candidate);
                 }} />
               </article>
-              <div className={styles.catalogPanel}>
-                <div className={styles.sectionHeading}><strong>章节目录</strong><span>{chapters.length ? chapterQuery.trim() ? `找到 ${visibleChapters.length} 章 / 共 ${chapters.length} 章` : `${chapters.length} 章` : ""}</span></div>
-                {chapters.length > 0 && <form className={styles.searchPanel} role="search" aria-label="搜索章节" onSubmit={jumpToChapter}>
-                  <div className={styles.searchField}>
-                    <Icon name="search" />
-                    <input type="search" value={chapterQuery} onChange={(event) => setChapterQuery(event.target.value)} maxLength={100} placeholder="搜索章节名，快速跳转" aria-label="搜索章节名" enterKeyHint="go" />
-                    {chapterQuery && <button type="button" className={styles.clearSearch} aria-label="清除章节搜索" onClick={() => setChapterQuery("")}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5.5 5.5 9 9m0-9-9 9" /></svg></button>}
-                  </div>
-                  <button type="submit" className={styles.primaryButton} disabled={!visibleChapters.some(({ chapter }) => chapter?.isVolume !== true)}>跳转</button>
-                </form>}
-                {catalogError ? <><p className={styles.inlineError} role="alert">{catalogError}</p><button type="button" className={styles.catalogLink} onClick={() => openBook(selectedBook)}>重新加载目录</button></> : busy === "detail" && !chapters.length ? <div className={styles.catalogLoading}><span className={styles.spinner} aria-hidden="true" />正在加载目录…</div> : visibleChapters.length ? <ol className={styles.chapterList}>
-                  {visibleChapters.map(({ chapter, index }) => {
-                    const restricted = !canReadChapter(chapter);
-                    return <li key={`${JSON.stringify(chapterRef(chapter))}-${index}`}>
-                      <button type="button" className={styles.chapterButton} onClick={() => openChapter(chapter, index)}>
-                        <span className={styles.chapterNumber}>{String(index + 1).padStart(2, "0")}</span>
-                        <span className={styles.chapterName}>{chapterTitle(chapter, index)}</span>
-                        {restricted ? <span className={styles.lockLabel}><Icon name="lock" />{chapterRestrictionLabel(chapter)}</span> : <span className={styles.chapterArrow} aria-hidden="true">›</span>}
-                      </button>
-                    </li>;
-                  })}
-                </ol> : <p className={styles.catalogEmpty}>{chapterQuery.trim() ? "没有找到相关章节，换个关键词或清空搜索试试。" : "暂无可显示的目录。"}</p>}
-              </div>
+              {activeChapterIndex >= 0 && <button type="button" className={styles.backButton} onClick={() => openChapter(chapters[activeChapterIndex], activeChapterIndex, displayBook, readerPosition.pageIndex, readerPosition.textOffset)}>继续阅读 · {activeChapterTitle}</button>}
+              <ReaderCatalog chapters={chapters} activeChapterIndex={activeChapterIndex} bookmarks={bookmarkState.bookmarks} bookmarkError={bookmarkState.error} getChapterTitle={chapterTitle} isChapterReadable={canReadChapter} getChapterRestriction={chapterRestrictionLabel} onOpenChapter={openChapter} onOpenBookmark={(bookmark, index) => openChapter(chapters[index], index, displayBook, bookmark.pageIndex, bookmark.textOffset)} onDeleteBookmark={bookmarkState.deleteBookmark} loading={busy === "detail"} error={catalogError} onRetry={() => openBook(selectedBook)} focusOnOpen={activeChapterIndex >= 0} />
             </>}
           </div>}
 
           {activeView === "reader" && <BookReader
             bookTitle={displayBookTitle}
             chapterTitle={activeChapterTitle}
-            chapterIndex={activeChapterIndex}
-            chapterCount={chapters.length}
+            chapterIndex={readerChapterIndex}
+            chapterCount={readerChapterCount}
             content={chapterContent}
             loading={busy === "content"}
             error={error}
             notice={notice}
-            onRetry={() => activeChapter && openChapter(activeChapter, activeChapterIndex, displayBook, readerInitialPage)}
+            onRetry={() => activeChapter && openChapter(activeChapter, activeChapterIndex, displayBook, readerInitialPage, readerInitialOffset)}
             onCatalog={showCatalog}
             onClose={shelfMode ? onClose : showCatalog}
             onChapterChange={openAdjacentChapter}
             onReadTime={saveReaderTime}
             initialPage={readerInitialPage}
+            initialOffset={readerInitialOffset}
             onPageChange={saveReaderPage}
+            bookmarkActive={bookmarkState.hasBookmark(bookmarkPosition)}
+            onBookmark={bookmarkState.ready && chapterContent && !busy && !error && !notice ? (pageIndex, textOffset) => bookmarkState.toggleBookmark({ ...bookmarkPosition, pageIndex, ...(Number.isSafeInteger(textOffset) ? { textOffset } : {}), excerpt: readerBookmarkExcerpt(chapterContent, textOffset) }) : undefined}
           />}
         </>
       )}

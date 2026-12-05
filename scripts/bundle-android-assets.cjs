@@ -6,10 +6,10 @@ const root = path.resolve(__dirname, '..');
 const publicRoot = path.join(root, 'public');
 
 function bundledAssets() {
-  const folders = ['crew', 'codex-pets/whale-girl', 'assets-icons/china-landmarks', 'icons',
+  const folders = ['crew', 'codex-pets/whale-girl', 'assets-icons/china-landmarks', 'icons', 'reader',
     ...fs.readdirSync(path.join(publicRoot, 'assets-icons/thiings'), { withFileTypes: true })
       .filter(entry => entry.isDirectory()).map(entry => `assets-icons/thiings/${entry.name}`)];
-  const groups = folders.map(folder => [folder, fs.readdirSync(path.join(publicRoot, folder)).filter(name => /\.(png|webp|svg|webm)$/i.test(name) || name === 'LICENSE').map(name => `${folder}/${name}`)]);
+  const groups = folders.map(folder => [folder, fs.readdirSync(path.join(publicRoot, folder), { recursive: folder === 'reader' }).filter(name => /\.(png|jpe?g|webp|svg|webm|woff2)$/i.test(name) || path.basename(name) === 'LICENSE').map(name => `${folder}/${name.split(path.sep).join('/')}`)]);
   groups.push(['avatar-cultivation.webp', ['avatar-cultivation.webp']]);
   const scopes = {}, files = {};
   for (const [scope, names] of groups.sort(([a], [b]) => a.localeCompare(b))) {

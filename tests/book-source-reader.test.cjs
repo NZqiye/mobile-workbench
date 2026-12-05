@@ -36,7 +36,6 @@ function readerContext(overrides = {}) {
     selectedBook: null,
     bookDetail: null,
     chapters: [],
-    chapterQuery: '',
     error: '',
     busy: '',
     activeView: 'search',
@@ -45,10 +44,11 @@ function readerContext(overrides = {}) {
     onReadTime: undefined,
     ...overrides,
   });
-  for (const name of ['token', 'email', 'password', 'busy', 'error', 'notice', 'searchResult', 'selectedBook', 'bookDetail', 'chapters', 'chapterQuery', 'catalogError', 'activeChapter', 'activeChapterIndex', 'chapterContent', 'readerInitialPage', 'activeView']) {
+  for (const name of ['token', 'email', 'password', 'busy', 'error', 'notice', 'searchResult', 'selectedBook', 'bookDetail', 'chapters', 'catalogError', 'activeChapter', 'activeChapterIndex', 'chapterContent', 'readerInitialPage', 'readerInitialOffset', 'readerPosition', 'activeView']) {
     context[`set${name[0].toUpperCase()}${name.slice(1)}`] = value => { context[name] = value; };
   }
   vm.runInContext(source.slice(source.indexOf('function textValue('), source.indexOf('\nfunction Icon(')), context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../lib/reader-catalog.js'), 'utf8').replace(/export function/g, 'function'), context);
   vm.runInContext(source.slice(source.indexOf('  function isCurrentRequest('), source.indexOf('\n  function openAdjacentChapter(')), context);
   return context;
 }
@@ -71,19 +71,19 @@ test('free chapters can be located by an item id, content digest, or nonnegative
 test('chapter filtering retains original directory indexes and original fallback chapter names', () => {
   const context = readerContext();
   const chapters = [{ title: '第一卷' }, freeChapter({ item_id: '1' }, 'Journey Begins'), freeChapter({ item_id: '2' }, '归来'), freeChapter({ item_id: '3' }, '')];
-  const matching = context.matchingChapters(chapters, '  JOURNEY  ');
+  const matching = context.matchingReaderChapters(chapters, '  JOURNEY  ', context.chapterTitle);
   assert.equal(matching.length, 1);
   assert.equal(matching[0].chapter, chapters[1]);
   assert.equal(matching[0].index, 1);
-  assert.equal(context.matchingChapters(chapters, '归来')[0].index, 2);
-  assert.equal(context.matchingChapters(chapters, '第 4 章')[0].index, 3);
-  assert.deepEqual(Array.from(context.matchingChapters(chapters, ' '), item => item.index), [0, 1, 2, 3]);
-  assert.equal(context.matchingChapters(chapters, '不存在').length, 0);
+  assert.equal(context.matchingReaderChapters(chapters, '归来', context.chapterTitle)[0].index, 2);
+  assert.equal(context.matchingReaderChapters(chapters, '第 4 章', context.chapterTitle)[0].index, 3);
+  assert.deepEqual(Array.from(context.matchingReaderChapters(chapters, ' ', context.chapterTitle), item => item.index), [0, 1, 2, 3]);
+  assert.equal(context.matchingReaderChapters(chapters, '不存在', context.chapterTitle).length, 0);
 });
 
 test('resume honors chapter zero before maximum progress and chooses the first readable chapter only for a new book', () => {
   const context = readerContext();
-  const chapters = [{ title: '第一卷', isVolume: true }, freeChapter({ item_id: '1' }), freeChapter({ chapter_index: 500 })];
+  const chapters = [{ title: '未验证的第一章' }, freeChapter({ item_id: '1' }), freeChapter({ chapter_index: 500 })];
   assert.equal(context.resumeChapterIndex({ lastReadChapterIndex: 0, currentChapter: 3 }, chapters), 0);
   assert.equal(context.resumeChapterIndex({ lastReadChapterIndex: 1, currentChapter: 3 }, chapters), 1);
   assert.equal(context.resumeChapterIndex({ currentChapter: '3' }, chapters), 2);
@@ -92,6 +92,16 @@ test('resume honors chapter zero before maximum progress and chooses the first r
   assert.equal(context.resumeChapterIndex({}, chapters), 1);
   assert.equal(context.resumeChapterIndex({}, [{ isVolume: true }]), -1);
   assert.equal(context.resumeChapterIndex({ lastReadChapterIndex: 0 }, []), -1);
+});
+
+test('real volume headers can collapse without renumbering chapters, and search finds chapters inside a collapsed volume', () => {
+  const context = readerContext();
+  const chapters = [{ title: '第一卷', isVolume: true }, freeChapter({ item_id: '1' }, 'Journey'), { title: '第二卷', isVolume: true }, freeChapter({ item_id: '2' }, '归来')];
+  assert.deepEqual(Array.from(context.matchingReaderChapters(chapters, '', context.chapterTitle, [0]), entry => entry.index), [0, 2, 3]);
+  assert.equal(context.matchingReaderChapters(chapters, 'journey', context.chapterTitle, [0])[0].index, 1);
+  assert.equal(context.resumeChapterIndex({ lastReadChapterIndex: 0 }, chapters), 1);
+  assert.equal(context.resumeChapterIndex({ lastReadChapterIndex: 2 }, chapters), 3);
+  assert.equal(context.resumeChapterIndex({ lastReadChapterIndex: 4 }, [...chapters, { title: '尾卷', isVolume: true }]), 3);
 });
 
 test('saved sessions persist across reopening and old temporary sessions migrate without crossing accounts', () => {
@@ -250,6 +260,34 @@ test('page navigation crosses chapters in directory order and opens the previous
   assert.equal(calls.length, 2);
 });
 
+test('adjacent navigation skips volume separators but preserves paid-chapter restrictions', async () => {
+  const paid = { ...freeChapter({ item_id: 'paid' }), isPay: true };
+  const chapters = [{ title: '第一卷', isVolume: true }, freeChapter({ item_id: '1' }), { title: '第二卷', isVolume: true }, paid, { title: '第三卷', isVolume: true }];
+  const context = readerContext({ activeChapterIndex: 1, chapters, selectedBook: { title: '小说', ref: { source: 'test', book_id: '1' } } });
+  vm.runInContext(source.slice(source.indexOf('  function openAdjacentChapter('), source.indexOf('\n  function showCatalog(')), context);
+  let requests = 0;
+  context.requestBookSource = async () => { requests += 1; return { content: '正文' }; };
+  context.openAdjacentChapter(1);
+  assert.equal(context.activeChapterIndex, 3);
+  assert.match(context.notice, /付费/);
+  assert.equal(requests, 0);
+  context.openAdjacentChapter(1);
+  assert.equal(context.activeChapterIndex, 3, 'trailing volume titles must not open as chapters');
+  context.openAdjacentChapter(-1);
+  assert.equal(context.activeChapterIndex, 1);
+  assert.equal(requests, 1);
+});
+
+test('bookmark openings pass a text offset separately from ordinary saved-page recovery', async () => {
+  const context = readerContext({ selectedBook: { title: '小说', ref: { source: 'test', book_id: '1' } } });
+  context.requestBookSource = async () => ({ content: '正文' });
+  await context.openChapter(freeChapter({ item_id: '1' }), 0, context.selectedBook, 4, 320);
+  assert.equal(context.readerInitialPage, 4);
+  assert.equal(context.readerInitialOffset, 320);
+  await context.openChapter(freeChapter({ item_id: '2' }), 1, context.selectedBook, 0);
+  assert.equal(context.readerInitialOffset, undefined);
+});
+
 test('page saves and elapsed-time increments remain scoped to the reading book and account', () => {
   const sourceRef = { source: 'test', book_id: '1' };
   const progress = [];
@@ -261,11 +299,13 @@ test('page saves and elapsed-time increments remain scoped to the reading book a
   });
   vm.runInContext(source.slice(source.indexOf('  function openAdjacentChapter('), source.indexOf('\n  function showCatalog(')), context);
   context.saveReaderPage(0);
-  context.saveReaderPage(2);
+  context.saveReaderPage(2, 360, 540);
   context.saveReaderTime(8);
   assert.equal(progress[0].pageIndex, 0);
   assert.equal(progress[1].chapterIndex, 3);
   assert.equal(progress[1].sourceRef, sourceRef);
+  assert.equal(context.readerPosition.textOffset, 360);
+  assert.equal(context.readerPosition.textEndOffset, 540);
   assert.equal(time[0].seconds, 8);
   assert.equal(time[0].sourceRef, sourceRef);
   context.busy = 'content';

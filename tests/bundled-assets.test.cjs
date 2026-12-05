@@ -21,7 +21,7 @@ test('every bundled resource has a stable version and website versions match the
     assert.equal(url.pathname, file);
     assert.match(url.searchParams.get('bundle'), /^[a-f0-9]{64}$/);
   }
-  for (const file of ['/crew/kuma-transparent.png', '/codex-pets/whale-girl/snack.webm', '/codex-pets/whale-girl/LICENSE', '/assets-icons/thiings/leisure/puzzle-cube.webp', '/assets-icons/china-landmarks/cn-west-lake.svg']) assert.ok(manifest.files[file] > 0);
+  for (const file of ['/crew/kuma-transparent.png', '/codex-pets/whale-girl/snack.webm', '/codex-pets/whale-girl/LICENSE', '/assets-icons/thiings/leisure/puzzle-cube.webp', '/assets-icons/china-landmarks/cn-west-lake.svg', '/reader/aged-paper.jpg', '/reader/fonts/songti.woff2', '/reader/fonts/kaiti.woff2', '/reader/fonts/LICENSE']) assert.ok(manifest.files[file] > 0);
 });
 
 test('versioned resource URLs preserve other parameters, leave APIs and outside images alone, and are idempotent', () => {

@@ -24,49 +24,12 @@
 .addOptions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
 .addOptions .importActions { width: 100%; }
 .quietButton { min-height: 44px; padding: 0 12px; background: transparent; border: 0; color: var(--ios-muted, var(--muted)); font-size: 12px; }
-.overview > h3 { margin: 0; font-size: 18px; line-height: 1.5; }
 .libraryHeader button:focus-visible, .bookManagement summary:focus-visible, .addOptions button:focus-visible, .removeBook:focus-visible { outline: 2px solid var(--ios-blue, var(--theme-main)); outline-offset: 2px; }
 
-.overview {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  min-width: 0;
-  padding: 13px 16px;
-  border: 1px solid var(--glass-edge, var(--line));
-  border-radius: 14px;
-  background: var(--glass-raised, var(--panel));
-  box-shadow: var(--glass-shadow, var(--shadow));
-  -webkit-backdrop-filter: var(--glass-blur, blur(16px));
-  backdrop-filter: var(--glass-blur, blur(16px));
-}
-
-.countGroup {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-}
-
-.countGroup > div { display: grid; justify-items: center; gap: 4px; min-width: 0; text-align: center; }
-.countGroup strong { color: var(--ios-ink, var(--ink)); font-size: 20px; font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.countGroup span { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px; color: var(--ios-muted, var(--muted)); font-size: 11px; line-height: 1.3; text-align: center; }
-.timeStat { align-content: center; }
-.timeAmount, .readingTimeValue { display: flex; align-items: baseline; justify-content: center; flex-wrap: wrap; gap: 2px 5px; min-width: 0; color: var(--ios-ink, var(--ink)); font-size: 0; font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; }
-.timeAmount { min-height: 23px; overflow-wrap: normal !important; }
+.readingTimeValue { display: flex; align-items: baseline; justify-content: center; flex-wrap: wrap; gap: 2px 5px; min-width: 0; color: var(--ios-ink, var(--ink)); font-size: 0; font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .timePart { display: inline-flex !important; align-items: baseline; flex: 0 0 auto; gap: 2px !important; color: inherit !important; white-space: nowrap; }
 .timePart b { color: inherit; font-size: 16px; font-weight: 700; }
 .timePart small { color: var(--ios-muted, var(--muted)); font-size: 9px; font-weight: 550; }
-.timeStat .timePart b { font-size: 16px; }
-.timeStat .timePart small { font-size: 9px; }
-.statLabel { min-height: 14px; }
-.periodStats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding-top: 13px; border-top: 1px solid var(--glass-edge, var(--line)); }
-.periodStats > div { display: grid; justify-items: center; gap: 5px; min-width: 0; text-align: center; }
-.periodStats > div > span { color: var(--ios-muted, var(--muted)); font-size: 11px; line-height: 1.4; }
-.periodNote { margin: -4px 0 0; color: var(--ios-muted, var(--muted)); font-size: 11px; line-height: 1.6; text-align: center; }
 
 .primaryButton {
   display: inline-flex;
@@ -196,8 +159,6 @@
 
 @media (max-width: 720px) {
   .shelf { gap: 13px; }
-  .overview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 11px 12px; }
-  .countGroup { gap: 9px; }
   .selectedBook { padding: 12px; }
   .form { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 13px; }
   .optionalGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
@@ -215,8 +176,6 @@
 }
 
 @media (max-width: 370px) {
-  .countGroup { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
-  .countGroup strong { font-size: 18px; }
   .selectedBook { padding: 10px; }
   .timerButton { gap: 4px; padding-inline: 8px; font-size: 10px; }
   .optionalGrid { grid-template-columns: minmax(0, 1fr); }

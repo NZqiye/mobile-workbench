@@ -91,7 +91,7 @@
   transition: background 150ms ease, transform 150ms ease;
 }
 
-.primaryButton:focus-visible, .logoutButton:focus-visible, .catalogLink:focus-visible, .addButton:focus-visible, .backButton:focus-visible, .chapterButton:focus-visible, .resultItem:focus-visible {
+.primaryButton:focus-visible, .logoutButton:focus-visible, .catalogLink:focus-visible, .addButton:focus-visible, .backButton:focus-visible, .resultItem:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--ios-blue, var(--theme-main)) 70%, white);
   outline-offset: 2px;
 }
@@ -137,9 +137,11 @@
 .resultCopy { display: grid; gap: 3px; min-width: 0; }
 .resultCopy strong { display: -webkit-box; max-height: 2.6em; overflow: hidden; color: var(--ios-ink, var(--ink)); font-size: 12px; font-weight: 650; line-height: 1.3; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .resultCopy span, .resultCopy small { min-width: 0; overflow: hidden; color: var(--ios-muted, var(--muted)); font-size: 10px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
-.resultArrow, .chapterArrow { color: var(--ios-muted, var(--muted)); font-family: Arial, sans-serif; font-size: 22px; line-height: 1; }
+.resultArrow { color: var(--ios-muted, var(--muted)); font-family: Arial, sans-serif; font-size: 22px; line-height: 1; }
 
 .browser > .backButton, .detailView > .backButton { justify-self: start; }
+.readerCatalogHeader { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.localBookTitle { margin: 0; color: var(--ios-ink, var(--ink)); font-size: 18px; font-weight: 650; line-height: 1.5; overflow-wrap: anywhere; }
 .backButton { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 8px; border: 0; border-radius: 8px; color: var(--ios-blue, var(--theme-main)); background: transparent; font-size: 11px; font-weight: 600; white-space: nowrap; }
 .backButton svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .detailCard { display: grid; grid-template-columns: 94px minmax(0, 1fr); gap: 14px; min-width: 0; padding: 14px; }
@@ -157,16 +159,6 @@
 .addButton:disabled { opacity: .5; cursor: not-allowed; }
 
 .catalogPanel { display: grid; gap: 8px; min-width: 0; padding: 13px; }
-.chapterList { display: grid; max-height: min(440px, 56vh); margin: 0; padding: 0 4px 0 0; overflow: auto; overscroll-behavior: contain; list-style: none; }
-.chapterList li + li { border-top: 1px solid color-mix(in srgb, var(--glass-edge, var(--line)) 78%, transparent); }
-.chapterButton { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 4px 2px; border: 0; border-radius: 6px; color: var(--ios-ink, var(--ink)); background: transparent; text-align: left; }
-.chapterNumber { color: var(--ios-muted, var(--muted)); font-size: 9px; font-variant-numeric: tabular-nums; }
-.chapterName { min-width: 0; overflow: hidden; font-size: 11px; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
-.lockLabel { display: inline-flex; align-items: center; gap: 4px; color: #9a6a1b; font-size: 9px; white-space: nowrap; }
-.lockLabel svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.catalogLoading { display: flex; align-items: center; gap: 8px; min-height: 56px; color: var(--ios-muted, var(--muted)); font-size: 11px; }
-.catalogEmpty, .inlineError { margin: 0; padding: 10px 2px; color: var(--ios-muted, var(--muted)); font-size: 11px; line-height: 1.5; }
-.inlineError { color: #9e3434; }
 
 .loadingPanel { display: flex; align-items: center; justify-content: center; gap: 9px; min-height: 110px; padding: 20px; color: var(--ios-muted, var(--muted)); font-size: 11px; }
 .emptyPanel { display: grid; justify-items: center; gap: 8px; min-height: 180px; align-content: center; padding: 24px 16px; text-align: center; }
@@ -179,7 +171,6 @@
   .primaryButton:hover:not(:disabled), .addButton:hover:not(:disabled) { background: color-mix(in srgb, var(--ios-blue, var(--theme-main)) 15%, var(--glass-raised, var(--panel))); }
   .logoutButton:hover:not(:disabled), .catalogLink:hover:not(:disabled) { background: color-mix(in srgb, var(--ios-blue, var(--theme-main)) 8%, var(--glass-inset, var(--panel))); }
   .resultItem:hover:not(:disabled) { border-color: color-mix(in srgb, var(--ios-blue, var(--theme-main)) 30%, var(--glass-edge, var(--line))); background: color-mix(in srgb, var(--ios-blue, var(--theme-main)) 5%, var(--glass-raised, var(--panel))); transform: translateY(-1px); }
-  .chapterButton:hover { background: color-mix(in srgb, var(--ios-blue, var(--theme-main)) 6%, transparent); }
 }
 
 @media (max-width: 600px) {

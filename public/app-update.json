@@ -1,7 +1,7 @@
 {
-  "version": "1.1.24",
-  "versionCode": 26,
-  "url": "https://github.com/NZqiye/mobile-workbench/releases/download/android-v1.1.24/qiyeonline-1.1.24.apk",
-  "sha256": "a588523fc35454e572e8043a40889b81dc861c05b67beee6f7642a4794856c3d",
-  "notes": "七夜书屋新增小说创作：作品与章节、大纲和设定、字数统计、自动保存、云同步、历史恢复与回收站，支持导出 TXT / Markdown。原稿独立保存，并发编辑保留副本。可直接覆盖安装。"
+  "version": "1.1.25",
+  "versionCode": 27,
+  "url": "https://github.com/NZqiye/mobile-workbench/releases/download/android-v1.1.25/qiyeonline-1.1.25.apk",
+  "sha256": "084b07982c5ba1bf6468144aa97710b5826a063ff7b7a25e05222343fef495c9",
+  "notes": "我的资产支持在物品卡片内直接编辑。七夜书屋新增每日、每周、每月、每年阅读图表和热度日历，优化纸张背景与跟手翻页，补充目录搜索、书签和全书章节百分比；正文可选黑体、宋体、楷体，记住选择并保留阅读位置。书签保存在本机。可直接覆盖安装，保留原有记录。"
 }

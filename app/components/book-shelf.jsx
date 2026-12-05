@@ -6,9 +6,10 @@ import BookSourceBrowser from "./book-source-browser";
 import ArchiveBookRail from "./archive-book-rail";
 import BookCoverPicker from "./book-cover-picker";
 import LocalBookReader from "./local-book-reader";
+import BookReadingStatistics from "./book-reading-statistics";
 import { localBookBody, parseLocalBook } from "../../lib/local-ebook";
 import { formatReadingTime, getReadingTimeParts, safeBookUrl } from "../../lib/book-shelf";
-import { addReadingSeconds, periodReadingSeconds } from "../../lib/book-reading-stats";
+import { addReadingSeconds } from "../../lib/book-reading-stats";
 import styles from "./book-shelf.module.css";
 
 const statuses = ["想读", "在读", "已读", "搁置"];
@@ -98,10 +99,6 @@ export default function BookShelf({ items = [], onSave, onDelete, accountKey, no
   }, [books, filter, query]);
 
   const selectedBook = visibleBooks.find((book) => book.id === selectedBookId) || visibleBooks[0] || null;
-  const readingSeconds = books.reduce((sum, book) => sum + Math.max(0, Math.floor(Number(book.readingSeconds) || 0)), 0);
-  const totalReadingSeconds = readingSeconds + (activeBookId ? elapsedSeconds : 0);
-  const statisticsAt = new Date();
-  const readingPeriods = periodReadingSeconds(activeBookId ? books.map((book) => book.id === activeBookId ? addReadingSeconds(book, elapsedSeconds, statisticsAt) : book) : books, statisticsAt);
 
   useEffect(() => {
     setReaderBook(null);
@@ -426,20 +423,7 @@ export default function BookShelf({ items = [], onSave, onDelete, accountKey, no
       ) : readerBook && readerAccountKey === accountKey ? (
         <BookSourceBrowser mode={readerBook.sourceProvider === "shushan" ? "shelf" : "link"} accountKey={accountKey} initialBookRef={readerBook} onClose={closeShelfBook} onAddBook={(book) => addSourceBook(book, readerBook.id)} onProgress={saveSourceProgress} onReadTime={saveSourceReadingTime} key={`shelf-reader-${readerBook.id}`} shelfBooks={books} onSaveCover={saveShelfCover} />
       ) : <>
-      {view === "stats" ? <section className={styles.overview} aria-label="阅读统计"><h3>阅读的积累</h3>
-        <div className={styles.countGroup} aria-label="书架统计">
-          <div><strong>{books.length}</strong><span>本藏书</span></div>
-          <div><strong>{counts["在读"] || 0}</strong><span>正在读</span></div>
-          <div><strong>{counts["已读"] || 0}</strong><span>已读</span></div>
-          <div className={styles.timeStat}><ReadingTime seconds={totalReadingSeconds} className={styles.timeAmount} /><span className={styles.statLabel}>累计阅读</span></div>
-        </div>
-        <div className={styles.periodStats} role="group" aria-label="分时阅读统计">
-          <div><ReadingTime seconds={readingPeriods.week} className={styles.timeAmount} /><span>本周阅读</span></div>
-          <div><ReadingTime seconds={readingPeriods.month} className={styles.timeAmount} /><span>本月阅读</span></div>
-          <div><ReadingTime seconds={readingPeriods.year} className={styles.timeAmount} /><span>今年阅读</span></div>
-        </div>
-        <p className={styles.periodNote}>周一开始计算本周，按自然月和自然年汇总。{readingPeriods.untracked > 0 && "旧记录中未标注日期的时长仅保留在累计阅读中。"}</p>
-      </section> : <>
+      {view === "stats" ? <BookReadingStatistics key={accountKey} books={activeBookId ? books.map(book => book.id === activeBookId ? addReadingSeconds(book, elapsedSeconds) : book) : books} /> : <>
 
       <div className={styles.controls}>
         <div className={styles.searchBox} role="search">

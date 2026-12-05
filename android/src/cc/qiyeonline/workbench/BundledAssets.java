@@ -52,7 +52,7 @@ final class BundledAssets {
         headers.put("Cache-Control", "no-store");
         headers.put("Accept-Ranges", "bytes");
         headers.put("X-Qiye-Asset", "bundled");
-        String mime = path.endsWith(".webm") ? "video/webm" : path.endsWith(".webp") ? "image/webp" : path.endsWith(".svg") ? "image/svg+xml" : path.endsWith(".png") ? "image/png" : "text/plain";
+        String mime = path.endsWith(".woff2") ? "font/woff2" : path.endsWith(".webm") ? "video/webm" : path.endsWith(".webp") ? "image/webp" : path.endsWith(".svg") ? "image/svg+xml" : path.endsWith(".png") ? "image/png" : (path.endsWith(".jpg") || path.endsWith(".jpeg")) ? "image/jpeg" : "text/plain";
         if (range == null) {
             headers.put("Content-Range", "bytes */" + length);
             return new WebResourceResponse(mime, null, 416, "Range Not Satisfiable", headers, new ByteArrayInputStream(new byte[0]));
