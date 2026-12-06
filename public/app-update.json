@@ -1,7 +1,7 @@
 {
-  "version": "1.1.25",
-  "versionCode": 27,
-  "url": "https://github.com/NZqiye/mobile-workbench/releases/download/android-v1.1.25/qiyeonline-1.1.25.apk",
-  "sha256": "084b07982c5ba1bf6468144aa97710b5826a063ff7b7a25e05222343fef495c9",
-  "notes": "我的资产支持在物品卡片内直接编辑。七夜书屋新增每日、每周、每月、每年阅读图表和热度日历，优化纸张背景与跟手翻页，补充目录搜索、书签和全书章节百分比；正文可选黑体、宋体、楷体，记住选择并保留阅读位置。书签保存在本机。可直接覆盖安装，保留原有记录。"
+  "version": "1.1.26",
+  "versionCode": 28,
+  "url": "https://github.com/NZqiye/mobile-workbench/releases/download/android-v1.1.26/qiyeonline-1.1.26.apk",
+  "sha256": "ebd2efc18ad5b58144f3f8618336f71d3727af951cbb4f8e249e7b7b7838440b",
+  "notes": "新增Trakt官方PKCE账号连接，导入观看历史与可选的个人评分，并将支持的评分和片单状态同步到TMDB。来源记录与手工内容分别保留，支持同步失败重试。优化栏目文案，移除阅读日历下方说明小字。可直接覆盖安装，保留原有记录。"
 }
