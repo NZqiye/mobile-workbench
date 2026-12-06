@@ -16,6 +16,7 @@ function harness(overrides = {}) {
   const rows = [];
   const calls = [];
   const queries = [];
+  const warnings = [];
   let sequence = 0;
   const state = { fetch: overrides.fetch || (async url => url.includes("/oauth/token") ? result(token()) : result({ user: { username: "viewer", ids: { uuid: "account-1" } } })), beforeQuery: null };
   class Query {
@@ -50,6 +51,7 @@ function harness(overrides = {}) {
   }
   const context = vm.createContext({
     ...crypto, Buffer, Request, Response, URL, AbortSignal, AbortController, setTimeout, clearTimeout,
+    console: { warn: (...args) => warnings.push(args) },
     process: { env: { WORKBENCH_SESSION_SECRET: "s".repeat(32), TRAKT_CLIENT_ID: "public-client-id", TRAKT_REDIRECT_URI: "https://workbench.test/api/trakt/callback",
       NEXT_PUBLIC_SUPABASE_URL: "https://database.invalid", SUPABASE_SERVICE_ROLE_KEY: "service-role", ...overrides.env } },
     createClient: () => ({ from: table => { assert.equal(table, "workbench_records"); return new Query(); } }),
@@ -88,7 +90,7 @@ function harness(overrides = {}) {
     const state = new URL(authorization.authorizationUrl).searchParams.get("state");
     return new Request(`https://workbench.test/api/trakt/callback?state=${encodeURIComponent(state)}&${query}`);
   }
-  return { context, state, rows, calls, queries, request, read, insert, connected, begin, callback, config, primary };
+  return { context, state, rows, calls, queries, warnings, request, read, insert, connected, begin, callback, config, primary };
 }
 
 async function readAllResources(h, syncId) {
@@ -199,6 +201,74 @@ test("callback preserves safe permission and account-limit errors for the origin
       assert.equal(JSON.stringify(publicStatus).includes(secret), false);
     }
   }
+});
+
+test("Trakt API, OAuth exchange and revocation identify the actual application", async () => {
+  const h = harness();
+  await h.context.upstream(h.config(), "/users/settings", { token: "private-access" });
+  await h.context.upstream(h.config(), "/oauth/token", { oauth: true, body: { grant_type: "authorization_code", code: "official-code" } });
+  await h.context.revokeToken(h.config(), "private-access");
+  assert.deepEqual(h.calls.map(call => call.url), ["https://api.trakt.tv/users/settings", "https://auth.trakt.tv/oauth/token", "https://auth.trakt.tv/oauth/revoke"]);
+  for (const call of h.calls) assert.equal(call.options.headers["User-Agent"], "QiyeOnline/1.1.26 (+https://qiyeonline.cc.cd)");
+  assert.equal(h.warnings.length, 0);
+});
+
+test("token 403 classifies HTML, challenges, JSON and unknown responses without leaking diagnostics", async () => {
+  const cases = [
+    { contentType: "text/html; charset=utf-8", responseKind: "html", challenge: false, status: 502, code: "upstream_blocked" },
+    { contentType: "application/xhtml+xml", responseKind: "html", challenge: false, status: 502, code: "upstream_blocked" },
+    { contentType: "application/json", responseKind: "json", challenge: true, status: 502, code: "upstream_blocked" },
+    { contentType: "application/json; charset=utf-8", responseKind: "json", challenge: false, status: 403, code: "permission_denied" },
+    { contentType: "application/problem+json", responseKind: "json", challenge: false, status: 403, code: "permission_denied" },
+    { contentType: "text/plain", responseKind: "other", challenge: false, status: 502, code: "upstream_unavailable" },
+  ];
+  for (const item of cases) {
+    const h = harness({ fetch: async () => new Response("private-response private-access private-refresh https://private.invalid", { status: 403,
+      headers: { "Content-Type": item.contentType, "cf-mitigated": item.challenge ? "challenge" : "none", "Set-Cookie": "private-cookie" } }) });
+    await assert.rejects(h.context.upstream(h.config(), "/oauth/token", { oauth: true, body: {
+      code: "private-code", code_verifier: "private-verifier", client_id: "private-client", refresh_token: "private-refresh",
+    } }), error => {
+      assert.equal(error.status, item.status);
+      assert.equal(error.code, item.code);
+      assert.equal(error.retryable, false);
+      if (item.code === "permission_denied") assert.match(error.message, /访问权限/);
+      else assert.doesNotMatch(error.message, /账号|权限/);
+      assert.equal(error.message.includes("private-"), false);
+      return true;
+    });
+    assert.equal(h.calls.length, 1);
+    assert.equal(JSON.stringify(h.warnings), JSON.stringify([[{ phase: "oauth_token", status: 403, responseKind: item.responseKind, challenge: item.challenge }]]));
+  }
+});
+
+test("only token 403 produces the restricted diagnostic", async () => {
+  for (const [oauth, path, status] of [[false, "/sync/last_activities", 403], [true, "/oauth/token", 400], [true, "/oauth/token", 503]]) {
+    const h = harness({ fetch: async () => result({ error: "private-response" }, status) });
+    await assert.rejects(h.context.upstream(h.config(), path, { oauth }));
+    assert.equal(h.warnings.length, 0);
+  }
+});
+
+test("blocked token exchange preserves a safe callback and polling error without retrying", async () => {
+  const h = harness({ fetch: async () => new Response("<html>private-response private-access official-code</html>", {
+    status: 403, headers: { "Content-Type": "text/html", "cf-mitigated": "challenge" },
+  }) });
+  const authorization = await h.begin();
+  const response = await h.context.traktCallback(h.callback(authorization));
+  assert.equal(response.status, 502);
+  const html = await response.text();
+  const publicStatus = await (await h.context.traktStatus(h.request(`status?attemptId=${authorization.attemptId}`))).json();
+  assert.equal(publicStatus.connected, false);
+  assert.equal(publicStatus.pending, false);
+  assert.doesNotMatch(publicStatus.error, /账号|权限/);
+  assert.ok(html.includes(publicStatus.error));
+  assert.equal((await h.read()).document.error, publicStatus.error);
+  for (const secret of ["private-response", "private-access", "official-code"]) {
+    assert.equal(html.includes(secret), false);
+    assert.equal(JSON.stringify(publicStatus).includes(secret), false);
+    assert.equal(JSON.stringify(h.warnings).includes(secret), false);
+  }
+  assert.equal(h.calls.length, 1);
 });
 
 test("unexpected callback exceptions persist only the safe fallback message", async () => {
