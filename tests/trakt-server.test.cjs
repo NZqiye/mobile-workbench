@@ -1,0 +1,617 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const crypto = require("node:crypto");
+
+const root = path.resolve(__dirname, "..");
+const source = file => fs.readFileSync(path.join(root, file), "utf8").replace(/^import .*;\r?\n/gm, "").replace(/export /g, "");
+const result = (data, status = 200, headers = {}) => Response.json(data, { status, headers });
+const token = (access = "private-access", refresh = "private-refresh", expires = 3600) => ({
+  access_token: access, refresh_token: refresh, expires_in: expires, token_type: "bearer", created_at: Math.floor(Date.now() / 1000),
+});
+
+function harness(overrides = {}) {
+  const rows = [];
+  const calls = [];
+  const queries = [];
+  let sequence = 0;
+  const state = { fetch: overrides.fetch || (async url => url.includes("/oauth/token") ? result(token()) : result({ user: { username: "viewer", ids: { uuid: "account-1" } } })), beforeQuery: null };
+  class Query {
+    constructor() { this.filters = []; this.orders = []; this.operation = "select"; }
+    select() { return this; }
+    eq(name, value) { this.filters.push([name, value]); return this; }
+    order(name, { ascending }) { this.orders.push([name, ascending]); return this; }
+    limit(value) { this.maximum = value; return this; }
+    insert(value) { this.operation = "insert"; this.value = value; return this; }
+    update(value) { this.operation = "update"; this.value = value; return this; }
+    async execute() {
+      queries.push(this);
+      if (state.beforeQuery) await state.beforeQuery(this);
+      if (this.operation === "insert") {
+        const row = { ...this.value, id: crypto.randomUUID(), created_at: new Date(Date.now() + sequence++).toISOString() };
+        rows.push(row);
+        return { data: [{ ...row }], error: null };
+      }
+      let matches = rows.filter(row => this.filters.every(([name, value]) => row[name] === value));
+      if (this.operation === "update") matches.forEach(row => Object.assign(row, this.value));
+      matches = [...matches].sort((left, right) => {
+        for (const [name, ascending] of this.orders) {
+          const compared = String(left[name]).localeCompare(String(right[name]));
+          if (compared) return ascending ? compared : -compared;
+        }
+        return 0;
+      });
+      if (this.maximum) matches = matches.slice(0, this.maximum);
+      return { data: matches.map(row => ({ ...row })), error: null };
+    }
+    then(resolve, reject) { return this.execute().then(resolve, reject); }
+  }
+  const context = vm.createContext({
+    ...crypto, Buffer, Request, Response, URL, AbortSignal, AbortController, setTimeout, clearTimeout,
+    process: { env: { WORKBENCH_SESSION_SECRET: "s".repeat(32), TRAKT_CLIENT_ID: "public-client-id", TRAKT_REDIRECT_URI: "https://workbench.test/api/trakt/callback",
+      NEXT_PUBLIC_SUPABASE_URL: "https://database.invalid", SUPABASE_SERVICE_ROLE_KEY: "service-role", ...overrides.env } },
+    createClient: () => ({ from: table => { assert.equal(table, "workbench_records"); return new Query(); } }),
+    fetch: async (url, options) => { calls.push({ url: String(url), options }); return state.fetch(String(url), options); },
+    tmdbToken: "", imageBase: "https://image.tmdb.org/t/p/w342", mapTmdbResult: value => value,
+    fetchTmdb: async () => { throw new Error("unexpected TMDB fetch"); },
+    buildTraktImportPage: overrides.build || (async input => ({ version: 1, source: "trakt", consultations: [], watchCheckins: [], raw: input.history || input.ratings,
+      importSummary: { sourceHistory: input.history?.length || 0, ratings: Object.values(input.ratings || {}).flat().length } })),
+  });
+  vm.runInContext(source("lib/access-auth.js"), context);
+  vm.runInContext(source("lib/trakt-server.js"), context);
+  const primary = context.createSession();
+  function request(endpoint, body, options = {}) {
+    const owner = options.owner || "personal-workbench";
+    const session = options.session || primary;
+    return new Request(`https://workbench.test/api/trakt/${endpoint}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { ...(options.unsigned ? {} : { Cookie: `workbench_session=${session}`, "X-Workbench-Account": owner }),
+        ...(body === undefined ? {} : { "Content-Type": "application/json", Origin: "https://workbench.test" }), ...options.headers },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  }
+  const config = () => context.requireConfiguration();
+  const read = () => context.currentCredential(config());
+  const insert = document => context.insertCredential(config(), document);
+  async function connected(values = {}) {
+    return insert({ phase: "connected", connectionId: "connection-1", tokens: { accessToken: "old-access", refreshToken: "old-refresh", expiresAt: Date.now() + 3600000 },
+      username: "viewer", accountId: "trakt:account-1", lastSyncedAt: "", lastActivitiesHash: "", ...values });
+  }
+  async function begin(options) {
+    const response = await context.traktConnect(request("connect", {}, options));
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  function callback(authorization, query = "code=official-code") {
+    const state = new URL(authorization.authorizationUrl).searchParams.get("state");
+    return new Request(`https://workbench.test/api/trakt/callback?state=${encodeURIComponent(state)}&${query}`);
+  }
+  return { context, state, rows, calls, queries, request, read, insert, connected, begin, callback, config, primary };
+}
+
+async function readAllResources(h, syncId) {
+  for (const resource of ["history", "movies", "shows", "seasons", "episodes"]) {
+    let pageCount = 1;
+    for (let page = 1; page <= pageCount; page++) {
+      const response = await h.context.traktSync(h.request("sync", { step: "page", syncId, resource, page }));
+      assert.equal(response.status, 200);
+      pageCount = (await response.json()).pageCount;
+    }
+  }
+}
+
+test("Trakt endpoints enforce signed primary sessions and same-origin writes before storage or fetch", async () => {
+  const h = harness();
+  const testSession = h.context.createSession("test-workbench");
+  for (const endpoint of ["Status", "Connect", "Disconnect", "Sync"]) {
+    const method = h.context[`trakt${endpoint}`];
+    const body = endpoint === "Status" ? undefined : { step: "start" };
+    assert.equal((await method(h.request(endpoint.toLowerCase(), body, { unsigned: true }))).status, 401);
+    assert.equal((await method(h.request(endpoint.toLowerCase(), body, { owner: "test-workbench", session: testSession }))).status, 403);
+    assert.equal((await method(h.request(endpoint.toLowerCase(), body, { owner: "test-workbench" }))).status, 401);
+    if (body) assert.equal((await method(h.request(endpoint.toLowerCase(), body, { headers: { Origin: "https://attacker.test" } }))).status, 403);
+  }
+  assert.equal(h.queries.length, 0);
+  assert.equal(h.calls.length, 0);
+});
+
+test("missing or insecure callback configuration returns a safe status without opening storage", async () => {
+  for (const env of [{ TRAKT_CLIENT_ID: "" }, { TRAKT_REDIRECT_URI: "http://workbench.test/api/trakt/callback" }, { TRAKT_REDIRECT_URI: "https://workbench.test/elsewhere" }]) {
+    const h = harness({ env });
+    const status = await h.context.traktStatus(h.request("status"));
+    assert.equal(status.status, 200);
+    assert.equal((await status.json()).configured, false);
+    assert.equal((await h.context.traktConnect(h.request("connect", {}))).status, 503);
+    assert.equal(h.queries.length, 0);
+  }
+});
+
+test("PKCE stores its verifier encrypted and returns only the official authorization URL", async () => {
+  const h = harness();
+  const authorization = await h.begin();
+  const url = new URL(authorization.authorizationUrl);
+  assert.equal(url.origin + url.pathname, "https://auth.trakt.tv/oauth/authorize");
+  assert.equal(url.searchParams.get("code_challenge_method"), "S256");
+  const row = await h.read();
+  assert.match(row.document.verifier, /^[A-Za-z0-9_-]{43,128}$/);
+  assert.equal(url.searchParams.get("code_challenge"), crypto.createHash("sha256").update(row.document.verifier).digest("base64url"));
+  assert.equal(row.page, "integration_credentials");
+  assert.equal(row.title, "personal-workbench:trakt");
+  for (const secret of [row.document.verifier, row.document.state, row.document.sessionDigest]) {
+    assert.equal(row.note.includes(secret), false);
+    assert.equal(JSON.stringify({ attemptId: authorization.attemptId, expiresAt: authorization.expiresAt }).includes(secret), false);
+  }
+  const writes = h.queries.filter(query => query.operation === "insert");
+  assert.equal(writes.length, 1);
+  assert.equal(h.calls.length, 0);
+});
+
+test("callback needs no workbench cookie, exchanges PKCE once, and never exposes its code or tokens", async () => {
+  const h = harness();
+  const authorization = await h.begin();
+  const pending = await h.read();
+  const response = await h.context.traktCallback(h.callback(authorization));
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /授权成功/);
+  const exchange = h.calls.find(call => call.url.endsWith("/oauth/token"));
+  const body = JSON.parse(exchange.options.body);
+  assert.equal(body.code_verifier, pending.document.verifier);
+  assert.equal(body.redirect_uri, "https://workbench.test/api/trakt/callback");
+  assert.equal(body.grant_type, "authorization_code");
+  assert.equal("client_secret" in body, false);
+  const connected = await h.read();
+  assert.equal(connected.document.phase, "connected");
+  assert.equal(connected.document.verifier, undefined);
+  assert.equal(connected.document.state, undefined);
+  for (const secret of ["official-code", "private-access", "private-refresh", pending.document.state, pending.document.verifier]) {
+    assert.equal(html.includes(secret), false);
+    assert.equal(connected.note.includes(secret), false);
+  }
+  assert.equal((await h.context.traktCallback(h.callback(authorization))).status, 400);
+  assert.equal(h.calls.filter(call => call.url.endsWith("/oauth/token")).length, 1);
+  const status = await h.context.traktStatus(h.request(`status?attemptId=${authorization.attemptId}`));
+  assert.equal(status.headers.get("cache-control"), "private, no-store");
+  const publicStatus = await status.json();
+  assert.equal(publicStatus.connected, true);
+  assert.equal(publicStatus.username, "viewer");
+  assert.equal(publicStatus.attemptId, authorization.attemptId);
+  assert.equal(JSON.stringify(publicStatus).includes("private-"), false);
+});
+
+test("callback preserves safe permission and account-limit errors for the original workbench polling status", async () => {
+  for (const [status, message] of [[403, /访问权限/], [420, /官方使用限制/]]) {
+    const h = harness({ fetch: async () => result({ error: "private-access database-secret https://private.invalid" }, status) });
+    const authorization = await h.begin();
+    const response = await h.context.traktCallback(h.callback(authorization));
+    assert.equal(response.status, status);
+    const html = await response.text();
+    const publicStatus = await (await h.context.traktStatus(h.request(`status?attemptId=${authorization.attemptId}`))).json();
+    assert.equal(publicStatus.connected, false);
+    assert.equal(publicStatus.pending, false);
+    assert.match(publicStatus.error, message);
+    assert.ok(html.includes(publicStatus.error));
+    assert.equal((await h.read()).document.error, publicStatus.error);
+    for (const secret of ["private-access", "database-secret", "https://private.invalid", "official-code"]) {
+      assert.equal(html.includes(secret), false);
+      assert.equal(JSON.stringify(publicStatus).includes(secret), false);
+    }
+  }
+});
+
+test("unexpected callback exceptions persist only the safe fallback message", async () => {
+  const h = harness();
+  const authorization = await h.begin();
+  h.context.assertCurrent = async () => { throw new Error("database-secret https://private.invalid"); };
+  const response = await h.context.traktCallback(h.callback(authorization));
+  const html = await response.text();
+  const publicStatus = await (await h.context.traktStatus(h.request(`status?attemptId=${authorization.attemptId}`))).json();
+  assert.equal(response.status, 500);
+  assert.match(publicStatus.error, /授权未完成/);
+  assert.ok(html.includes(publicStatus.error));
+  for (const secret of ["database-secret", "https://private.invalid"]) {
+    assert.equal(html.includes(secret), false);
+    assert.equal(JSON.stringify(publicStatus).includes(secret), false);
+  }
+});
+
+test("random state, expired pending, callback cancellation and superseded attempts cannot exchange tokens", async () => {
+  const h = harness();
+  const first = await h.begin();
+  assert.equal((await h.context.traktCallback(new Request("https://workbench.test/api/trakt/callback?state=wrong&code=secret"))).status, 400);
+  const otherSession = h.context.createSession();
+  const privateStatus = await h.context.traktStatus(h.request("status", undefined, { session: otherSession }));
+  assert.equal("attemptId" in await privateStatus.json(), false);
+  const second = await h.begin();
+  assert.equal((await h.context.traktCallback(h.callback(first))).status, 400);
+  assert.equal((await h.context.traktCallback(h.callback(second, "error=access_denied"))).status, 200);
+  assert.equal((await h.read()).document.phase, "cancelled");
+  const cancellation = await (await h.context.traktStatus(h.request(`status?attemptId=${second.attemptId}`))).json();
+  assert.equal(cancellation.pending, false);
+  assert.match(cancellation.error, /取消/);
+  const third = await h.begin();
+  const expired = await h.read();
+  await h.context.replaceCredential(h.config(), expired, { ...expired.document, expiresAt: Date.now() - 1 });
+  assert.equal((await h.context.traktCallback(h.callback(third))).status, 400);
+  assert.equal(h.calls.length, 0);
+});
+
+test("concurrent callbacks have a single CAS claimant and disconnect prevents a late exchange from reconnecting", async () => {
+  const h = harness();
+  const authorization = await h.begin();
+  let release;
+  let started;
+  const start = new Promise(resolve => { started = resolve; });
+  h.state.fetch = async (url) => {
+    if (url.endsWith("/oauth/token")) { started(); await new Promise(resolve => { release = resolve; }); return result(token()); }
+    return result({ user: { username: "viewer" } });
+  };
+  const active = h.context.traktCallback(h.callback(authorization));
+  await start;
+  const duplicate = await h.context.traktCallback(h.callback(authorization));
+  assert.equal(duplicate.status, 400);
+  const disconnect = await h.context.traktDisconnect(h.request("disconnect", {}));
+  assert.equal(disconnect.status, 200);
+  release();
+  assert.equal((await active).status, 409);
+  assert.equal((await h.read()).document.phase, "disconnected");
+  assert.equal(h.calls.filter(call => call.url.endsWith("/oauth/token")).length, 1);
+  assert.equal(h.calls.some(call => call.url === "https://auth.trakt.tv/oauth/revoke"), true);
+  for (const query of h.queries.filter(value => value.operation === "update")) {
+    assert.equal(query.filters.some(([name]) => name === "id"), true);
+    assert.equal(query.filters.some(([name]) => name === "note"), true);
+  }
+});
+
+test("a new connection generation wins over an older callback even though database ids are UUIDs", async () => {
+  const h = harness();
+  const first = await h.begin();
+  let release;
+  let started;
+  const start = new Promise(resolve => { started = resolve; });
+  h.state.fetch = async url => {
+    if (url.endsWith("/oauth/token")) { started(); await new Promise(resolve => { release = resolve; }); return result(token()); }
+    return result({ user: { username: "viewer" } });
+  };
+  const callback = h.context.traktCallback(h.callback(first));
+  await start;
+  const second = await h.begin();
+  release();
+  assert.equal((await callback).status, 409);
+  const latest = await h.read();
+  assert.equal(latest.document.attemptId, second.attemptId);
+  assert.equal(latest.document.phase, "pending");
+  const query = h.queries.find(value => value.orders.length);
+  assert.deepEqual(query.orders, [["created_at", false], ["id", false]]);
+});
+
+test("refresh rotates both tokens under a durable CAS lock and includes the registered redirect URI", async () => {
+  const h = harness();
+  await h.connected({ tokens: { accessToken: "old-access", refreshToken: "old-refresh", expiresAt: Date.now() - 1 } });
+  let refreshStarted;
+  let release;
+  const started = new Promise(resolve => { refreshStarted = resolve; });
+  h.state.fetch = async url => {
+    if (url.endsWith("/oauth/token")) { refreshStarted(); await new Promise(resolve => { release = resolve; }); return result(token("new-access", "new-refresh")); }
+    return result({ movies: { watched_at: "2026-12-05T00:00:00Z", rated_at: "2026-12-05T00:00:00Z" } });
+  };
+  const sync = h.context.traktSync(h.request("sync", { step: "start" }));
+  await started;
+  const locked = await h.read();
+  assert.ok(locked.document.refreshLock.expiresAt > Date.now());
+  const contender = await h.context.traktSync(h.request("sync", { step: "start" }));
+  assert.equal(contender.status, 409);
+  assert.equal((await contender.json()).code, "busy");
+  release();
+  assert.equal((await sync).status, 200);
+  const refreshed = await h.read();
+  assert.equal(refreshed.document.tokens.accessToken, "new-access");
+  assert.equal(refreshed.document.tokens.refreshToken, "new-refresh");
+  assert.equal(refreshed.document.refreshLock, undefined);
+  const calls = h.calls.filter(call => call.url.endsWith("/oauth/token"));
+  assert.equal(calls.length, 1);
+  assert.deepEqual(JSON.parse(calls[0].options.body), { grant_type: "refresh_token", client_id: "public-client-id", redirect_uri: "https://workbench.test/api/trakt/callback", refresh_token: "old-refresh" });
+  assert.equal(h.calls.find(call => call.url.includes("last_activities")).options.headers.Authorization, "Bearer new-access");
+});
+
+test("temporary refresh failures preserve old credentials, while invalid_grant requires fresh authorization", async () => {
+  for (const [status, upstreamBody, expectedCode] of [[503, { secret: "do-not-leak" }, "upstream_unavailable"], [400, { error: "invalid_grant", error_description: "do-not-leak" }, "needs_authorization"]]) {
+    const h = harness({ fetch: async () => result(upstreamBody, status) });
+    await h.connected({ tokens: { accessToken: "old-access", refreshToken: "old-refresh", expiresAt: Date.now() - 1 } });
+    const response = await h.context.traktSync(h.request("sync", { step: "start" }));
+    assert.equal((await response.json()).code, expectedCode);
+    const current = await h.read();
+    assert.equal(current.document.tokens.refreshToken, "old-refresh");
+    assert.equal(current.document.refreshLock, undefined);
+    assert.equal(Boolean(current.document.needsAuthorization), status === 400);
+    assert.equal(current.note.includes("old-refresh"), false);
+  }
+});
+
+test("disconnect during token refresh never restores the disconnected connection", async () => {
+  const h = harness();
+  await h.connected({ tokens: { accessToken: "old-access", refreshToken: "old-refresh", expiresAt: Date.now() - 1 } });
+  let release;
+  let started;
+  const start = new Promise(resolve => { started = resolve; });
+  h.state.fetch = async url => {
+    if (url.endsWith("/oauth/token")) { started(); await new Promise(resolve => { release = resolve; }); return result(token("new-access", "new-refresh")); }
+    return new Response(null, { status: 204 });
+  };
+  const sync = h.context.traktSync(h.request("sync", { step: "start" }));
+  await start;
+  assert.equal((await h.context.traktDisconnect(h.request("disconnect", {}))).status, 200);
+  release();
+  assert.equal((await sync).status, 409);
+  assert.equal((await h.read()).document.phase, "disconnected");
+  assert.equal(h.calls.filter(call => call.url.endsWith("/oauth/revoke")).length, 2);
+});
+
+test("reconnecting clears and revokes the previous credentials before inserting the new pending generation", async () => {
+  const h = harness();
+  const first = await h.connected();
+  const authorization = await h.begin();
+  const previous = h.rows.find(row => row.id === first.id);
+  const retired = h.context.decryptCredential(h.config(), previous.note);
+  assert.equal(retired.phase, "disconnected");
+  assert.equal(retired.tokens, undefined);
+  assert.equal(h.calls.filter(call => call.url.endsWith("/oauth/revoke")).length, 1);
+  assert.equal(JSON.parse(h.calls[0].options.body).token, "old-access");
+  assert.equal((await h.read()).document.attemptId, authorization.attemptId);
+  assert.equal((await h.read()).document.phase, "pending");
+});
+
+test("disconnect reports a replaced generation instead of claiming it cancelled a newer connection", async () => {
+  const h = harness();
+  await h.connected();
+  let injected = false;
+  h.state.beforeQuery = async query => {
+    if (query.operation === "update" && !injected) {
+      injected = true;
+      await h.insert({ phase: "pending", attemptId: "new-attempt", state: "new-state", expiresAt: Date.now() + 60000 });
+    }
+  };
+  const response = await h.context.traktDisconnect(h.request("disconnect", {}));
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).code, "busy");
+  const current = await h.read();
+  assert.equal(current.document.phase, "pending");
+  assert.equal(current.document.attemptId, "new-attempt");
+});
+
+test("sync reads authoritative pagination, preserves backfilled old history and acknowledges only complete", async () => {
+  const oldEvent = { id: 7, type: "movie", watched_at: "2001-01-02T00:00:00Z", movie: { title: "Old film", ids: { trakt: 9, tmdb: 11 } } };
+  const events = Array.from({ length: 41 }, (_, index) => ({ ...oldEvent, id: index + 1 }));
+  const h = harness({ fetch: async url => url.includes("last_activities")
+    ? result({ movies: { watched_at: "2026-12-05T00:00:00Z", rated_at: "2026-12-05T00:00:00Z" } })
+    : url.includes("/sync/history")
+      ? result(events.slice((Number(new URL(url).searchParams.get("page")) - 1) * 20, Number(new URL(url).searchParams.get("page")) * 20), 200,
+        { "X-Pagination-Page": new URL(url).searchParams.get("page"), "X-Pagination-Page-Count": "3", "X-Pagination-Item-Count": "41" })
+      : result([], 200, { "X-Pagination-Page-Count": "0", "X-Pagination-Item-Count": "0" }) });
+  await h.connected();
+  const start = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
+  assert.ok(start.syncId);
+  assert.equal((await h.read()).document.lastSyncedAt, "");
+  const pageResponse = await h.context.traktSync(h.request("sync", { step: "page", syncId: start.syncId, resource: "history", page: 1 }));
+  assert.equal(pageResponse.status, 200);
+  const page = await pageResponse.json();
+  assert.equal(page.pageCount, 3);
+  assert.equal(page.itemCount, 41);
+  assert.equal(page.payload.raw[0].watched_at, "2001-01-02T00:00:00Z");
+  const url = new URL(h.calls.find(call => call.url.includes("/sync/history")).url);
+  assert.equal(url.searchParams.get("limit"), "20");
+  assert.equal(url.searchParams.has("start_at"), false);
+  assert.equal((await h.read()).document.lastSyncedAt, "");
+  assert.equal((await h.context.traktSync(h.request("sync", { step: "complete", syncId: start.syncId }))).status, 409);
+  for (const [resource, pages] of [["history", [2, 3]], ...["movies", "shows", "seasons", "episodes"].map(resource => [resource, [1]])]) {
+    for (const page of pages) assert.equal((await h.context.traktSync(h.request("sync", { step: "page", syncId: start.syncId, resource, page }))).status, 200);
+  }
+  const verified = await h.context.traktSync(h.request("sync", { step: "verify", syncId: start.syncId }));
+  assert.equal(verified.status, 200);
+  const { sourceSnapshot } = await verified.json();
+  assert.equal(sourceSnapshot.accountId, "trakt:account-1");
+  assert.equal(sourceSnapshot.complete, true);
+  assert.deepEqual(sourceSnapshot.resources.history.pagesRead, [1, 2, 3]);
+  const completed = await h.context.traktSync(h.request("sync", { step: "complete", syncId: start.syncId }));
+  assert.equal(completed.status, 200);
+  assert.ok((await h.read()).document.lastSyncedAt);
+  assert.equal((await h.read()).document.activeSync, undefined);
+  const next = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
+  assert.equal(next.unchanged, true);
+  assert.equal((await h.context.traktSync(h.request("sync", { step: "complete", syncId: start.syncId }))).status, 409);
+});
+
+test("signed sync sessions reject tampering, another signed browser, cancelled or replaced connections", async () => {
+  const h = harness({ fetch: async () => result({ movies: { watched_at: "2026-12-05T00:00:00Z" } }) });
+  await h.connected();
+  const start = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
+  const page = { step: "page", syncId: start.syncId, resource: "history", page: 1 };
+  assert.equal((await h.context.traktSync(h.request("sync", { ...page, syncId: start.syncId + "x" }))).status, 409);
+  assert.equal((await h.context.traktSync(h.request("sync", page, { session: h.context.createSession() }))).status, 409);
+  await h.begin();
+  assert.equal((await h.context.traktSync(h.request("sync", page))).status, 409);
+  assert.equal(h.calls.filter(call => call.url.startsWith("https://api.trakt.tv")).length, 1);
+});
+
+test("all four rating resources use fixed read-only paths and require valid pagination metadata", async () => {
+  const h = harness({ fetch: async url => url.includes("last_activities") ? result({ movies: { watched_at: "2026-12-05T00:00:00Z" } })
+    : result([], 200, { "X-Pagination-Page-Count": "0", "X-Pagination-Item-Count": "0" }) });
+  await h.connected();
+  const { syncId } = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
+  for (const resource of ["movies", "shows", "seasons", "episodes"]) {
+    const response = await h.context.traktSync(h.request("sync", { step: "page", syncId, resource, page: 1 }));
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).pageCount, 1);
+    assert.equal(h.calls.at(-1).url, `https://api.trakt.tv/sync/ratings/${resource}?page=1&limit=20`);
+  }
+  for (const invalid of [{ resource: "../users/settings", page: 1 }, { resource: "movies", page: 0 }, { resource: "movies", page: 1.5 }]) {
+    assert.equal((await h.context.traktSync(h.request("sync", { step: "page", syncId, ...invalid }))).status, 400);
+  }
+  h.state.fetch = async () => result([]);
+  assert.equal((await h.context.traktSync(h.request("sync", { step: "page", syncId, resource: "history", page: 1 }))).status, 502);
+  assert.equal(h.calls.every(call => !call.options.body), true);
+});
+
+test("metadata caches are scoped to one sync generation and cannot hide newer episode metadata", async () => {
+  const cached = [];
+  const h = harness({ fetch: async url => url.includes("last_activities") ? result({ movies: { watched_at: String(Date.now()) } })
+    : result([], 200, { "X-Pagination-Page-Count": "1", "X-Pagination-Item-Count": "0" }),
+    build: async ({ cache }) => { cached.push(cache.has("details:1")); cache.set("details:1", "stored"); return { consultations: [], watchCheckins: [], importSummary: { sourceHistory: 0 } }; } });
+  await h.connected();
+  const first = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
+  for (let read = 1; read <= 2; read++) assert.equal((await h.context.traktSync(h.request("sync", { step: "page", syncId: first.syncId, resource: "history", page: 1 }))).status, 200);
+  const next = await (await h.context.traktSync(h.request("sync", { step: "start", force: true }))).json();
+  assert.equal((await h.context.traktSync(h.request("sync", { step: "page", syncId: next.syncId, resource: "history", page: 1 }))).status, 200);
+  assert.deepEqual(cached, [false, true, false]);
+});
+
+test("source pagination shrinking from 41 to 40 invalidates the server read and never advances its watermark", async () => {
+  const h = harness({ fetch: async url => {
+    if (url.includes("last_activities")) return result({ movies: { watched_at: "2026-12-05T00:00:00Z" } });
+    const page = Number(new URL(url).searchParams.get("page"));
+    return result(Array.from({ length: 20 }, (_, index) => ({ id: (page === 1 ? 41 : 20) - index })), 200,
+      { "X-Pagination-Page": String(page), "X-Pagination-Page-Count": page === 1 ? "3" : "2", "X-Pagination-Item-Count": page === 1 ? "41" : "40" });
+  } });
+  await h.connected();
+  const { syncId } = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
+  assert.equal((await h.context.traktSync(h.request("sync", { step: "page", syncId, resource: "history", page: 1 }))).status, 200);
+  const changed = await h.context.traktSync(h.request("sync", { step: "page", syncId, resource: "history", page: 2 }));
+  assert.equal(changed.status, 409);
+  assert.equal((await changed.json()).code, "source_changed");
+  assert.equal((await h.read()).document.lastSyncedAt, "");
+  assert.equal((await h.read()).document.activeSync, undefined);
+  assert.equal((await h.context.traktSync(h.request("sync", { step: "complete", syncId }))).status, 409);
+});
+
+test("verify requires all resource pages and exact source totals rather than trusting client completion", async () => {
+  const h = harness({ fetch: async url => url.includes("last_activities")
+    ? result({ movies: { watched_at: "2026-12-05T00:00:00Z" } })
+    : result([], 200, { "X-Pagination-Page-Count": "1", "X-Pagination-Item-Count": url.includes("/sync/history") ? "1" : "0" }) });
+  await h.connected();
+  const { syncId } = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
+  assert.equal((await h.context.traktSync(h.request("sync", { step: "complete", syncId }))).status, 409);
+  await readAllResources(h, syncId);
+  const verified = await h.context.traktSync(h.request("sync", { step: "verify", syncId, complete: true }));
+  assert.equal(verified.status, 409);
+  assert.equal((await verified.json()).code, "sync_incomplete");
+  assert.equal((await h.read()).document.lastSyncedAt, "");
+});
+
+test("a source record rejected by the converter cannot be recorded as a complete page", async () => {
+  const h = harness({ fetch: async url => url.includes("last_activities")
+    ? result({ movies: { watched_at: "2026-12-05T00:00:00Z" } })
+    : result([{ id: 1, watched_at: "2026-12-05T00:00:00Z", movie: { title: "Missing identifiers", ids: {} } }], 200,
+      { "X-Pagination-Page-Count": "1", "X-Pagination-Item-Count": "1" }) });
+  vm.runInContext(source("lib/trakt-import.js"), h.context);
+  await h.connected();
+  const { syncId } = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
+  const page = await h.context.traktSync(h.request("sync", { step: "page", syncId, resource: "history", page: 1 }));
+  assert.equal(page.status, 502);
+  assert.equal((await h.context.traktSync(h.request("sync", { step: "verify", syncId }))).status, 409);
+  assert.equal((await h.read()).document.lastSyncedAt, "");
+});
+
+test("activity changes before verify or after durable apply prevent a completed source watermark", async () => {
+  for (const changeAfterVerify of [false, true]) {
+    let activity = "2026-12-05T00:00:00Z";
+    const h = harness({ fetch: async url => url.includes("last_activities") ? result({ movies: { watched_at: activity } })
+      : result([], 200, { "X-Pagination-Page-Count": "0", "X-Pagination-Item-Count": "0" }) });
+    await h.connected();
+    const { syncId } = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
+    await readAllResources(h, syncId);
+    if (changeAfterVerify) {
+      assert.equal((await h.context.traktSync(h.request("sync", { step: "complete", syncId }))).status, 409);
+      assert.equal((await h.context.traktSync(h.request("sync", { step: "verify", syncId }))).status, 200);
+    }
+    activity = "2026-12-06T00:00:00Z";
+    const changed = await h.context.traktSync(h.request("sync", { step: changeAfterVerify ? "complete" : "verify", syncId }));
+    assert.equal(changed.status, 409);
+    assert.equal((await changed.json()).code, "source_changed");
+    assert.equal((await h.read()).document.lastSyncedAt, "");
+  }
+});
+
+test("sync watermarks are scoped to the immutable Trakt account id", async () => {
+  const activity = { movies: { watched_at: "2026-12-05T00:00:00Z" } };
+  for (const accountId of ["trakt:another-account", "trakt:account-1"]) {
+    const h = harness({ fetch: async () => result(activity) });
+    const hash = h.context.activitiesHash(activity);
+    await h.connected({ lastSyncedAt: "legacy-unscoped", lastActivitiesHash: hash,
+      syncWatermarks: { [accountId]: { lastSyncedAt: "2026-12-05T00:00:00Z", activitiesHash: hash } } });
+    const start = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
+    assert.equal(start.unchanged === true, accountId === "trakt:account-1");
+  }
+});
+
+test("legacy credentials resolve an immutable account identity before recording a source snapshot", async () => {
+  const h = harness({ fetch: async url => url.endsWith("/users/settings")
+    ? result({ user: { ids: { uuid: "stable-uuid" } } }) : result({ movies: { watched_at: "2026-12-05T00:00:00Z" } }) });
+  await h.connected({ accountId: "" });
+  const start = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
+  assert.equal(start.accountId, "trakt:stable-uuid");
+  assert.equal((await h.read()).document.accountId, start.accountId);
+});
+
+test("failed TMDB metadata remains retryable even when Trakt activity has not changed", async () => {
+  const h = harness({ fetch: async url => url.includes("last_activities") ? result({ movies: { watched_at: "2026-12-05T00:00:00Z" } })
+    : url.includes("/sync/history")
+      ? result([{ id: 1, watched_at: "2026-12-05T00:00:00Z", movie: { title: "Synthetic movie", ids: { tmdb: 1, trakt: 2 } } }], 200,
+        { "X-Pagination-Page-Count": "1", "X-Pagination-Item-Count": "1" })
+      : result([], 200, { "X-Pagination-Page-Count": "0", "X-Pagination-Item-Count": "0" }) });
+  vm.runInContext(source("lib/trakt-import.js"), h.context);
+  await h.connected();
+  const { syncId } = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
+  await readAllResources(h, syncId);
+  assert.equal((await h.context.traktSync(h.request("sync", { step: "verify", syncId }))).status, 200);
+  assert.equal((await h.context.traktSync(h.request("sync", { step: "complete", syncId }))).status, 200);
+  assert.equal((await h.read()).document.syncWatermarks["trakt:account-1"].metadataPending, true);
+  const retry = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
+  assert.ok(retry.syncId);
+  assert.notEqual(retry.unchanged, true);
+});
+
+test("upstream auth, account limits, rate limits and server errors return safe actionable responses", async () => {
+  for (const [status, code] of [[401, "needs_authorization"], [403, "permission_denied"], [420, "account_limit"], [429, "rate_limit"], [503, "upstream_unavailable"]]) {
+    const h = harness({ fetch: async () => result({ error: "private-access private-refresh database-secret" }, status, { "Retry-After": "12" }) });
+    await h.connected();
+    const response = await h.context.traktSync(h.request("sync", { step: "start" }));
+    const body = await response.json();
+    assert.equal(body.code, code);
+    assert.equal(JSON.stringify(body).includes("private-"), false);
+    assert.equal(JSON.stringify(body).includes("database-secret"), false);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    if (status === 403) {
+      assert.equal(response.status, 403);
+      assert.equal(body.retryable, false);
+      assert.match(body.error, /访问权限/);
+      assert.equal(Boolean((await h.read()).document.needsAuthorization), false);
+    }
+    if (status === 429) assert.equal(body.retryAfter, 12);
+    if (status === 401) assert.equal((await h.read()).document.needsAuthorization, true);
+  }
+});
+
+test("encrypted credential corruption or database exceptions never expose server details", async () => {
+  const h = harness();
+  await h.connected();
+  h.rows[0].note += "corrupt";
+  const invalid = await h.context.traktStatus(h.request("status"));
+  assert.equal(invalid.status, 503);
+  assert.equal((await invalid.json()).code, "credentials_unavailable");
+  h.state.beforeQuery = () => { throw new Error("database password do-not-leak"); };
+  const response = await h.context.traktStatus(h.request("status"));
+  assert.equal(response.status, 503);
+  assert.equal((await response.text()).includes("do-not-leak"), false);
+});
+
+test("only explicit server routes expose the five handlers using the Node runtime", () => {
+  for (const [route, method, handler] of [["status", "GET", "Status"], ["connect", "POST", "Connect"], ["callback", "GET", "Callback"], ["disconnect", "POST", "Disconnect"], ["sync", "POST", "Sync"]]) {
+    const code = fs.readFileSync(path.join(root, `app/api/trakt/${route}/route.js`), "utf8");
+    assert.match(code, /export const runtime = "nodejs"/);
+    assert.ok(code.includes(`export async function ${method}(request)`));
+    assert.ok(code.includes(`return trakt${handler}(request)`));
+  }
+  assert.equal(fs.readFileSync(path.join(root, "lib/sync-server.js"), "utf8").includes('"integration_credentials"'), false);
+});

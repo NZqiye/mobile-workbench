@@ -21,20 +21,18 @@ function setup() {
     petSupplies: supplies,
     setPetSupplies: update => { supplies = update(supplies); context.petSupplies = supplies; },
     setPetAction: () => {}, nowText: () => '12:00',
-    crypto: { randomUUID: () => 'watch-record' }, todayKey: () => '2026-11-08',
+    crypto: { randomUUID: (() => { let id = 0; return () => `watch-record-${++id}`; })() }, todayKey: () => '2026-11-08',
     consultations: [{ id: 'movie', type: '电影' }, { id: 'series', type: '剧集', seasons: [] }],
     watchCheckins: [],
     setConsultations: next => { context.consultations = next; },
     setWatchCheckins: next => { context.watchCheckins = next; },
     tmdbMediaType: item => item.type === '电影' ? 'movie' : 'tv',
-    upsertWatchCheckin: (items, record) => [record, ...items.filter(item => item.id !== record.id)],
-    dedupeWatchCheckins: items => items,
     parseEpisodeList: episode => [Number(episode)],
     quickRecordState: () => ({}), undoQuickRecordChanges: () => ({ skipped: 0, deleted: [], collections: {} }),
     writeQuickCollections: () => {},
   });
   vm.runInContext(source.match(/const defaultPetSupplies = .*;/)[0] + '\n' + source.slice(source.indexOf('const petSupplyItems = ['), source.indexOf('const ponyThemes = [')), context);
-  const names = ['normalizePetSupplies', 'mergePetSupplies', 'changePetSupply', 'rewardPetOnce', 'usePetSupply', 'undoQuickRecords', 'checkinWatchItem', 'rewardWatchedMovie'];
+  const names = ['normalizePetSupplies', 'mergePetSupplies', 'changePetSupply', 'rewardPetOnce', 'usePetSupply', 'undoQuickRecords', 'hasCompleteEpisodeSet', 'dedupeWatchCheckins', 'watchCheckinIdentity', 'upsertWatchCheckin', 'checkinWatchItem', 'rewardWatchedMovie'];
   vm.runInContext(names.map(functionSource).join('\n'), context);
   return { context, storage, supplies: () => supplies };
 }

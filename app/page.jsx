@@ -11,6 +11,7 @@ import AnniversaryIconPicker from "./components/anniversary-icon-picker";
 import VoiceQuickRecord from "./components/voice-quick-record";
 import FoodPhoto from "./components/food-photo";
 import AccountPanel from "./components/account-panel";
+import TraktConnectionPanel from "./components/trakt-connection-panel";
 import MediaPoster from "./components/media-poster";
 import AppUpdatePanel from "./components/app-update-panel";
 import WatchEpisodeList from "./components/watch-episode-list";
@@ -27,7 +28,7 @@ import watchDetailStyles from "./components/watch-detail.module.css";
 import watchCalendarStyles from "./components/watch-calendar.module.css";
 import { seriesWatchProgress } from "../lib/watch-progress";
 import { encodeMarkdownBackup, decodeMarkdownBackup } from "../lib/markdown-backup";
-import { mergeWatchImport } from "../lib/watch-import";
+import { mergeTraktWatchHistory, mergeWatchImport, mergeWatchSourceFields, reconcileWatchProgress } from "../lib/watch-import";
 import { findExactTmdbMatch } from "../lib/tmdb-match";
 import { planQuickRecordChanges, undoQuickRecordChanges } from "../lib/workbench-records";
 import { anniversaryIcon, anniversaryIcons } from "../lib/anniversary-icons";
@@ -181,19 +182,19 @@ const pages = [
 const pageNames = Object.fromEntries(pages.map((page) => [page.id, page.name]));
 pageNames.record = "快捷记录";
 const pageDescriptions = {
-  notes: "保存生活、树洞、复盘和灵感笔记",
-  today: "时间、天气、计划和行情集中整理",
-  life: "设定目标日期，拆分成每天都能完成的行动",
-  plans: "习惯打卡、计划安排与岁时纪往",
-  market: "金价、指数、自选资产观察",
-  diet: "每日喝水、饮食热量和最近趋势",
-  news: "微博、B站、抖音等热榜集中查看",
-  consultations: "观影清单、想法和资料整理",
-  assets: "管理个人物品、会员订阅与旅行记录",
-  exercise: "记录跑步、球类训练与每日对战战绩",
-  settings: "账号、通知与数据备份",
-  record: "语音或文字录入，自动整理到对应栏目",
-  bookShelf: "藏好每一本心动的书，让阅读成为日常。",
+  notes: "随手记下灵感，也给思绪留个归处",
+  today: "把今天要紧的事，放在一眼看得到的地方",
+  life: "把心愿写成目标，让每一步都有方向",
+  plans: "安排今日待办，让计划一步步落地",
+  market: "跟踪关注的行情，留下自己的判断",
+  diet: "记下每餐与饮水，看见饮食的日常变化",
+  news: "汇集热门话题，了解正在发生的事",
+  consultations: "收藏想看的故事，记住每一次观影",
+  assets: "理清物品与订阅，也收好每段旅行",
+  exercise: "记录每次运动，看见坚持积累的变化",
+  settings: "管理账号与提醒，让数据安心留存",
+  record: "说一句或写几笔，把当下及时记下来",
+  bookShelf: "收好想读的书，接着上次的故事往下读",
 };
 const defaultPetSupplies = { bone: 0, water: 0, toy: 0, stick: 0, gift: 0, cat: 0, happiness: 0 };
 const petSupplyItems = [
@@ -1017,9 +1018,21 @@ function mergeSyncedItems(name, localItems, cloudItems, cloud) {
   if (name === "novelDocuments") return mergeNovelDocuments(localItems, cloudItems);
   if (name === "consultations") return mergeConsultations(localItems, cloudItems, cloud);
   const deletedIds = new Set(mergeDeletedIds(name, cloud));
-  return mergeById(localItems, cloudItems, name === "assetRecords")
+  if (name === "watchCheckins") {
+    const raw = [...(Array.isArray(localItems) ? localItems : []), ...(Array.isArray(cloudItems) ? cloudItems : [])];
+    const merged = mergeTraktWatchHistory(mergeById(localItems, cloudItems), raw).flatMap(record => {
+      if (!deletedIds.has(record.id)) return [record];
+      if (!record.traktHistory?.length) return [];
+      if (record.traktHistory.some(event => event.excludedAt !== undefined)) return [record];
+      const excludedAt = Date.now();
+      return [{ ...record, manualEpisodes: [], manualWatched: false, traktHistory: record.traktHistory.map(event => ({ ...event, excluded: true, excludedAt })) }];
+    });
+    return mergeTraktWatchHistory(merged).map(item => ({ ...item, updatedAt: itemUpdatedAt(item) }));
+  }
+  const merged = mergeById(localItems, cloudItems, name === "assetRecords")
     .filter((item) => !deletedIds.has(item.id))
     .map((item) => ({ ...item, updatedAt: itemUpdatedAt(item) }));
+  return merged;
 }
 
 function normalizePetSupplies(value) {
@@ -1084,7 +1097,7 @@ function mergeCloudWithLocal(cloud) {
     ...(Array.isArray(cloud.deletedTmdbWatchlist) ? cloud.deletedTmdbWatchlist : []),
   ]);
   const mergedWatchCheckins = mergeSyncedItems("watchCheckins", readStorage("watchCheckins", []), cloud.watchCheckins, cloud);
-  const mergedConsultations = filterDeletedTmdbConsultations(mergeSyncedItems("consultations", readStorage("consultations", []), cloud.consultations, cloud), deletedTmdbWatchlist);
+  const mergedConsultations = reconcileWatchProgress(filterDeletedTmdbConsultations(mergeSyncedItems("consultations", readStorage("consultations", []), cloud.consultations, cloud), deletedTmdbWatchlist), mergedWatchCheckins);
   const mergedAnniversaries = mergeSyncedItems("anniversaries", readStorage("anniversaries", []), cloud.anniversaries, cloud);
   return {
     notes: mergeSyncedItems("notes", readStorage("notes", []), cloud.notes, cloud),
@@ -1215,13 +1228,57 @@ async function loadCloudItems(session) {
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(payload.error || "云同步读取失败");
   if (payload.userId && payload.userId !== session.user.id) throw new Error("账号已切换，请刷新页面");
-  return payload.items || {};
+  const items = payload.items || {};
+  Object.defineProperty(items, "__watchRevision", { value: payload.revision ?? null, enumerable: false });
+  return items;
 }
 
 let cloudWriteQueue = Promise.resolve();
+const watchCloudNames = ["consultations", "watchCheckins", "deletedIds:consultations", "deletedIds:watchCheckins", "deletedTmdbWatchlist"];
+
+function mergedWatchState(cloud, fallback = {}) {
+  const deletions = {
+    "deletedIds:consultations": uniqueIds([...mergeDeletedIds("consultations", cloud), ...(fallback["deletedIds:consultations"] || [])]),
+    "deletedIds:watchCheckins": uniqueIds([...mergeDeletedIds("watchCheckins", cloud), ...(fallback["deletedIds:watchCheckins"] || [])]),
+    deletedTmdbWatchlist: normalizeDeletedTmdbWatchlist([...readStorage("deletedTmdbWatchlist", []), ...(cloud.deletedTmdbWatchlist || []), ...(fallback.deletedTmdbWatchlist || [])]),
+  };
+  const context = { ...cloud, ...deletions };
+  const watchCheckins = mergeSyncedItems("watchCheckins", readStorage("watchCheckins", fallback.watchCheckins || []), cloud.watchCheckins, context);
+  const consultations = filterDeletedTmdbConsultations(mergeSyncedItems("consultations", readStorage("consultations", fallback.consultations || []), cloud.consultations, context), deletions.deletedTmdbWatchlist);
+  return { ...deletions, watchCheckins, consultations: reconcileWatchProgress(consultations, watchCheckins) };
+}
+
+async function saveWatchCloudState(session, prepare = cloud => ({ items: mergedWatchState(cloud) })) {
+  if (!session) return;
+  const task = cloudWriteQueue.then(async () => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (activeAccountId() !== session.user.id) throw new Error("账号已切换，本次保存已停止");
+      const cloud = await loadCloudItems(session);
+      if (activeAccountId() !== session.user.id) throw new Error("账号已切换，本次保存已停止");
+      const prepared = prepare(cloud);
+      const response = await fetch("/api/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Workbench-Account": session.user.id },
+        body: JSON.stringify({ items: prepared.items, expectedRevision: cloud.__watchRevision ?? null }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (activeAccountId() !== session.user.id) throw new Error("账号已切换，本次保存已停止");
+      if (response.status === 409 && payload.code === "SYNC_CONFLICT") continue;
+      if (!response.ok) throw new Error(payload.error || "观影记录云端未完成，请重试");
+      return { ...prepared, revision: payload.revision };
+    }
+    throw new Error("其他设备正在更新观影记录，请稍后重试；本机修改已保留");
+  });
+  cloudWriteQueue = task.catch(() => {});
+  return task;
+}
 
 async function saveCloudItem(session, name, value) {
   if (!session) return;
+  if (watchCloudNames.includes(name)) {
+    const result = await saveWatchCloudState(session, cloud => ({ items: mergedWatchState(cloud, { [name]: value }) }));
+    return result.items[name];
+  }
   const task = cloudWriteQueue.then(async () => {
     const response = await fetch("/api/sync", {
       method: "POST",
@@ -1239,12 +1296,8 @@ async function saveCloudItem(session, name, value) {
 
 async function saveMergedCloudCollection(session, name, value) {
   if (!session) return value;
-  await cloudWriteQueue.catch(() => {});
-  const cloud = await loadCloudItems(session);
-  const merged = mergeSyncedItems(name, readStorage(name, value), cloud[name], cloud);
-  const nextValue = name === "watchCheckins" ? dedupeWatchCheckins(merged) : merged;
-  await saveCloudItem(session, name, nextValue);
-  return nextValue;
+  const saved = await saveWatchCloudState(session, cloud => ({ items: mergedWatchState(cloud, { [name]: value }) }));
+  return saved.items[name];
 }
 
 function StatButton({ label, value, onClick }) {
@@ -1985,6 +2038,7 @@ function tmdbItemKey(item) {
 
 function consultationKey(item) {
   if (item.tmdbId) return tmdbItemKey(item);
+  if (item.traktId) return `trakt:${tmdbMediaType(item)}:${item.traktId}`;
   return `title:${String(mediaTitle(item)).trim().toLowerCase()}`;
 }
 
@@ -2028,7 +2082,9 @@ function hasCompleteEpisodeSet(episodes, episodeCount, episodeNumbers) {
 
 function mediaAliasKeys(item) {
   const keys = new Set();
+  if (item?.id) keys.add(`id:${item.id}`);
   if (item?.tmdbId) keys.add(tmdbItemKey(item));
+  if (item?.traktId) keys.add(`trakt:${tmdbMediaType(item)}:${item.traktId}`);
   [item?.title, item?.titleZh, item?.originalTitle, mediaTitle(item)].forEach((title) => {
     const normalized = String(title || "").trim().toLowerCase();
     if (normalized) keys.add(`title:${normalized}`);
@@ -2050,7 +2106,7 @@ function mergeConsultationRecord(base, incoming) {
   const status = baseUpdatedAt && incomingUpdatedAt && baseUpdatedAt !== incomingUpdatedAt
     ? newer.status
     : incomingStatus > baseStatus ? incoming.status : base.status;
-  return {
+  const merged = {
     ...older,
     ...newer,
     status: status || newer.status || older.status,
@@ -2060,14 +2116,19 @@ function mergeConsultationRecord(base, incoming) {
     seasonEpisodeNumbers: { ...(older?.seasonEpisodeNumbers || {}), ...(newer?.seasonEpisodeNumbers || {}) },
     updatedAt: Math.max(baseUpdatedAt, incomingUpdatedAt),
   };
+  const reviewOwner = Number(base.reviewUpdatedAt || baseUpdatedAt) >= Number(incoming.reviewUpdatedAt || incomingUpdatedAt) ? base : incoming;
+  merged.review = reviewOwner.review ?? merged.review;
+  merged.reviewUpdatedAt = Math.max(Number(base.reviewUpdatedAt || 0), Number(incoming.reviewUpdatedAt || 0));
+  return mergeWatchSourceFields(merged, older);
 }
 
 function canMergeConsultations(base, incoming, matchedKey) {
   if (tmdbMediaType(base) !== tmdbMediaType(incoming)) return false;
   const baseTmdb = String(base?.tmdbId || "").trim();
   const incomingTmdb = String(incoming?.tmdbId || "").trim();
-  if (matchedKey?.startsWith("tmdb:")) return true;
   if (baseTmdb && incomingTmdb && baseTmdb !== incomingTmdb) return false;
+  if (base?.traktId && incoming?.traktId && String(base.traktId) !== String(incoming.traktId)) return false;
+  if (base?.year && incoming?.year && String(base.year) !== String(incoming.year) && matchedKey?.startsWith("title:")) return false;
   return true;
 }
 
@@ -2093,13 +2154,16 @@ function dedupeConsultations(items) {
 }
 
 function syncConsultationStatusFromWatchCheckins(consultations, watchCheckins) {
-  const records = Array.isArray(watchCheckins) ? watchCheckins : [];
+  const records = (Array.isArray(watchCheckins) ? watchCheckins : []).filter(record => !record.traktHidden);
   return (Array.isArray(consultations) ? consultations : []).map((item) => {
+    if (["暂停/弃剧", "已归档"].includes(item.status)) return item;
     const itemKeys = new Set(mediaAliasKeys(item));
     const related = records.filter((record) => {
       if (tmdbMediaType(record) !== tmdbMediaType(item)) return false;
       if (record.consultationId && item.id && String(record.consultationId) === String(item.id)) return true;
-      if (record.tmdbId && item.tmdbId && tmdbItemKey(record) === tmdbItemKey(item)) return true;
+      if (record.tmdbId && item.tmdbId) return tmdbItemKey(record) === tmdbItemKey(item);
+      if (record.traktId && item.traktId) return String(record.traktId) === String(item.traktId);
+      if (record.consultationId || record.tmdbId || record.traktId || item.tmdbId || item.traktId) return false;
       return mediaAliasKeys(record).some((key) => itemKeys.has(key));
     });
     if (!related.length) return item;
@@ -2160,17 +2224,13 @@ function mergeTmdbFields(item, fresh) {
     tmdbMediaType: fresh.tmdbMediaType || item.tmdbMediaType,
     tmdbRating: fresh.tmdbRating ?? item.tmdbRating ?? "",
     posterUrl: fresh.posterUrl || item.posterUrl,
-    review: fresh.review || item.review,
-    season: fresh.season || item.season || "1",
-    currentEpisode: fresh.currentEpisode || item.currentEpisode || "",
+    summary: fresh.summary || fresh.overview || fresh.review || item.summary,
+    summaryZh: fresh.summaryZh || item.summaryZh,
     nextAirDate: fresh.nextAirDate || item.nextAirDate || "",
     updateEpisodes: fresh.updateEpisodes || item.updateEpisodes || "",
     episodeSchedule: Array.isArray(fresh.episodeSchedule) ? fresh.episodeSchedule : item.episodeSchedule || [],
     totalEpisodes: fresh.totalEpisodes || item.totalEpisodes || "",
     seasons: Array.isArray(fresh.seasons) ? fresh.seasons : item.seasons || [],
-    seasonProgress: fresh.seasonProgress || item.seasonProgress || {},
-    seasonRatings: fresh.seasonRatings || item.seasonRatings || {},
-    tags: fresh.tags?.length ? fresh.tags : item.tags,
     time: nowText(),
   };
 }
@@ -3734,8 +3794,9 @@ function NoteList({ notes, onDelete, onEdit, onNew }) {
 function dedupeWatchCheckins(items) {
   const seen = new Set();
   return (Array.isArray(items) ? items : []).filter((record) => {
+    const kind = record.tmdbMediaType || (record.type === "电影" ? "movie" : "tv");
+    const identity = record.consultationId || (record.tmdbId ? `tmdb:${kind}:${record.tmdbId}` : record.traktId ? `trakt:${kind}:${record.traktId}` : `title:${kind}:${String(record.title || "").trim().toLowerCase()}`);
     if (record.mode === "season" && (record.consultationId || record.tmdbId || record.title) && record.season) {
-      const identity = record.consultationId || `${record.tmdbId || ""}:${String(record.title || "").trim().toLowerCase()}`;
       const key = ["season", identity, String(record.season)].join("|");
       if (seen.has(key)) return false;
       seen.add(key);
@@ -3743,10 +3804,7 @@ function dedupeWatchCheckins(items) {
     }
     const episode = record.type === "电影" ? "movie" : String(record.episode || "");
     const date = record.date || "";
-    const title = String(record.title || "").trim().toLowerCase();
-    const keys = [];
-    if (record.consultationId) keys.push(["id", String(record.consultationId), episode, date].join("|"));
-    if (title) keys.push(["title", title, episode, date].join("|"));
+    const keys = [[identity, episode, date].join("|")];
     if (!keys.length) return true;
     if (keys.some((key) => seen.has(key))) return false;
     keys.forEach((key) => seen.add(key));
@@ -4516,7 +4574,8 @@ function WatchCheckin({ items = [], compact = false, tmdbResults = [], tmdbStatu
           const recordMeta = record.mode === "trakt-unmapped" ? "Trakt 原始记录 · 集号待核对" : record.mode === "season"
             ? `第 ${record.season || ""} 季 · 已看 ${(record.episodes || []).length}/${record.episodeCount || (record.episodes || []).length} 集${record.seasonRating ? ` · 季度评分 ${record.seasonRating}` : ""}`
             : record.type === "电影" ? "电影" : `第 ${record.season ? `${record.season} 季 · ` : ""}第 ${record.episode || "?"} 集`;
-          return <div className="watch-checkin-history-item" key={record.id}><MediaPoster item={posterItem} className="watch-checkin-history-poster" /><div className="watch-checkin-history-meta"><strong>{mediaTitle(record)}</strong><span>{recordMeta} · {record.date || ""} {record.time || ""}{record.traktHistory?.length > 1 ? ` · ${record.traktHistory.length} 次观看` : ""}{record.tmdbRating ? ` · TMDB ${record.tmdbRating}` : ""}</span></div><button type="button" className="watch-checkin-remove" onClick={() => { if (window.confirm(`移除《${mediaTitle(record)}》这条记录吗？`)) onRemoveCheckin?.(record.id); }}>移除</button></div>;
+          const sourceWatchCount = (record.traktHistory || []).filter(event => event.sourceActive !== false && !event.excluded).length;
+          return <div className="watch-checkin-history-item" key={record.id}><MediaPoster item={posterItem} className="watch-checkin-history-poster" /><div className="watch-checkin-history-meta"><strong>{mediaTitle(record)}</strong><span>{recordMeta} · {record.date || ""} {record.time || ""}{sourceWatchCount > 1 ? ` · ${sourceWatchCount} 次观看` : ""}{record.tmdbRating ? ` · TMDB ${record.tmdbRating}` : ""}</span></div><button type="button" className="watch-checkin-remove" onClick={() => { if (window.confirm(`移除《${mediaTitle(record)}》这条记录吗？`)) onRemoveCheckin?.(record.id); }}>移除</button></div>;
         })}</div>}
         </div>}
       </div>
@@ -5185,6 +5244,8 @@ function WatchSchedule({ items = [], compact = false, activeView = "today", tmdb
 
 function ConsultationForm({ onSave, editing, onCancel }) {
   const item = editing?.kind === "consultation" ? editing.item : null;
+  const ratingTouched = useRef(false);
+  useEffect(() => { ratingTouched.current = false; }, [item?.id]);
 
   function submit(event) {
     event.preventDefault();
@@ -5197,6 +5258,9 @@ function ConsultationForm({ onSave, editing, onCancel }) {
       type: String(data.get("type") || "剧集"),
       status: String(data.get("status") || "想看的剧"),
       rating: String(data.get("rating") || ""),
+      ratingOverride: ratingTouched.current || !item && data.get("rating")
+        ? { mode: "manual", value: String(data.get("rating") || ""), updatedAt: Date.now() }
+        : item?.ratingOverride,
       platform: String(data.get("platform") || ""),
       year: String(data.get("year") || ""),
       nextAirDate: String(data.get("nextAirDate") || ""),
@@ -5242,7 +5306,7 @@ function ConsultationForm({ onSave, editing, onCancel }) {
         </div>
         <input name="updateEpisodes" defaultValue={item?.updateEpisodes || ""} placeholder="本次更新集数，例如 9,10 或 9-10" />
         <div className="inline-fields">
-          <WorkbenchSelect name="rating" defaultValue={item?.rating || ""}>
+          <WorkbenchSelect name="rating" defaultValue={item?.rating || ""} onChange={() => { ratingTouched.current = true; }}>
             <option value="">暂不评分</option>
             <option value="10">10 分</option>
             <option value="9">9 分</option>
@@ -6304,6 +6368,8 @@ export default function Workbench() {
   const [habits, setHabits] = useState([]);
   const [done, setDone] = useState({});
   const [session, setSession] = useState(null);
+  const currentSession = useRef(session);
+  currentSession.current = session;
   const [accountState, setAccountState] = useState("checking");
   const [accountUsername, setAccountUsername] = useState("qiye");
   const [syncStatus, setSyncStatus] = useState("正在检查登录状态…");
@@ -6333,6 +6399,11 @@ export default function Workbench() {
   const shellRef = useRef(null);
   const motionView = { plans: arrangementView, diet: dietView, exercise: exerciseView, consultations: consultationView, market: marketView, assets: `${assetSection}:${assetView}` }[activePage] || "";
   useAppMotion(shellRef, `${activePage}:${motionView}`);
+  const visibleConsultations = useMemo(() => consultations.filter(item => !item.watchVisibility?.hidden && !item.traktHidden), [consultations]);
+  const visibleWatchCheckins = useMemo(() => {
+    const hidden = consultations.filter(item => item.watchVisibility?.hidden);
+    return watchCheckins.filter(record => !record.traktHidden && !hidden.some(item => String(item.id) === String(record.consultationId) || canMergeConsultations(item, record) && mediaAliasKeys(item).some(key => !key.startsWith("title:") && mediaAliasKeys(record).includes(key))));
+  }, [consultations, watchCheckins]);
 
   function persist(name, value) {
     const nextValue = syncedCollections.includes(name) && Array.isArray(value) ? stampItems(value) : value;
@@ -6346,7 +6417,9 @@ export default function Workbench() {
         : saveCloudItem(cloudSession, name, nextValue);
       saveTask
         .then((savedValue) => {
+          if (activeAccountId() !== cloudSession.user.id) return;
           if (mergedCollection && cloudCollectionSaveRef.current[name] !== nextValue) return;
+          if (mergedCollection && Array.isArray(savedValue)) savedValue = mergedWatchState({ [name]: savedValue })[name];
           if (name === "consultations" && Array.isArray(savedValue)) {
             setConsultations(savedValue);
             writeStorage("consultations", savedValue);
@@ -6357,7 +6430,7 @@ export default function Workbench() {
           }
           setSyncStatus(`已同步 · ${nowText()}`);
         })
-        .catch((error) => setSyncStatus(`同步失败：${error.message}`));
+        .catch((error) => { if (activeAccountId() === cloudSession.user.id) setSyncStatus(`同步失败：${error.message}`); });
     }
   }
 
@@ -6543,17 +6616,17 @@ export default function Workbench() {
     if (!nextSession) return;
     setSyncStatus("正在从云端同步...");
     try {
-      const merged = mergeCloudWithLocal(await loadCloudItems(nextSession));
+      const cloud = await loadCloudItems(nextSession);
+      if (activeAccountId() !== nextSession.user.id) return;
+      const merged = mergeCloudWithLocal(cloud);
       applyCloud(merged);
       await Promise.all([
         saveCloudItem(nextSession, "notes", merged.notes),
         saveCloudItem(nextSession, "plans", merged.plans),
-        saveCloudItem(nextSession, "consultations", merged.consultations),
-        saveCloudItem(nextSession, "deletedTmdbWatchlist", merged.deletedTmdbWatchlist),
+        saveWatchCloudState(nextSession),
         saveCloudItem(nextSession, "dietRecords", merged.dietRecords),
         saveCloudItem(nextSession, "exerciseRecords", merged.exerciseRecords),
         saveCloudItem(nextSession, "weightRecords", merged.weightRecords),
-        saveCloudItem(nextSession, "watchCheckins", merged.watchCheckins),
         saveCloudItem(nextSession, "anniversaries", merged.anniversaries),
         saveCloudItem(nextSession, "lifeGoals", merged.lifeGoals),
         saveCloudItem(nextSession, "bookShelf", merged.bookShelf),
@@ -6574,9 +6647,9 @@ export default function Workbench() {
         saveCloudItem(nextSession, "petSuppliesUpdatedAt", merged.petSuppliesUpdatedAt),
         saveCloudItem(nextSession, "petRewardHistory", merged.petRewardHistory),
       ]);
-      setSyncStatus(`云同步已连接 · ${nowText()}`);
+      if (activeAccountId() === nextSession.user.id) setSyncStatus(`云同步已连接 · ${nowText()}`);
     } catch (error) {
-      setSyncStatus(`同步失败：${error.message || "请稍后再试"}`);
+      if (activeAccountId() === nextSession.user.id) setSyncStatus(`同步失败：${error.message || "请稍后再试"}`);
     }
   }
 
@@ -6584,17 +6657,17 @@ export default function Workbench() {
     if (!nextSession) return;
     setSyncStatus("正在同步（合并云端与本机）...");
     try {
-      const merged = mergeCloudWithLocal(await loadCloudItems(nextSession));
+      const cloud = await loadCloudItems(nextSession);
+      if (activeAccountId() !== nextSession.user.id) return;
+      const merged = mergeCloudWithLocal(cloud);
       applyCloud(merged);
       await Promise.all([
         saveCloudItem(nextSession, "notes", merged.notes),
         saveCloudItem(nextSession, "plans", merged.plans),
-        saveCloudItem(nextSession, "consultations", merged.consultations),
-        saveCloudItem(nextSession, "deletedTmdbWatchlist", merged.deletedTmdbWatchlist),
+        saveWatchCloudState(nextSession),
         saveCloudItem(nextSession, "dietRecords", merged.dietRecords),
         saveCloudItem(nextSession, "exerciseRecords", merged.exerciseRecords),
         saveCloudItem(nextSession, "weightRecords", merged.weightRecords),
-        saveCloudItem(nextSession, "watchCheckins", merged.watchCheckins),
         saveCloudItem(nextSession, "anniversaries", merged.anniversaries),
         saveCloudItem(nextSession, "lifeGoals", merged.lifeGoals),
         saveCloudItem(nextSession, "bookShelf", merged.bookShelf),
@@ -6615,9 +6688,9 @@ export default function Workbench() {
         saveCloudItem(nextSession, "petSuppliesUpdatedAt", merged.petSuppliesUpdatedAt),
         saveCloudItem(nextSession, "petRewardHistory", merged.petRewardHistory),
       ]);
-      setSyncStatus(`同步完成 · ${nowText()}`);
+      if (activeAccountId() === nextSession.user.id) setSyncStatus(`同步完成 · ${nowText()}`);
     } catch (error) {
-      setSyncStatus(`同步失败：${error.message || "请稍后再试"}`);
+      if (activeAccountId() === nextSession.user.id) setSyncStatus(`同步失败：${error.message || "请稍后再试"}`);
     }
   }
 
@@ -6629,17 +6702,15 @@ export default function Workbench() {
     }
     setSyncStatus("正在刷新观影记录...");
     try {
-      const merged = mergeCloudWithLocal(await loadCloudItems(cloudSession));
-      const nextWatchCheckins = dedupeWatchCheckins(merged.watchCheckins || []);
-      const nextConsultations = syncConsultationStatusFromWatchCheckins(merged.consultations || [], nextWatchCheckins);
+      const saved = await saveWatchCloudState(cloudSession);
+      if (activeAccountId() !== cloudSession.user.id) return false;
+      const merged = mergedWatchState(saved.items);
+      const nextWatchCheckins = merged.watchCheckins;
+      const nextConsultations = syncConsultationStatusFromWatchCheckins(merged.consultations, nextWatchCheckins);
       setConsultations(nextConsultations);
       writeStorage("consultations", nextConsultations);
       setWatchCheckins(nextWatchCheckins);
       writeStorage("watchCheckins", nextWatchCheckins);
-      await Promise.all([
-        saveCloudItem(cloudSession, "consultations", nextConsultations),
-        saveCloudItem(cloudSession, "watchCheckins", nextWatchCheckins),
-      ]);
       setSyncStatus(`观影记录已刷新 · 看过 ${countUniqueWatchItems(nextConsultations, (item) => item.status === "看过的剧")} · 记录 ${nextWatchCheckins.length} · ${nowText()}`);
       return true;
     } catch (error) {
@@ -6746,12 +6817,12 @@ export default function Workbench() {
       pendingTasks: plans.filter((plan) => plan.status !== "已完成").length,
       notes: `${notes.length} 条`,
       dietToday: dietRecords.filter((item) => item.date === todayKey()).length,
-      consultations: consultations.filter((item) => item.status !== "已归档").length,
+      consultations: visibleConsultations.filter((item) => item.status !== "已归档").length,
       exerciseToday: exerciseRecords.filter((item) => item.date === todayKey()).length,
     };
-  }, [consultations, dietRecords, exerciseRecords, done, habits, notes, plans]);
+  }, [visibleConsultations, dietRecords, exerciseRecords, done, habits, notes, plans]);
 
-  const recentWatched = recentWatchedMedia(watchCheckins, consultations, todayKey());
+  const recentWatched = recentWatchedMedia(visibleWatchCheckins, visibleConsultations, todayKey());
   const todayPlans = plans.filter((plan) => plan.date === todayKey() && plan.status !== "已完成").slice(0, 3);
 
   useEffect(() => {
@@ -6773,19 +6844,19 @@ export default function Workbench() {
   useEffect(() => {
     if (!storageLoaded || accountState === "checking" || !androidApp || !window.QiyeNative?.syncReminders) return;
     let current = true;
-    const reminders = window.QiyeNative.configureNotifications ? nativeReminderSchedule({ plans, consultations, anniversaries, subscriptionRecords }) : nativeReminderTasks(plans);
+    const reminders = window.QiyeNative.configureNotifications ? nativeReminderSchedule({ plans, consultations: visibleConsultations, anniversaries, subscriptionRecords }) : nativeReminderTasks(plans);
     window.QiyeNative.syncReminders(reminders, session?.user.id || activeAccountId()).then(state => {
       if (current) window.dispatchEvent(new CustomEvent("qiye-notification-state", { detail: state }));
     }).catch(error => {
       if (current) window.dispatchEvent(new CustomEvent("qiye-notification-error", { detail: error.message }));
     });
     return () => { current = false; };
-  }, [androidApp, storageLoaded, nativeConnection, plans, consultations, anniversaries, subscriptionRecords, accountState, session, widgetDate]);
+  }, [androidApp, storageLoaded, nativeConnection, plans, visibleConsultations, anniversaries, subscriptionRecords, accountState, session, widgetDate]);
 
   useEffect(() => {
     if (!storageLoaded || accountState === "checking" || !androidApp || !window.QiyeNative?.syncWidgets) return;
-    window.QiyeNative.syncWidgets({ ...widgetSnapshot(plans, dietRecords, waterTarget, widgetDate, consultations, assetItems, assetIconImageMap, anniversaries), owner: session?.user.id || activeAccountId() });
-  }, [androidApp, storageLoaded, nativeConnection, plans, dietRecords, waterTarget, widgetDate, consultations, assetItems, anniversaries, accountState, session]);
+    window.QiyeNative.syncWidgets({ ...widgetSnapshot(plans, dietRecords, waterTarget, widgetDate, visibleConsultations, assetItems, assetIconImageMap, anniversaries), owner: session?.user.id || activeAccountId() });
+  }, [androidApp, storageLoaded, nativeConnection, plans, dietRecords, waterTarget, widgetDate, visibleConsultations, assetItems, anniversaries, accountState, session]);
 
   useEffect(() => {
     if (!androidApp || !storageLoaded) return;
@@ -7015,6 +7086,7 @@ export default function Workbench() {
       category: inferredCategory,
       type: { movie: "电影", tv: "电视剧", variety: "综艺", anime: "动漫" }[inferredCategory] || mergedItem.type || "电视剧",
       status: "想看的剧",
+      watchVisibility: { hidden: false, updatedAt: Date.now() },
       rating: "",
       watchedDate: "",
       season: mergedItem.season || "1",
@@ -7064,77 +7136,40 @@ export default function Workbench() {
     return findExactTmdbMatch(item, data.results) || item;
   }
 
-  async function syncLocalConsultationsToTmdb(sourceItems = consultations) {
-    const candidates = sourceItems.filter((item) => item?.status !== "\u5df2\u5f52\u6863");
-    if (!candidates.length) return { synced: 0, matched: 0, failed: 0 };
-    let synced = 0;
-    let matched = 0;
-    let failed = 0;
-    const updates = new Map();
-    for (let index = 0; index < candidates.length; index += 1) {
-      const item = candidates[index];
-      setTmdbStatus(`正在同步本地观影记录到 TMDB… ${index + 1}/${candidates.length}`);
-      try {
-        const match = await resolveTmdbConsultation(item);
-        if (!match?.tmdbId) {
-          failed += 1;
-          continue;
-        }
-        if (!item.tmdbId) matched += 1;
-        const mediaType = tmdbMediaType(match);
-        const method = isCompletedConsultation(item) ? "PUT" : "POST";
-        const response = await fetch("/api/tmdb/watchlist", {
-          method,
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mediaId: match.tmdbId, mediaType }),
-        });
-        const text = await response.text();
-        const data = text ? JSON.parse(text) : {};
-        if (!response.ok) throw new Error(data.error || "TMDB 片单写入失败");
-        const itemRating = Number(item.rating);
-        if (Number.isFinite(itemRating) && itemRating >= 0.5 && itemRating <= 10) {
-          const ratingResponse = await fetch("/api/tmdb/rating", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ mediaId: match.tmdbId, mediaType, rating: Math.round(itemRating * 2) / 2 }),
-          });
-          const ratingText = await ratingResponse.text();
-          const ratingData = ratingText ? JSON.parse(ratingText) : {};
-          if (!ratingResponse.ok) throw new Error(ratingData.error || "TMDB 评分同步失败");
-        }
-        updates.set(item.id, { ...item, ...match, id: item.id, status: item.status, rating: item.rating || "" });
-        synced += 1;
-      } catch {
-        failed += 1;
-      }
+  async function exportTraktToTmdb({ signal } = {}) {
+    const account = currentSession.current;
+    let exported = 0;
+    while (true) {
+      signal?.throwIfAborted();
+      if (!account || account.user.id !== "personal-workbench" || currentSession.current !== account || activeAccountId() !== account.user.id) throw new Error("登录状态已改变，请回到主账号重新同步");
+      const response = await fetch("/api/tmdb/trakt-export", {
+        method: "POST", signal: AbortSignal.any([AbortSignal.timeout(30000), ...(signal ? [signal] : [])]),
+        headers: { "Content-Type": "application/json", "X-Workbench-Account": account.user.id },
+        body: "{}",
+      });
+      const result = await response.json().catch(() => ({}));
+      if (currentSession.current !== account || activeAccountId() !== account.user.id) throw new Error("账号已切换，本次同步已停止");
+      if (!response.ok) throw new Error(result.error || "Trakt 已保存，TMDB 同步尚未完成");
+      exported += Number(result.exported) || 0;
+      if (!(result.pending > 0 && result.exported > 0 && !result.failed && !result.errors?.length)) return { ...result, exported };
     }
-    if (updates.size) {
-      const next = syncConsultationStatusFromWatchCheckins(
-        dedupeConsultations(sourceItems.map((item) => updates.get(item.id) || item)),
-        watchCheckins,
-      );
-      setConsultations(next);
-      persist("consultations", next);
-    }
-    return { synced, matched, failed };
   }
 
   async function syncTmdbWatchlist() {
-    setTmdbStatus("正在同步本地观影记录到 TMDB…");
+    setTmdbStatus("正在读取 TMDB 待看片单…");
     try {
-      const pushed = await syncLocalConsultationsToTmdb();
+      const account = activeAccountId();
       const response = await fetch("/api/tmdb/watchlist");
       const text = await response.text();
       const data = text ? JSON.parse(text) : {};
       if (!response.ok) throw new Error(data.error || "TMDB 片单同步失败");
+      if (activeAccountId() !== account) return;
       const incoming = Array.isArray(data.items) ? data.items : [];
       const isDeleted = isDeletedTmdbItem;
-      const removed = incoming.filter(isDeleted);
       const keptIncoming = incoming.filter((item) => !isDeleted(item));
       const incomingByKey = new Map(keptIncoming.map((item) => [consultationKey(item), item]));
-      const refreshedItems = consultations.map((item) => {
-        const fresh = incomingByKey.get(consultationKey(item))
-          || incomingByKey.get(`title:${String(item.title || "").trim().toLowerCase()}`);
+      const refreshedItems = readStorage("consultations", consultations).map((item) => {
+        const fresh = incomingByKey.get(consultationKey(item));
         return fresh ? mergeTmdbFields(item, fresh) : item;
       });
       const refreshedKeys = new Set(refreshedItems.map(consultationKey));
@@ -7152,18 +7187,11 @@ export default function Workbench() {
           totalEpisodes: item.totalEpisodes || "",
           time: nowText(),
         }));
-      if (removed.length) {
-        await Promise.all(removed.map((item) => fetch("/api/tmdb/watchlist", {
-          method: "DELETE",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mediaId: item.tmdbId, mediaType: tmdbMediaType(item) }),
-        }).catch(() => {})));
-      }
       const refreshedCount = keptIncoming.length - nextItems.length;
-      const next = syncConsultationStatusFromWatchCheckins(dedupeConsultations([...nextItems, ...refreshedItems]), watchCheckins);
+      const next = syncConsultationStatusFromWatchCheckins(dedupeConsultations([...nextItems, ...refreshedItems]), readStorage("watchCheckins", watchCheckins));
       setConsultations(next);
       persist("consultations", next);
-      setTmdbStatus(`TMDB 同步完成：写入 ${pushed.synced} 部${pushed.matched ? `，匹配 ${pushed.matched} 部` : ""}${pushed.failed ? `，${pushed.failed} 部待人工确认` : ""}；刷新 ${refreshedCount} 部`);
+      setTmdbStatus(`TMDB 资料已刷新：更新 ${refreshedCount} 部、新增待看 ${nextItems.length} 部`);
     } catch (error) {
       setTmdbStatus(`TMDB 片单同步失败：${error.message || "请稍后重试"}`);
     }
@@ -7171,6 +7199,7 @@ export default function Workbench() {
 
   async function refreshTmdbTrackedItems(options = {}) {
     const automatic = options.automatic === true;
+    const account = activeAccountId();
     const tracked = consultations.filter((item) => item.tmdbId && tmdbMediaType(item) !== "movie");
     if (automatic && !tracked.length) return;
     if (!tracked.length) {
@@ -7184,17 +7213,18 @@ export default function Workbench() {
         const text = await response.text();
         const data = text ? JSON.parse(text) : {};
         if (!response.ok) throw new Error(data.error || `${item.title} 更新失败`);
-        return { key: consultationKey(item), item: { ...item, ...data } };
+        return { key: consultationKey(item), item: data };
       }));
       const freshByKey = new Map(settled
         .filter((result) => result.status === "fulfilled")
         .map((result) => [result.value.key, result.value.item]));
       if (!freshByKey.size) throw settled.find((result) => result.status === "rejected")?.reason || new Error("没有刷新到剧集更新");
-      const refreshedItems = consultations.map((item) => {
+      if (activeAccountId() !== account) return;
+      const refreshedItems = readStorage("consultations", consultations).map((item) => {
         const fresh = freshByKey.get(consultationKey(item));
         return fresh ? mergeTmdbFields(item, fresh) : item;
       });
-      const next = syncConsultationStatusFromWatchCheckins(refreshedItems, watchCheckins);
+      const next = syncConsultationStatusFromWatchCheckins(refreshedItems, readStorage("watchCheckins", watchCheckins));
       setConsultations(next);
       persist("consultations", next);
       setTmdbStatus(`剧集更新已刷新：${freshByKey.size}/${tracked.length} 部`);
@@ -7637,6 +7667,7 @@ export default function Workbench() {
   function saveConsultation(item) {
     const oldItem = consultations.find((record) => record.id === item.id);
     const nextItem = oldItem ? { ...oldItem, ...item, updatedAt: Date.now() } : stampItem(item);
+    if (!oldItem || item.review !== oldItem.review) nextItem.reviewUpdatedAt = Date.now();
     const next = dedupeConsultations(consultations.some((record) => record.id === item.id)
       ? mapItemsById(consultations, item.id, () => nextItem)
       : [nextItem, ...consultations]);
@@ -7658,6 +7689,15 @@ export default function Workbench() {
       const seasonKey = String(Number(season) || 0);
       if (seasonKey === "0") return;
       const normalizedEpisodes = Array.from(new Set((Array.isArray(episodes) ? episodes : []).map(Number).filter((episodeNumber) => episodeNumber > 0))).sort((a, b) => a - b);
+      const changedAt = Date.now();
+      const previousEpisodes = new Set((item.seasonProgress?.[seasonKey] || []).map(Number));
+      const related = watchCheckins.filter(record => String(record.consultationId) === String(id));
+      const sourceEpisodes = new Set(related.filter(record => record.mode === "season").flatMap(record => (record.traktHistory || []).filter(event => event.sourceActive !== false && String(event.mappedSeason ?? record.season) === seasonKey).map(event => Number(event.mappedEpisode ?? event.episode))));
+      const oldManual = new Set(item.manualSeasonProgress?.[seasonKey]?.episodes || [...previousEpisodes].filter(value => !sourceEpisodes.has(value)));
+      const manualEpisodes = normalizedEpisodes.filter(value => oldManual.has(value) || !sourceEpisodes.has(value));
+      const manualSeasonProgress = { ...item.manualSeasonProgress, [seasonKey]: { episodes: manualEpisodes, updatedAt: changedAt } };
+      const seasonRatingOverrides = { ...item.seasonRatingOverrides };
+      if (mode === "season-rating") seasonRatingOverrides[seasonKey] = { mode: "manual", value: String(rating ?? ""), updatedAt: changedAt };
       const seasonProgress = { ...(item.seasonProgress && typeof item.seasonProgress === "object" ? item.seasonProgress : {}), [seasonKey]: normalizedEpisodes };
       const seasonRatings = { ...(item.seasonRatings && typeof item.seasonRatings === "object" ? item.seasonRatings : {}) };
       if (mode === "season-rating") seasonRatings[seasonKey] = String(rating);
@@ -7683,6 +7723,8 @@ export default function Workbench() {
         watchedDate: watchedAt,
         seasonProgress,
         seasonRatings,
+        seasonRatingOverrides,
+        manualSeasonProgress,
         seasonEpisodeCounts,
         seasonEpisodeNumbers,
         time,
@@ -7705,6 +7747,14 @@ export default function Workbench() {
         mode: "season",
         season: seasonKey,
         episodes: normalizedEpisodes,
+        manualEpisodes,
+        traktHidden: normalizedEpisodes.length === 0 && Boolean(existing?.traktHistory?.length),
+        traktHistory: existing?.traktHistory?.map(event => {
+          const mapped = Number(event.mappedEpisode ?? event.episode);
+          if (String(event.mappedSeason ?? existing.season) !== seasonKey || !previousEpisodes.has(mapped) && !normalizedEpisodes.includes(mapped)) return event;
+          const excluded = !normalizedEpisodes.includes(mapped);
+          return excluded === Boolean(event.excluded) ? event : { ...event, excluded, excludedAt: changedAt };
+        }),
         episodeCount: currentEpisodeCount || previousEpisodeCount,
         episodeNumbers: seasonEpisodeNumbers[seasonKey] || [],
         seasonRating: seasonRatings[seasonKey] || "",
@@ -7712,26 +7762,19 @@ export default function Workbench() {
         tmdbRating: item.tmdbRating || "",
         date: watchedAt,
         time,
+        updatedAt: changedAt,
       };
       const nextWatchCheckins = upsertWatchCheckin(watchCheckins, seasonRecord);
       setWatchCheckins(nextWatchCheckins);
       persist("watchCheckins", nextWatchCheckins);
-      const previousEpisodes = new Set((item.seasonProgress?.[seasonKey] || []).map(Number));
       normalizedEpisodes.filter((episodeNumber) => !previousEpisodes.has(episodeNumber)).forEach((episodeNumber) => {
         rewardPetOnce(`watch-checkin:${id}:${seasonKey}:${episodeNumber}`, "stick", 1, "看完一集电视剧，招呼互动 +1。");
       });
-      if (allSeasonsComplete && item.status !== "看过的剧" && item.tmdbId) {
-        fetch("/api/tmdb/watchlist", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mediaId: item.tmdbId, mediaType: tmdbMediaType(item) }),
-        }).catch((error) => setTmdbStatus(error.message || "TMDB 已看片单同步失败"));
-      }
       return;
     }
 
     if (mode === "movie") {
-      const next = consultations.map((record) => record.id === id ? { ...record, rating: rating || "", status: "看过的剧", watchedDate: watchedAt, time, updatedAt: Date.now() } : record);
+      const next = consultations.map((record) => record.id === id ? { ...record, rating: rating || "", ratingOverride: { mode: "manual", value: String(rating || ""), updatedAt: Date.now() }, manualWatched: { value: true, updatedAt: Date.now() }, status: "看过的剧", watchedDate: watchedAt, time, updatedAt: Date.now() } : record);
       setConsultations(next);
       persist("consultations", next);
       const existing = watchCheckins.find((record) => record.mode === "movie" && String(record.consultationId) === String(id));
@@ -7747,10 +7790,13 @@ export default function Workbench() {
         posterUrl: item.posterUrl || "",
         type: "电影",
         mode: "movie",
+        manualWatched: true,
+        traktHidden: false,
         rating: rating || "",
         tmdbRating: item.tmdbRating || "",
         date: watchedAt,
         time,
+        updatedAt: Date.now(),
       };
       const nextWatchCheckins = upsertWatchCheckin(watchCheckins, movieRecord);
       setWatchCheckins(nextWatchCheckins);
@@ -7765,7 +7811,12 @@ export default function Workbench() {
     const maxEpisode = isMovie ? currentEpisode : Math.max(...legacyEpisodes);
     const total = Number(item.totalEpisodes || 0);
     const nextStatus = isMovie || (total > 0 && maxEpisode >= total) ? "看过的剧" : "正在看";
-    const next = consultations.map((record) => record.id === id ? { ...record, rating: rating || "", status: nextStatus, currentEpisode: isMovie ? record.currentEpisode || "" : String(maxEpisode), watchedDate: watchedAt, time, updatedAt: Date.now() } : record);
+    const next = consultations.map((record) => record.id === id ? {
+      ...record, rating: rating === undefined ? record.rating : String(rating || ""),
+      ...(rating === undefined ? {} : { ratingOverride: { mode: "manual", value: String(rating || ""), updatedAt: Date.now() } }),
+      ...(isMovie ? { manualWatched: { value: true, updatedAt: Date.now() } } : { manualSeasonProgress: { ...record.manualSeasonProgress, [record.season || "1"]: { episodes: [...new Set([...(record.manualSeasonProgress?.[record.season || "1"]?.episodes || []), ...legacyEpisodes])], updatedAt: Date.now() } } }),
+      status: nextStatus, currentEpisode: isMovie ? record.currentEpisode || "" : String(maxEpisode), watchedDate: watchedAt, time, updatedAt: Date.now(),
+    } : record);
     setConsultations(next);
     persist("consultations", next);
     const checkedEpisodes = isMovie ? [""] : legacyEpisodes;
@@ -7773,13 +7824,6 @@ export default function Workbench() {
     const nextWatchCheckins = dedupeWatchCheckins([...watchCheckins, ...newCheckins]);
     setWatchCheckins(nextWatchCheckins);
     persist("watchCheckins", nextWatchCheckins);
-    if (nextStatus === "看过的剧" && item.tmdbId) {
-      fetch("/api/tmdb/watchlist", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mediaId: item.tmdbId, mediaType: tmdbMediaType(item) }),
-      }).catch(() => {});
-    }
     checkedEpisodes.forEach((checkedEpisode) => {
       if (isMovie) rewardWatchedMovie(id);
       else rewardPetOnce(`watch-checkin:${id}:${item.season || 1}:${checkedEpisode}`, "stick", 1, "看完一集电视剧，招呼互动 +1。");
@@ -7860,6 +7904,20 @@ export default function Workbench() {
 
   function deleteWatchCheckin(recordId) {
     const record = watchCheckins.find((item) => item.id === recordId);
+    if (record?.traktHistory?.length) {
+      const updatedAt = Date.now();
+      const retained = { ...record, manualEpisodes: [], manualWatched: false, episodes: [], traktHidden: true, updatedAt, traktHistory: record.traktHistory.map(event => ({ ...event, excluded: true, excludedAt: updatedAt })) };
+      const nextWatchCheckins = watchCheckins.map(item => item.id === recordId ? retained : item);
+      const nextConsultations = reconcileWatchProgress(consultations.map(item => item.id === record.consultationId ? {
+        ...item, updatedAt,
+        ...(record.mode === "movie" ? { manualWatched: { value: false, updatedAt } } : { manualSeasonProgress: { ...item.manualSeasonProgress, [record.season]: { episodes: [], updatedAt } } }),
+      } : item), nextWatchCheckins);
+      setWatchCheckins(nextWatchCheckins);
+      setConsultations(nextConsultations);
+      persist("watchCheckins", nextWatchCheckins);
+      persist("consultations", nextConsultations);
+      return;
+    }
     if (recordId) markDeleted("watchCheckins", recordId);
     const nextWatchCheckins = dedupeWatchCheckins(watchCheckins.filter((record) => record.id !== recordId));
     setWatchCheckins(nextWatchCheckins);
@@ -7870,14 +7928,18 @@ export default function Workbench() {
         const seasonKey = String(record.season);
         const seasonProgress = { ...(item.seasonProgress || {}) };
         const seasonRatings = { ...(item.seasonRatings || {}) };
+        const updatedAt = Date.now();
         delete seasonProgress[seasonKey];
         delete seasonRatings[seasonKey];
         const nextConsultations = consultations.map((consultation) => consultation.id === item.id ? {
           ...consultation,
           seasonProgress,
           seasonRatings,
+          manualSeasonProgress: { ...item.manualSeasonProgress, [seasonKey]: { episodes: [], updatedAt } },
+          seasonRatingOverrides: { ...item.seasonRatingOverrides, [seasonKey]: { mode: "manual", value: "", updatedAt } },
           status: "正在看",
           time: nowText(),
+          updatedAt,
         } : consultation);
         setConsultations(nextConsultations);
         persist("consultations", nextConsultations);
@@ -7887,6 +7949,14 @@ export default function Workbench() {
   function deleteConsultation(idOrItem) {
     const item = typeof idOrItem === "object" && idOrItem ? idOrItem : consultations.find((record) => record.id === idOrItem);
     const id = item?.id || idOrItem;
+    const hasTraktSource = item?.source === "Trakt" || item?.traktId || Object.keys(item?.traktRatingsByAccount || {}).length > 0 || watchCheckins.some(record => String(record.consultationId) === String(id) && record.traktHistory?.length);
+    if (hasTraktSource) {
+      const updatedAt = Date.now();
+      const next = consultations.map(record => record.id === id ? { ...record, watchVisibility: { hidden: true, updatedAt }, updatedAt } : record);
+      setConsultations(next);
+      persist("consultations", next);
+      return;
+    }
     markDeleted("consultations", id);
     const next = consultations.filter((record) => record.id !== id);
     setConsultations(next);
@@ -7895,7 +7965,7 @@ export default function Workbench() {
     const removedWatchCheckinIds = [];
     const nextWatchCheckins = watchCheckins.filter((record) => {
       const recordTitle = String(record.title || "").trim().toLowerCase();
-      const titleMatched = title && recordTitle && (recordTitle.includes(title) || title.includes(recordTitle));
+      const titleMatched = !record.consultationId && !record.tmdbId && !record.traktId && !item?.tmdbId && !item?.traktId && title && recordTitle === title;
       const removed = String(record.consultationId || "") === String(id) || titleMatched;
       if (removed && record.id) removedWatchCheckinIds.push(record.id);
       return !removed;
@@ -7906,11 +7976,6 @@ export default function Workbench() {
     if (!item?.tmdbId) return;
     rememberDeletedTmdbId(item);
     syncDeletedTmdbWatchlistToCloud();
-    fetch("/api/tmdb/watchlist", {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mediaId: item.tmdbId, mediaType: tmdbMediaType(item) }),
-    }).catch(() => {});
   }
 
   function editConsultation(item) {
@@ -8000,6 +8065,73 @@ export default function Workbench() {
     setBackupStatus(`已导出 · ${nowText()}`);
   }
 
+  async function applyTraktSync(payload, signal) {
+    const cloudSession = currentSession.current;
+    const assertAccount = () => {
+      signal?.throwIfAborted();
+      if (!cloudSession || cloudSession.user.id !== "personal-workbench" || currentSession.current !== cloudSession || activeAccountId() !== cloudSession.user.id) {
+        throw new Error("登录状态已改变，请回到主账号重新同步。");
+      }
+    };
+    assertAccount();
+    const saved = await saveWatchCloudState(cloudSession, cloud => {
+      assertAccount();
+      const before = mergedWatchState(cloud);
+      const snapshot = payload.sourceSnapshot;
+      const options = snapshot?.complete === true && snapshot.stable === true
+        ? { complete: true, sourceAccountId: snapshot.accountId, snapshotAt: snapshot.snapshotAt }
+        : {};
+      const result = mergeWatchImport(before, payload, Date.now(), options);
+      const items = { ...before, consultations: result.consultations, watchCheckins: result.watchCheckins };
+      if (new Blob([JSON.stringify({ items })]).size > 4 * 1024 * 1024) {
+        throw new Error("合并后的观影记录超过同步上限，尚未写入，请先整理记录。");
+      }
+      return { items, summary: result.summary };
+    });
+    assertAccount();
+    const merged = { ...saved.items, summary: saved.summary };
+    const verified = await loadCloudItems(cloudSession);
+    assertAccount();
+    const titles = new Map((verified.consultations || []).map(item => [item.id, item]));
+    const contains = (stored, expected) => expected && typeof expected === "object"
+      ? Object.entries(expected).every(([name, value]) => contains(stored?.[name], value))
+      : stored === expected;
+    const historyIds = new Map();
+    for (const record of verified.watchCheckins || []) {
+      for (const entry of record.traktHistory || []) {
+        const id = `${entry.sourceAccountId || "legacy"}:${entry.id}`;
+        if (!historyIds.has(id)) historyIds.set(id, []);
+        historyIds.get(id).push({ record, entry });
+      }
+    }
+    const titlesVerified = merged.consultations.every(item => {
+      const stored = titles.get(item.id);
+      if (!stored || !Object.entries(item.seasonProgress || {}).every(([season, episodes]) => episodes.every(episode => stored.seasonProgress?.[season]?.includes(episode)))) return false;
+      const sourceRatingsSaved = ["traktRating", "traktRatedAt", "traktRatingApplied", "traktSeasonRatings", "traktSeasonRatingsApplied", "traktEpisodeRatings"]
+        .every(name => item[name] == null || contains(stored[name], item[name]));
+      // A later manual edit may change the displayed score or status while retaining the imported source.
+      const displaySaved = itemUpdatedAt(stored) > itemUpdatedAt(item)
+        || ["rating", "status", "seasonRatings"].every(name => item[name] == null || contains(stored[name], item[name]));
+      return sourceRatingsSaved && displaySaved;
+    });
+    const historyVerified = merged.watchCheckins.every(record => (record.traktHistory || []).every(entry => {
+      const copies = historyIds.get(`${entry.sourceAccountId || "legacy"}:${entry.id}`) || [];
+      if (copies.length !== 1) return false;
+      const saved = copies[0];
+      return saved.record.consultationId === record.consultationId && saved.record.mode === record.mode
+        && String(saved.record.season || "") === String(record.season || "") && contains(saved.entry, entry);
+    }));
+    if (!titlesVerified || !historyVerified) throw new Error("云端保存核对未完成，请重新同步；已有观看记录会自动去重。");
+    const display = mergedWatchState(verified);
+    assertAccount();
+    writeStorage("consultations", display.consultations);
+    writeStorage("watchCheckins", display.watchCheckins);
+    setConsultations(display.consultations);
+    setWatchCheckins(display.watchCheckins);
+    setSyncStatus(`已同步 · ${nowText()}`);
+    return { summary: merged.summary, unmapped: merged.watchCheckins.filter(record => record.mode === "trakt-unmapped").reduce((total, record) => total + (record.traktHistory?.length || 0), 0) };
+  }
+
   async function importBackup(event) {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -8017,37 +8149,16 @@ export default function Workbench() {
           deletedTmdbWatchlist: normalizeDeletedTmdbWatchlist([...readStorage("deletedTmdbWatchlist", []), ...(cloud.deletedTmdbWatchlist || [])]),
           "deletedIds:consultations": mergeDeletedIds("consultations", cloud), "deletedIds:watchCheckins": mergeDeletedIds("watchCheckins", cloud),
         };
-        const merged = mergeWatchImport(before, payload);
-        for (const name of ["consultations", "watchCheckins"]) {
-          if (new Blob([JSON.stringify({ name, value: merged[name] })]).size > 4 * 1024 * 1024) throw new Error("合并后的观影数据超过同步上限，尚未写入，请先分批整理");
-        }
         const backupUrl = URL.createObjectURL(new Blob([JSON.stringify(before)], { type: "application/json" }));
         const anchor = document.createElement("a");
         anchor.href = backupUrl;
         anchor.download = `qiyeworkbench-before-trakt-${todayKey()}.json`;
         anchor.click();
         URL.revokeObjectURL(backupUrl);
-        writeStorage("consultations", merged.consultations);
-        writeStorage("watchCheckins", merged.watchCheckins);
-        setConsultations(merged.consultations);
-        setWatchCheckins(merged.watchCheckins);
-        const savedConsultations = await saveMergedCloudCollection(session, "consultations", merged.consultations);
-        const savedCheckins = await saveMergedCloudCollection(session, "watchCheckins", merged.watchCheckins);
-        writeStorage("consultations", savedConsultations);
-        writeStorage("watchCheckins", savedCheckins);
-        setConsultations(savedConsultations);
-        setWatchCheckins(savedCheckins);
-        const verified = await loadCloudItems(session);
-        const historyIds = new Set((verified.watchCheckins || []).flatMap(record => (record.traktHistory || []).map(entry => String(entry.id))));
-        const verifiedTitles = new Map((verified.consultations || []).map(item => [item.id, item]));
-        const titlesVerified = savedConsultations.every(item => {
-          const stored = verifiedTitles.get(item.id);
-          return stored && Object.entries(item.seasonProgress || {}).every(([season, episodes]) => episodes.every(episode => stored.seasonProgress?.[season]?.includes(episode)));
-        });
-        if (!titlesVerified || !savedCheckins.every(record => (record.traktHistory || []).every(entry => historyIds.has(String(entry.id))))) throw new Error("云端观影数据校验未完成，请保持联网后重新导入；已有记录会自动去重");
-        const tmdb = await syncLocalConsultationsToTmdb(savedConsultations);
-        const result = merged.summary;
-        setBackupStatus(`Trakt 已同步：新增 ${result.addedTitles} 部、合并 ${result.matchedTitles} 部，新增 ${result.addedHistory} 次观看、跳过 ${result.matchedHistory} 次重复；TMDB 片单写入 ${tmdb.synced} 部${tmdb.matched ? `、匹配 ${tmdb.matched} 部` : ""}${tmdb.failed ? `，${tmdb.failed} 部待确认` : ""}${result.skippedDeleted ? `，保留 ${result.skippedDeleted} 项删除状态` : ""}`);
+        const applied = await applyTraktSync(payload);
+        const tmdb = await exportTraktToTmdb().catch(error => ({ exported: 0, failed: 1, errors: [error.message] }));
+        const result = applied.summary;
+        setBackupStatus(`Trakt 已同步：新增 ${result.addedTitles} 部、合并 ${result.matchedTitles} 部，新增 ${result.addedHistory} 次观看、跳过 ${result.matchedHistory} 次重复；TMDB 写入 ${tmdb.exported || 0} 项${tmdb.ok === false || tmdb.failed || tmdb.pending ? "，其余待重试" : ""}${result.skippedDeleted ? `，保留 ${result.skippedDeleted} 项删除状态` : ""}`);
         setSyncStatus(`已同步 · ${nowText()}`);
         return;
       }
@@ -8485,7 +8596,7 @@ export default function Workbench() {
           {activePage === "consultations" && (
             <>
               <WatchSchedule
-                items={consultations}
+                items={visibleConsultations}
                 compact={displayMode === "mobile"}
                 activeView={consultationView}
                 tmdbResults={tmdbResults}
@@ -8498,7 +8609,7 @@ export default function Workbench() {
                 onLoadRecommendations={loadTmdbRecommendations}
                 onSyncTmdbWatchlist={syncTmdbWatchlist}
                 onRefreshTmdbTracked={refreshTmdbTrackedItems}
-                watchCheckins={watchCheckins}
+                watchCheckins={visibleWatchCheckins}
                 onDeleteItem={deleteConsultation}
                 onWatchCheckin={checkinWatchItem}
                 onSyncTmdbRating={syncTmdbRating}
@@ -8547,9 +8658,12 @@ export default function Workbench() {
 
           {activePage === "news" && <NewsBoard />}
 
+          {activePage === "settings" && <AccountPanel session={session} username={accountUsername} accountState={accountState} status={syncStatus} onLogin={login} onLogout={logout} onSync={() => syncAll()} onRetry={() => restoreAccount()} />}
+          <div hidden={activePage !== "settings"}>
+            <TraktConnectionPanel session={session} androidApp={androidApp} onApply={applyTraktSync} onExport={exportTraktToTmdb} />
+          </div>
           {activePage === "settings" && (
             <>
-              <AccountPanel session={session} username={accountUsername} accountState={accountState} status={syncStatus} onLogin={login} onLogout={logout} onSync={() => syncAll()} onRetry={() => restoreAccount()} />
               <PushSettings androidApp={androidApp} session={session} />
               {androidApp && <AppUpdatePanel />}
               <section className="panel backup-panel" aria-label="备份与恢复">

@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const { createWatchPageHarness } = require('./helpers/watch-page-harness.cjs');
 const source = fs.readFileSync(require('node:path').join(__dirname, '../app/page.jsx'), 'utf8');
 
 function functionSource(name) {
@@ -37,38 +38,39 @@ test('episode changes save immediately, accumulate rapid selections and save des
 });
 
 test('an older cloud response cannot overwrite a newer automatically saved progress', async () => {
-  const pending = [], restored = [], storage = {};
-  const context = vm.createContext({
-    session: { user: 'test' }, syncedCollections: ['consultations', 'watchCheckins'], stampItems: value => value,
-    writeStorage: (name, value) => { storage[name] = value; }, cloudCollectionSaveRef: { current: {} },
-    saveMergedCloudCollection: () => new Promise(resolve => pending.push(resolve)),
-    setConsultations: value => restored.push(value), setWatchCheckins() {}, setSyncStatus() {}, nowText: () => '12:00',
+  let release;
+  const { context, state } = createWatchPageHarness({ consultations: [], watchCheckins: [] }, {
+    onRead: current => current.reads === 1 ? new Promise(resolve => { release = resolve; }) : undefined,
   });
+  context.session = context.currentSession.current;
+  context.syncedCollections = ['consultations', 'watchCheckins'];
+  context.cloudCollectionSaveRef = { current: {} };
   vm.runInContext(functionSource('persist'), context);
-  const first = [{ id: 'show', seasonProgress: { 1: [1] } }];
-  const second = [{ id: 'show', seasonProgress: { 1: [1, 2] } }];
+  const first = [{ id: 'show', seasonProgress: { 1: [1] }, updatedAt: 1 }];
+  const second = [{ id: 'show', seasonProgress: { 1: [1, 2] }, updatedAt: 2 }];
   context.persist('consultations', first);
   context.persist('consultations', second);
-  pending[1](second);
   await new Promise(resolve => setImmediate(resolve));
-  pending[0](first);
+  release();
+  await vm.runInContext('cloudWriteQueue', context);
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(restored, [second]);
-  assert.equal(storage.consultations, second);
+  assert.equal(state.restored.length, 1);
+  assert.deepEqual(state.restored[0].value[0].seasonProgress[1], [1, 2]);
+  assert.deepEqual(state.local.consultations[0].seasonProgress[1], [1, 2]);
+  assert.deepEqual(state.cloud.consultations[0].seasonProgress[1], [1, 2]);
 });
 
 test('cloud merging includes progress edited while the cloud snapshot is loading', async () => {
-  let resolveCloud, latest = [{ id: 'show', episodes: [1] }], written;
-  const context = vm.createContext({
-    cloudWriteQueue: Promise.resolve(), loadCloudItems: () => new Promise(resolve => { resolveCloud = resolve; }),
-    readStorage: () => latest, mergeSyncedItems: (name, local) => local,
-    saveCloudItem: async (session, name, value) => { written = value; },
+  let resolveCloud;
+  const { context, state } = createWatchPageHarness({ consultations: [{ id: 'show', seasonProgress: { 1: [1] }, updatedAt: 1 }] }, {
+    onRead: () => new Promise(resolve => { resolveCloud = resolve; }),
   });
-  vm.runInContext(`async ${functionSource('saveMergedCloudCollection')}`, context);
-  const pending = context.saveMergedCloudCollection({}, 'consultations', latest);
+  const pending = context.saveMergedCloudCollection(context.currentSession.current, 'consultations', state.local.consultations);
   await new Promise(resolve => setImmediate(resolve));
-  latest = [{ id: 'show', episodes: [1, 2, 3] }];
-  resolveCloud({ consultations: [] });
-  assert.equal(await pending, latest);
-  assert.equal(written, latest);
+  state.local.consultations = [{ id: 'show', seasonProgress: { 1: [1, 2, 3] }, updatedAt: 3 }];
+  resolveCloud();
+  assert.deepEqual(JSON.parse(JSON.stringify((await pending)[0].seasonProgress[1])), [1, 2, 3]);
+  assert.deepEqual(state.cloud.consultations[0].seasonProgress[1], [1, 2, 3]);
+  assert.equal(state.writes.length, 1);
+  assert.ok(state.writes[0].items.watchCheckins);
 });

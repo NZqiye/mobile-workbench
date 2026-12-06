@@ -169,10 +169,10 @@ test('cloud sync never returns reserved keys or exposes database failure details
   const context = load(['lib/access-auth.js', 'lib/sync-server.js', 'app/api/sync/route.js']);
   let databaseError = false;
   context.syncConfig = () => ({ page: 'app_state', userId: 'personal-workbench', supabase: { from: () => ({
-    select: () => ({ eq: () => ({ like: () => ({ order: async () => databaseError
+    select() { return this; }, eq() { return this; }, like() { return this; }, order() { return this; }, range: async () => databaseError
       ? { error: { message: 'private database schema secret' } }
       : { data: [{ title: 'personal-workbench:notes', note: '[{"title":"test"}]' },
-        { title: 'personal-workbench:__proto__', note: '{"polluted":true}' }] } }) }) }),
+        { title: 'personal-workbench:__proto__', note: '{"polluted":true}' }] },
   }) } });
   const request = () => new Request('https://workbench.test/api/sync', { headers: { Cookie: `workbench_session=${context.createSession()}` } });
   assert.deepEqual((await (await context.GET(request())).json()).items, { notes: [{ title: 'test' }] });

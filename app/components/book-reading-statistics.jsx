@@ -161,6 +161,6 @@ export default function BookReadingStatistics({ books }) {
         </div>
       </section>
     </div>
-    <p className={styles.note}>按本地日期记录，本周从周一开始，月份和年份按自然周期统计。{statistics.untracked > 0 && `另有 ${durationLabel(statistics.untracked)} 旧阅读记录未标注日期，仅计入累计时长。`}</p>
+    {statistics.untracked > 0 && <p className={styles.note}>另有 {durationLabel(statistics.untracked)} 旧阅读记录未标注日期，仅计入累计时长。</p>}
   </section>;
 }

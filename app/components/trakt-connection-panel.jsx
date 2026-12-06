@@ -1,0 +1,228 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { runTraktSync } from "../../lib/trakt-client";
+import styles from "./trakt-connection-panel.module.css";
+
+function delay(ms, signal) {
+  return new Promise((resolve, reject) => {
+    const done = () => { signal.removeEventListener("abort", abort); resolve(); };
+    const timer = setTimeout(done, ms);
+    const abort = () => { clearTimeout(timer); reject(signal.reason); };
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+  });
+}
+
+function syncTime(value) {
+  const date = new Date(value);
+  return value && Number.isFinite(date.getTime())
+    ? new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(date)
+    : "尚未同步";
+}
+
+export default function TraktConnectionPanel({ session, androidApp, onApply, onExport }) {
+  const [connection, setConnection] = useState(null);
+  const [busy, setBusy] = useState("");
+  const [feedback, setFeedback] = useState("");
+  const [error, setError] = useState("");
+  const [authorization, setAuthorization] = useState(null);
+  const [summary, setSummary] = useState(null);
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  const lifecycle = useRef(null);
+  const operation = useRef(0);
+  const apply = useRef(onApply);
+  apply.current = onApply;
+  const exportSource = useRef(onExport);
+  exportSource.current = onExport;
+  const inFlight = useRef(false);
+  const lastCheck = useRef(0);
+  const owner = session?.user.id;
+  const primary = owner === "personal-workbench";
+
+  async function api(path, body, signal = lifecycle.current?.signal) {
+    signal?.throwIfAborted();
+    const response = await fetch(`/api/trakt/${path}`, {
+      method: body ? "POST" : "GET", cache: "no-store",
+      headers: { Accept: "application/json", "X-Workbench-Account": owner, ...(body ? { "Content-Type": "application/json" } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      signal: AbortSignal.any([AbortSignal.timeout(60000), ...(signal ? [signal] : [])]),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const failure = new Error(data.error || "Trakt 连接暂时不可用，请稍后重试。");
+      failure.code = data.code;
+      throw failure;
+    }
+    return data;
+  }
+
+  async function synchronize(signal = lifecycle.current.signal, force = false) {
+    const current = ++operation.current;
+    inFlight.current = true;
+    lastCheck.current = Date.now();
+    setBusy("syncing"); setError(""); setSummary(null); setConfirmDisconnect(false);
+    try {
+      const result = await runTraktSync({
+        signal, force, request: body => api("sync", body, signal),
+        applyImport: (payload, activeSignal) => apply.current(payload, activeSignal),
+        exportTmdb: details => {
+          if (!signal.aborted && current === operation.current) setFeedback("Trakt 已保存，正在更新 TMDB 评分与片单…");
+          return exportSource.current?.(details);
+        },
+        onProgress: message => { if (!signal.aborted && current === operation.current) setFeedback(message); },
+      });
+      if (signal.aborted || current !== operation.current) return;
+      setSummary(result);
+      const sourceMessage = result.unchanged ? "Trakt 记录已是最新。" : "Trakt 观影记录与评分已保存。";
+      const tmdb = result.tmdb;
+      const exportIncomplete = tmdb?.ok === false || tmdb?.failed > 0 || tmdb?.pending > 0;
+      setFeedback(`${sourceMessage}${exportIncomplete ? `TMDB 已写入 ${tmdb.exported || 0} 项，其余可点“立即同步”重试。` : tmdb?.exported ? `TMDB 已写入 ${tmdb.exported} 项。` : tmdb?.ok ? "TMDB 已是最新。" : ""}`);
+      if (exportIncomplete) {
+        const firstError = tmdb.errors?.[0];
+        setError((typeof firstError === "string" ? firstError : firstError?.message) || "TMDB 同步未全部完成，Trakt 记录已保留，请稍后重试。");
+      }
+      setConnection(await api("status", null, signal));
+    } catch (failure) {
+      if (signal.aborted || current !== operation.current) return;
+      setError(failure.message || "同步中断，请重试；重复记录会自动跳过。"); setFeedback("");
+      if (failure.code === "needs_authorization") setConnection(previous => ({ ...previous, connected: false, needsAuthorization: true }));
+    } finally {
+      if (!signal.aborted && current === operation.current) { inFlight.current = false; setBusy(""); }
+    }
+  }
+
+  async function waitForAuthorization(attempt, current, signal) {
+    setBusy("authorizing");
+    setFeedback("请在 Trakt 官方页面完成授权，然后回到这里。授权成功后会自动同步。");
+    while (!signal.aborted && current === operation.current) {
+      await delay(2500, signal);
+      if (current !== operation.current) return;
+      const status = await api(`status?attemptId=${encodeURIComponent(attempt.attemptId)}`, null, signal);
+      if (signal.aborted || current !== operation.current) return;
+      setConnection(status);
+      if (status.connected) {
+        setAuthorization(null);
+        await synchronize(signal);
+        return;
+      }
+      if (!status.pending) throw new Error(status.error || "授权未完成或已过期，请重新连接 Trakt。");
+    }
+  }
+
+  async function refresh() {
+    const signal = lifecycle.current.signal;
+    const current = ++operation.current;
+    inFlight.current = true;
+    lastCheck.current = Date.now();
+    setBusy("checking"); setError(""); setFeedback("");
+    try {
+      const status = await api("status", null, signal);
+      if (signal.aborted || current !== operation.current) return;
+      setConnection(status);
+      if (status.connected) { await synchronize(signal); return; }
+      if (status.pending && status.attemptId) {
+        setAuthorization(status);
+        await waitForAuthorization(status, current, signal);
+      }
+    } catch (failure) {
+      if (!signal.aborted && current === operation.current) setError(failure.message || "无法读取 Trakt 连接状态，请重试。");
+    } finally {
+      if (!signal.aborted && current === operation.current) { inFlight.current = false; setBusy(""); }
+    }
+  }
+
+  useEffect(() => {
+    const controller = new AbortController();
+    lifecycle.current = controller;
+    inFlight.current = false;
+    setConnection(null); setAuthorization(null); setSummary(null); setFeedback(""); setError(""); setConfirmDisconnect(false);
+    if (primary) refresh();
+    return () => { controller.abort(); operation.current++; };
+  }, [owner]);
+
+  useEffect(() => {
+    if (!primary) return;
+    const resume = () => {
+      if (document.visibilityState !== "visible" || inFlight.current || Date.now() - lastCheck.current < 5 * 60 * 1000) return;
+      refresh();
+    };
+    window.addEventListener("focus", resume);
+    document.addEventListener("visibilitychange", resume);
+    return () => { window.removeEventListener("focus", resume); document.removeEventListener("visibilitychange", resume); };
+  }, [owner]);
+
+  async function connect() {
+    const signal = lifecycle.current.signal;
+    const current = ++operation.current;
+    inFlight.current = true;
+    // Open while the click is active; Android keeps the workbench open via its external-link handler.
+    const popup = androidApp ? null : window.open("about:blank", "_blank", "popup,width=560,height=720");
+    let opened = false;
+    if (popup) popup.opener = null;
+    setBusy("connecting"); setError(""); setSummary(null); setFeedback("正在准备 Trakt 官方授权页…");
+    try {
+      const result = await api("connect", {}, signal);
+      if (signal.aborted || current !== operation.current) { popup?.close(); return; }
+      setAuthorization(result);
+      if (androidApp) window.location.assign(result.authorizationUrl);
+      else if (popup && !popup.closed) popup.location.replace(result.authorizationUrl);
+      opened = true;
+      await waitForAuthorization(result, current, signal);
+    } catch (failure) {
+      if (!signal.aborted && current === operation.current) {
+        if (popup && !popup.closed && !opened) popup.close();
+        setError(failure.message || "授权未完成，请重试。"); setFeedback("");
+      }
+    } finally {
+      if (!signal.aborted && current === operation.current) { inFlight.current = false; setBusy(""); }
+    }
+  }
+
+  async function disconnect() {
+    const signal = lifecycle.current.signal;
+    const current = ++operation.current;
+    inFlight.current = true;
+    setBusy("disconnecting"); setError(""); setConfirmDisconnect(false);
+    try {
+      await api("disconnect", {}, signal);
+      if (signal.aborted || current !== operation.current) return;
+      setConnection(previous => ({ ...previous, connected: false, pending: false, needsAuthorization: false }));
+      setAuthorization(null); setSummary(null); setFeedback("已断开 Trakt 连接，导入过的观影记录会保留。");
+    } catch (failure) {
+      if (!signal.aborted && current === operation.current) setError(failure.message || "断开失败，请重试。");
+    } finally {
+      if (!signal.aborted && current === operation.current) { inFlight.current = false; setBusy(""); }
+    }
+  }
+
+  const connected = connection?.connected;
+  const pending = busy === "authorizing";
+  return <section className={`panel ${styles.panel}`} aria-label="Trakt 观影同步" aria-busy={Boolean(busy)}>
+    <div className="panel-head"><div><h2>Trakt 观影同步</h2><p>播放器里记一次，观影记录自动带回来</p></div><span className={`tag ${connected ? styles.connected : ""}`}>{connected ? "已连接" : pending ? "等待授权" : "未连接"}</span></div>
+    <p className={styles.description}>以 Trakt 的观看历史和评分为准，自动更新工作台，再将评分与片单状态同步到 TMDB。</p>
+    {!primary ? <p className={styles.feedback}>{owner ? "请切换到主账号，再连接你自己的 Trakt。" : "请先登录上方的工作台账号，再连接 Trakt。"}</p>
+      : <>
+        {connected && <div className={styles.identity}><strong>{connection.username || "Trakt 已授权"}</strong><span>上次同步 · {syncTime(connection.lastSyncedAt)}</span></div>}
+        {connection?.configured === false && <p className={styles.feedback}>Trakt 接入尚未配置完成，配置好后即可在这里一键授权。</p>}
+        {connection?.needsAuthorization && <p className={styles.feedback}>Trakt 授权已失效，请重新连接；已有观影记录会保留。</p>}
+        <div className={styles.actions}>
+          {connected ? <button className={`chip-button ${styles.primary}`} type="button" disabled={Boolean(busy)} onClick={() => synchronize(lifecycle.current.signal, true)}>{busy === "syncing" ? "同步中…" : "立即同步 Trakt"}</button>
+            : <button className={`chip-button ${styles.primary}`} type="button" disabled={Boolean(busy) || !connection?.configured} onClick={connect}>{busy === "connecting" ? "准备授权…" : busy === "checking" ? "检查连接…" : pending ? "等待 Trakt 授权…" : connection?.needsAuthorization ? "重新授权 Trakt" : "连接 Trakt"}</button>}
+          {!pending && (connected || connection?.pending) && <button className="chip-button" type="button" disabled={Boolean(busy)} onClick={() => setConfirmDisconnect(true)}>断开连接</button>}
+          {pending && <button className="chip-button" type="button" onClick={disconnect}>取消本次授权</button>}
+          {error && !busy && <button className="chip-button" type="button" onClick={refresh}>重新检查连接</button>}
+          {authorization?.authorizationUrl && <a className={styles.link} href={authorization.authorizationUrl} target="_blank" rel="noopener noreferrer" onClick={event => { if (androidApp) { event.preventDefault(); window.location.assign(authorization.authorizationUrl); } }}>打开 Trakt 授权页</a>}
+        </div>
+        {confirmDisconnect && <div className={styles.confirm}><p>断开后停止同步，已经导入的记录会保留。</p><div className={styles.actions}><button className="chip-button" type="button" onClick={disconnect}>确认断开</button><button className="chip-button" type="button" onClick={() => setConfirmDisconnect(false)}>取消</button></div></div>}
+        {feedback && <p className={styles.feedback} role="status">{feedback}</p>}
+        {error && <p className={styles.error} role="alert">{error}</p>}
+        {summary?.summary && <dl className={styles.results}>
+          <div><dt>新增作品</dt><dd>{summary.summary.addedTitles} 部</dd></div>
+          <div><dt>新增观看</dt><dd>{summary.summary.addedHistory} 次</dd></div>
+          <div><dt>重复观看记录</dt><dd>跳过 {summary.summary.matchedHistory} 次</dd></div>
+        </dl>}
+        {summary?.unmapped > 0 && <p className={styles.feedback}>{summary.unmapped} 条观看记录暂未匹配到 TMDB，原始记录已保留。</p>}
+      </>}
+  </section>;
+}

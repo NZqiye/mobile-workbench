@@ -60,7 +60,7 @@ fs.copyFileSync(builtApk, apk);
 const checksum = crypto.createHash('sha256').update(fs.readFileSync(apk)).digest('hex');
 fs.writeFileSync(path.join(output, 'SHA256SUMS.txt'), `${checksum}  ${path.basename(apk)}\n`);
 const versionCode = Number(fs.readFileSync(path.join(root, 'android', 'AndroidManifest.xml'), 'utf8').match(/android:versionCode="(\d+)"/)[1]);
-const updateManifest = JSON.stringify({ version, versionCode, url: `https://github.com/NZqiye/mobile-workbench/releases/download/android-v${version}/${path.basename(apk)}`, sha256: checksum, notes: '我的资产支持在物品卡片内直接编辑。七夜书屋新增每日、每周、每月、每年阅读图表和热度日历，优化纸张背景与跟手翻页，补充目录搜索、书签和全书章节百分比；正文可选黑体、宋体、楷体，记住选择并保留阅读位置。书签保存在本机。可直接覆盖安装，保留原有记录。' }, null, 2) + '\n';
+const updateManifest = JSON.stringify({ version, versionCode, url: `https://github.com/NZqiye/mobile-workbench/releases/download/android-v${version}/${path.basename(apk)}`, sha256: checksum, notes: '新增Trakt官方PKCE账号连接，导入观看历史与可选的个人评分，并将支持的评分和片单状态同步到TMDB。来源记录与手工内容分别保留，支持同步失败重试。优化栏目文案，移除阅读日历下方说明小字。可直接覆盖安装，保留原有记录。' }, null, 2) + '\n';
 fs.writeFileSync(path.join(output, 'app-update.json'), updateManifest);
 fs.writeFileSync(path.join(root, 'public', 'app-update.json'), updateManifest);
 console.log(`APK: ${apk}\nSHA-256: ${checksum}`);

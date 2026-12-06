@@ -1,0 +1,22 @@
+.panel { min-width: 0; }
+.panel .description { margin: 0; color: var(--ios-muted); font-size: 13px; line-height: 1.75; overflow-wrap: anywhere; }
+.panel .description { max-width: 68ch; }
+.panel .connected { color: var(--ios-blue); background: var(--ios-blue-soft); }
+.identity { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; margin-top: 16px; }
+.identity strong { color: var(--ios-ink); font-size: 18px; overflow-wrap: anywhere; }
+.identity span { color: var(--ios-muted); font-size: 13px; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+.panel .actions button, .panel .link { min-height: 44px; }
+.panel .primary { color: #fff; background: var(--ios-blue); border-color: transparent; }
+.panel .actions button:disabled { opacity: .6; cursor: default; }
+.panel .link { display: inline-flex; align-items: center; padding: 8px 4px; color: var(--ios-blue); font-size: 14px; text-underline-offset: 4px; }
+.panel :is(button, a):focus-visible { outline: 2px solid var(--ios-blue); outline-offset: 3px; }
+.panel .feedback, .panel .error { margin: 14px 0 0; color: var(--ios-ink); font-size: 14px; line-height: 1.7; overflow-wrap: anywhere; }
+.panel .error { color: var(--ios-red, #b83d36); }
+.confirm { padding: 14px 0 0; margin-top: 16px; border-top: 1px solid var(--ios-separator); }
+.confirm p { margin: 0; color: var(--ios-ink); font-size: 14px; line-height: 1.7; }
+.confirm .actions { margin-top: 10px; }
+.results { display: flex; flex-wrap: wrap; gap: 16px 28px; padding: 16px 0 0; margin: 16px 0 0; border-top: 1px solid var(--ios-separator); }
+.results div { display: grid; gap: 6px; }
+.results dt { color: var(--ios-muted); font-size: 12px; }
+.results dd { margin: 0; color: var(--ios-ink); font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; }

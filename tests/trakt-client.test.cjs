@@ -1,0 +1,285 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const { createWatchPageHarness } = require("./helpers/watch-page-harness.cjs");
+const root = path.resolve(__dirname, "..");
+const source = file => fs.readFileSync(path.join(root, file), "utf8").replace(/^import .*;\r?\n/gm, "").replace(/export /g, "");
+
+function harness() {
+  const context = vm.createContext({ Blob, Date, Map, Set });
+  vm.runInContext(source("lib/watch-import.js"), context);
+  vm.runInContext(source("lib/trakt-client.js"), context);
+  return context;
+}
+
+const startReply = { syncId: "test-sync", accountId: "trakt:account-1", activitiesHash: "activity-1" };
+const emptyPage = { pageCount: 1, itemCount: 0, recordCount: 0, payload: { consultations: [], watchCheckins: [] } };
+function verification(overrides = {}) {
+  return { sourceSnapshot: { version: 1, accountId: startReply.accountId, activitiesHash: startReply.activitiesHash,
+    snapshotAt: "2026-12-06T00:00:00Z", complete: true, stable: true,
+    resources: Object.fromEntries(["history", "movies", "shows", "seasons", "episodes"].map(resource => [resource,
+      overrides[resource] || { pageCount: 1, itemCount: 0, pagesRead: [1] }])) } };
+}
+
+test("Trakt sync follows server pagination, deduplicates events, and acknowledges only verified storage", async () => {
+  const context = harness();
+  const calls = [];
+  let saved = false;
+  const title = { id: "trakt-movie-1", tmdbMediaType: "movie", tmdbId: 1, type: "电影", title: "合成测试电影" };
+  const event = { id: "event-1", watchedAt: "2020-01-02T01:00:00Z" };
+  const request = async body => {
+    calls.push(body);
+    if (body.step === "start") return startReply;
+    if (body.step === "verify") return verification({ history: { pageCount: 2, itemCount: 2, pagesRead: [1, 2] } });
+    if (body.step === "complete") { assert.equal(saved, true); return { completed: true }; }
+    if (body.resource === "history") return { pageCount: 2, itemCount: 2, recordCount: 1, payload: { consultations: [title], watchCheckins: [{ id: "checkin-1", consultationId: title.id, type: "电影", mode: "movie", traktHistory: [event] }] } };
+    return emptyPage;
+  };
+  const result = await context.runTraktSync({ request, applyImport: async payload => {
+    assert.equal(payload.consultations.length, 1);
+    assert.equal(payload.watchCheckins.length, 1);
+    assert.equal(payload.watchCheckins[0].traktHistory.length, 1);
+    assert.equal(payload.watchCheckins[0].traktHistory[0].watchedAt, event.watchedAt);
+    assert.equal(payload.sourceSnapshot.complete, true);
+    assert.equal(payload.sourceSnapshot.accountId, startReply.accountId);
+    saved = true;
+    return { stored: true };
+  } });
+  assert.equal(result.stored, true);
+  assert.deepEqual(calls.filter(call => call.resource === "history").map(call => call.page), [1, 2]);
+  assert.deepEqual(calls.filter(call => call.step === "page").map(call => call.resource), ["history", "history", "movies", "shows", "seasons", "episodes"]);
+  assert.equal(calls.at(-1).step, "complete");
+});
+
+test("unchanged activity performs no import and no completion write", async () => {
+  const calls = [];
+  const result = await harness().runTraktSync({ request: async body => { calls.push(body); return { unchanged: true }; }, applyImport: () => assert.fail("must not save unchanged data") });
+  assert.equal(result.unchanged, true);
+  assert.equal(calls.length, 1);
+});
+
+test("manual retry can request a full refresh when TMDB metadata has recovered", async () => {
+  await harness().runTraktSync({ force: true, request: async body => {
+    assert.equal(body.step, "start");
+    assert.equal(body.force, true);
+    return { unchanged: true };
+  }, applyImport: () => assert.fail("must not save unchanged data") });
+});
+
+test("a failed history page does not import a partial history or acknowledge completion", async () => {
+  const calls = [];
+  await assert.rejects(harness().runTraktSync({ request: async body => {
+    calls.push(body);
+    if (body.step === "start") return startReply;
+    if (body.page === 2) throw new Error("synthetic network failure");
+    return { ...emptyPage, pageCount: 2, itemCount: 2, recordCount: 1 };
+  }, applyImport: () => assert.fail("partial data must not save") }), /synthetic network failure/);
+  assert.equal(calls.some(call => call.step === "complete"), false);
+});
+
+test("cloud verification failure leaves the sync unacknowledged and retryable", async () => {
+  const calls = [];
+  await assert.rejects(harness().runTraktSync({ request: async body => {
+    calls.push(body);
+    return body.step === "start" ? startReply : body.step === "verify" ? verification() : emptyPage;
+  }, applyImport: async () => { throw new Error("verification failed"); } }), /verification failed/);
+  assert.equal(calls.some(call => call.step === "complete"), false);
+});
+
+test("cancelling after a save prevents completion from advancing the activity marker", async () => {
+  const calls = [];
+  const controller = new AbortController();
+  await assert.rejects(harness().runTraktSync({ signal: controller.signal, request: async body => {
+    calls.push(body);
+    return body.step === "start" ? startReply : body.step === "verify" ? verification() : emptyPage;
+  }, applyImport: async () => { controller.abort(); return {}; } }), { name: "AbortError" });
+  assert.equal(calls.some(call => call.step === "complete"), false);
+});
+
+test("missing pagination or malformed payload never passes verification", async () => {
+  await assert.rejects(harness().runTraktSync({ request: async body => body.step === "start" ? startReply : { payload: { consultations: [], watchCheckins: [] } }, applyImport: () => assert.fail("must reject incomplete data") }), /数据不完整/);
+});
+
+test("changing pagination totals aborts before apply, verification and completion", async () => {
+  const calls = [];
+  await assert.rejects(harness().runTraktSync({ request: async body => {
+    calls.push(body);
+    if (body.step === "start") return startReply;
+    return { ...emptyPage, pageCount: body.page === 1 ? 3 : 2, itemCount: body.page === 1 ? 41 : 40, recordCount: 20 };
+  }, applyImport: () => assert.fail("changing source must not apply") }), /分页读取期间发生变化/);
+  assert.equal(calls.some(call => ["verify", "complete"].includes(call.step)), false);
+});
+
+test("a server stability rejection never reaches apply or source deletion", async () => {
+  const calls = [];
+  await assert.rejects(harness().runTraktSync({ request: async body => {
+    calls.push(body);
+    if (body.step === "start") return startReply;
+    if (body.step === "verify") throw new Error("source changed");
+    return emptyPage;
+  }, applyImport: () => assert.fail("unstable snapshot must not apply") }), /source changed/);
+  assert.equal(calls.some(call => call.step === "complete"), false);
+});
+
+test("only a complete stable manifest for the same source account may reach apply", async () => {
+  for (const change of [{ stable: false }, { complete: false }, { accountId: "trakt:another-account" }, { resources: {} }]) {
+    await assert.rejects(harness().runTraktSync({ request: async body => {
+      if (body.step === "start") return startReply;
+      if (body.step === "verify") return { sourceSnapshot: { ...verification().sourceSnapshot, ...change } };
+      return emptyPage;
+    }, applyImport: () => assert.fail("unverified source must not apply absence changes") }), /完整性核对未通过/);
+  }
+});
+
+test("TMDB export runs after durable import and completion and fails independently", async () => {
+  let saved = false;
+  let completed = false;
+  const value = await harness().runTraktSync({ request: async body => {
+    if (body.step === "start") return startReply;
+    if (body.step === "verify") return verification();
+    if (body.step === "complete") { assert.equal(saved, true); completed = true; return { completed: true }; }
+    return emptyPage;
+  }, applyImport: async () => { saved = true; return { stored: true }; }, exportTmdb: async details => {
+    assert.equal(completed, true);
+    assert.equal(details.payload.sourceSnapshot.accountId, startReply.accountId);
+    throw new Error("TMDB temporarily unavailable");
+  } });
+  assert.equal(value.stored, true);
+  assert.equal(value.imported, true);
+  assert.equal(value.tmdb.ok, false);
+});
+
+test("unchanged Trakt activity still retries export from saved source", async () => {
+  let exported = false;
+  const value = await harness().runTraktSync({ request: async () => ({ unchanged: true, accountId: startReply.accountId }),
+    applyImport: () => assert.fail("unchanged source must not import"), exportTmdb: async details => {
+      assert.equal(details.accountId, startReply.accountId);
+      assert.equal(details.payload, undefined);
+      exported = true;
+      return { ok: true, exported: 2, failed: 0 };
+    } });
+  assert.equal(exported, true);
+  assert.equal(value.unchanged, true);
+  assert.equal(value.tmdb.exported, 2);
+});
+
+test("changing workbench session while reading cloud prevents all local and cloud writes", async () => {
+  const { context, state } = createWatchPageHarness({}, {
+    onRead: (_state, app) => { app.currentSession.current = null; },
+  });
+  await assert.rejects(context.applyTraktSync({ consultations: [], watchCheckins: [] }), /登录状态已改变/);
+  assert.equal(state.writes.length, 0);
+  assert.equal(state.localWrites.length, 0);
+});
+
+function applyHarness(initial, verify = value => value) {
+  return createWatchPageHarness(initial, { verify }).context;
+}
+
+const ratedMovie = {
+  id: "local-movie", title: "评分测试", type: "电影", tmdbId: 20, tmdbMediaType: "movie",
+  status: "想看的剧", rating: "7", traktRating: { source: "Trakt", rating: 7, ratedAt: "2020-01-01T00:00:00Z" },
+  traktRatingApplied: "7", updatedAt: 1,
+};
+const newRating = { ...ratedMovie, id: "trakt-movie-20", rating: "8", traktRating: { source: "Trakt", rating: 8, ratedAt: "2020-02-01T00:00:00Z" }, traktRatedAt: "2020-02-01T00:00:00Z" };
+
+test("a ratings-only sync rejects a successful write response when cloud still holds the old rating", async () => {
+  const initial = { consultations: [ratedMovie], watchCheckins: [] };
+  const context = applyHarness(initial, cloud => ({ ...cloud, consultations: [ratedMovie] }));
+  await assert.rejects(context.applyTraktSync({ consultations: [newRating], watchCheckins: [] }), /云端保存核对未完成/);
+});
+
+test("cloud verification checks the displayed status and applied rating snapshots", async () => {
+  for (const field of ["status", "traktRatingApplied"]) {
+    const context = applyHarness({ consultations: [ratedMovie], watchCheckins: [] }, cloud => {
+      cloud.consultations[0][field] = field === "status" ? "已归档" : "corrupted";
+      return cloud;
+    });
+    await assert.rejects(context.applyTraktSync({ consultations: [newRating], watchCheckins: [] }), /云端保存核对未完成/);
+  }
+});
+
+test("cloud verification preserves seasonal and episode ratings, including their source dates", async () => {
+  const incoming = { ...newRating, seasonRatings: { "2": "7" }, traktSeasonRatingsApplied: { "2": "7" },
+    traktSeasonRatings: { "100": { rating: 7, ratedAt: "2020-03-01T00:00:00Z", mappedSeason: 2 } },
+    traktEpisodeRatings: { "200": { rating: 6, ratedAt: "2020-04-01T00:00:00Z", mappedSeason: 2, mappedEpisode: 1 } } };
+  for (const field of ["seasonRatings", "traktSeasonRatingsApplied", "traktSeasonRatings", "traktEpisodeRatings"]) {
+    const context = applyHarness({ consultations: [], watchCheckins: [] }, cloud => {
+      cloud.consultations[0][field] = {};
+      return cloud;
+    });
+    await assert.rejects(context.applyTraktSync({ consultations: [incoming], watchCheckins: [] }), /云端保存核对未完成/);
+  }
+});
+
+test("history IDs must be unique and retain their title, mapped season, and original viewing date", async () => {
+  const title = { id: "trakt-tv-10", title: "位置测试", type: "电视剧", tmdbId: 10, tmdbMediaType: "tv", seasonProgress: { "2": [1] } };
+  const record = { id: "trakt-tv-10-2", consultationId: title.id, mode: "season", type: "电视剧", season: "2", traktHistory: [
+    { id: "100", watchedAt: "2020-01-02T01:00:00Z", season: 1, episode: 1, mappedSeason: 2, mappedEpisode: 1 },
+  ] };
+  const corruptions = [
+    cloud => { cloud.watchCheckins[0].mode = "trakt-unmapped"; },
+    cloud => { cloud.watchCheckins[0].season = "1"; },
+    cloud => { cloud.watchCheckins[0].consultationId = "other-title"; },
+    cloud => { cloud.watchCheckins[0].traktHistory[0].watchedAt = "2021-01-02T01:00:00Z"; },
+    cloud => { cloud.watchCheckins.push(structuredClone(cloud.watchCheckins[0])); },
+  ];
+  for (const corrupt of corruptions) {
+    const context = applyHarness({ consultations: [], watchCheckins: [] }, cloud => { corrupt(cloud); return cloud; });
+    await assert.rejects(context.applyTraktSync({ consultations: [title], watchCheckins: [record] }), /云端保存核对未完成/);
+  }
+});
+
+test("a newer manual edit can coexist with verified Trakt source ratings", async () => {
+  const context = applyHarness({ consultations: [ratedMovie], watchCheckins: [] }, cloud => {
+    Object.assign(cloud.consultations[0], { rating: "9", status: "已归档", review: "新写的笔记", updatedAt: Date.now() + 10000 });
+    return cloud;
+  });
+  const result = await context.applyTraktSync({ consultations: [newRating], watchCheckins: [] });
+  assert.equal(result.summary.matchedTitles, 1);
+});
+
+test("ordinary cloud refresh retains paused and archived titles after Trakt viewing history is added", () => {
+  const context = harness();
+  const workbench = fs.readFileSync(path.join(root, "app/page.jsx"), "utf8");
+  const start = workbench.indexOf("function syncConsultationStatusFromWatchCheckins(");
+  const end = workbench.indexOf("\nfunction normalizeDeletedTmdbWatchlist(", start);
+  Object.assign(context, {
+    mediaAliasKeys: item => [item.id], tmdbMediaType: item => item.type === "电影" ? "movie" : "tv",
+    itemUpdatedAt: item => item.updatedAt || 0,
+    hasCompleteEpisodeSet: (episodes, count) => new Set(episodes).size === count,
+  });
+  vm.runInContext(workbench.slice(start, end), context);
+  for (const status of ["暂停/弃剧", "已归档"]) {
+    for (const type of ["电影", "电视剧"]) {
+      const title = { id: "local-title", type, status, seasons: [{ seasonNumber: 1, episodeCount: 1 }] };
+      const record = { consultationId: title.id, type, mode: type === "电影" ? "movie" : "season", season: "1", episodes: [1], episodeCount: 1 };
+      assert.equal(context.syncConsultationStatusFromWatchCheckins([title], [record])[0].status, status);
+    }
+  }
+});
+
+test("ordinary cloud merge does not resurrect matched events from an older device or discard same-group rewatches", () => {
+  const context = harness();
+  const workbench = fs.readFileSync(path.join(root, "app/page.jsx"), "utf8");
+  const start = workbench.indexOf("function mergeById(");
+  const end = workbench.indexOf("\nfunction normalizePetSupplies(", start);
+  Object.assign(context, { readStorage: () => [], syncDeletedKey: name => `deletedIds:${name}`, itemUpdatedAt: item => Number(item?.updatedAt) || 0 });
+  vm.runInContext(workbench.slice(start, end), context);
+  const event = { id: "100", watchedAt: "2020-01-02T01:00:00Z", episode: 1 };
+  const mapped = { id: "mapped", consultationId: "title", source: "Trakt", mode: "season", season: "2", traktHistory: [event], updatedAt: 2 };
+  const unmapped = { ...mapped, id: "unmapped", mode: "trakt-unmapped", season: "", updatedAt: 1 };
+  const result = context.mergeSyncedItems("watchCheckins", [unmapped], [mapped], {});
+  assert.deepEqual(Array.from(result, record => record.mode), ["season"]);
+  assert.equal(result[0].traktHistory.length, 1);
+  const otherDevice = { ...mapped, updatedAt: 1, traktHistory: [{ ...event, id: "101" }] };
+  const repeated = context.mergeSyncedItems("watchCheckins", [otherDevice], [mapped], {});
+  assert.deepEqual(Array.from(repeated[0].traktHistory, entry => entry.id).sort(), ["100", "101"]);
+  const deletedMapped = context.mergeSyncedItems("watchCheckins", [unmapped], [mapped], { "deletedIds:watchCheckins": [mapped.id] });
+  assert.equal(deletedMapped.length, 1);
+  assert.equal(deletedMapped[0].mode, "season");
+  assert.equal(deletedMapped[0].traktHistory[0].excluded, true);
+  assert.equal(deletedMapped[0].traktHidden, true);
+});
