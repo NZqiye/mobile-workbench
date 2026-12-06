@@ -6836,7 +6836,7 @@ export default function Workbench() {
     };
   }, [visibleConsultations, dietRecords, exerciseRecords, done, habits, notes, plans]);
 
-  const recentWatched = recentWatchedMedia(visibleWatchCheckins, visibleConsultations, todayKey());
+  const recentWatched = recentWatchedMedia(visibleWatchCheckins, visibleConsultations, todayKey()).slice(0, 3);
   const todayPlans = plans.filter((plan) => plan.date === todayKey() && plan.status !== "已完成").slice(0, 3);
 
   useEffect(() => {
@@ -8596,9 +8596,9 @@ export default function Workbench() {
               {todayTasksPanel}
               <MarketBoard compact onAssetsChange={syncAssetsToCloud} />
               <section className="panel">
-                <div className="panel-head"><h2>最近观看</h2><span className="tag">近三部</span></div>
+                <div className="panel-head"><h2>最近观看</h2><span className="tag">近 7 天</span></div>
                 <div className="timeline">
-                  {recentWatched.length === 0 && <p className="empty">还没有观看记录，记录剧集或电影后会显示在这里。</p>}
+                  {recentWatched.length === 0 && <p className="empty">最近 7 天还没有观看记录。</p>}
                   {recentWatched.map((record) => (
                     <button className="timeline-row" type="button" key={record.id} onClick={() => switchPage("consultations")}>
                       <span>{record.type}</span><strong>{record.title}</strong><small>{record.date}</small>

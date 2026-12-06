@@ -22,12 +22,12 @@ export default function RecentWatch({ records = [] }) {
       <header className={styles.header}>
         <div>
           <h2 id="recent-watch-title">最近追更</h2>
-          <p>最近看过的电视剧、电影、综艺和动漫</p>
+          <p>最近 7 天看过的电视剧、电影、综艺和动漫</p>
         </div>
         {records.length > 0 && <span>{records.length} 部</span>}
       </header>
       {records.length === 0 ? (
-        <p className={styles.empty}>记录观看进度或从 Trakt 同步后，最近的观看内容会显示在这里。</p>
+        <p className={styles.empty}>最近 7 天还没有观看记录。</p>
       ) : (
         <div className={styles.list}>
           {records.map((record) => (

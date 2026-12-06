@@ -123,7 +123,6 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
       const status = await api("status", null, signal);
       if (signal.aborted || current !== operation.current) return;
       setConnection(status);
-      if (status.connected) { await synchronize(signal); return; }
       if (status.pending && status.attemptId) {
         setAuthorization(status);
         await waitForAuthorization(status, current, signal);
