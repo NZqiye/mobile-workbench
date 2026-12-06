@@ -4,13 +4,22 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const crypto = require('node:crypto');
+const fflate = require('fflate');
 
 function load(files, extras = {}) {
-  const context = vm.createContext({ ...crypto, Buffer, Response, URL, process: { env: {
+  const context = vm.createContext({ ...fflate, ...crypto, Buffer, Response, URL, process: { env: {
     NODE_ENV: 'production', WORKBENCH_SESSION_SECRET: 's'.repeat(32), WORKBENCH_ACCESS_CODE: 'test-password',
   } }, ...extras });
-  for (const file of files) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8')
-    .replace(/^import .*;\r?\n/gm, '').replace(/export /g, ''), context);
+  let codecLoaded = false;
+  for (const file of files) {
+    if (file === 'lib/sync-server.js' && !codecLoaded) {
+      vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'lib/watch-sync-codec.js'), 'utf8')
+        .replace(/^import .*;\r?\n/gm, '').replace(/export /g, ''), context);
+      codecLoaded = true;
+    }
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8')
+      .replace(/^import .*;\r?\n/gm, '').replace(/export /g, ''), context);
+  }
   return context;
 }
 

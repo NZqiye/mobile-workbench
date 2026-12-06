@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const crypto = require("node:crypto");
+const fflate = require("fflate");
 
 const code = file => fs.readFileSync(path.join(__dirname, "..", file), "utf8").replace(/^import .*;\r?\n/gm, "").replace(/export /g, "");
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -78,11 +79,11 @@ function harness(items = {}, options = {}) {
   }
   const env = { WORKBENCH_SESSION_SECRET: "s".repeat(32), NEXT_PUBLIC_SUPABASE_URL: "https://database.invalid", SUPABASE_SERVICE_ROLE_KEY: "synthetic",
     TMDB_SESSION_ID: "private-session", TMDB_ACCOUNT_ID: "432", ...options.env };
-  const context = vm.createContext({ ...crypto, crypto, Buffer, Response, URL, AbortController, AbortSignal, setTimeout: options.setTimeout || setTimeout, clearTimeout,
+  const context = vm.createContext({ ...fflate, ...crypto, crypto, Buffer, Response, URL, AbortController, AbortSignal, setTimeout: options.setTimeout || setTimeout, clearTimeout,
     process: { env }, tmdbToken: options.token === undefined ? "private-token" : options.token, fetchTmdb: remote,
     createClient: () => ({ from: table => { assert.equal(table, "workbench_records"); return new Query(); } }),
   });
-  for (const file of ["lib/access-auth.js", "lib/sync-server.js", "lib/novel-studio.js", "app/api/sync/route.js", "lib/trakt-tmdb-export.js"]) vm.runInContext(code(file), context);
+  for (const file of ["lib/access-auth.js", "lib/watch-sync-codec.js", "lib/sync-server.js", "lib/novel-studio.js", "app/api/sync/route.js", "lib/trakt-tmdb-export.js"]) vm.runInContext(code(file), context);
   const cloudRead = context.GET;
   vm.runInContext(code("app/api/tmdb/trakt-export/route.js"), context);
   function setHead(nextItems) {

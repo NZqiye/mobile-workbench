@@ -20,6 +20,7 @@ import MobileNavigation from "./components/mobile-navigation";
 import BookShelf from "./components/book-shelf";
 import { bundledAssetUrl } from "../lib/bundled-assets";
 import NativeNotificationPanel from "./components/native-notification-panel";
+import { decodeSyncPayload, encodeSyncPayload, watchSyncEncoding } from "../lib/watch-sync-codec";
 import { nativeReminderTasks, nativeReminderSchedule, nativeSupportsHabitReminders } from "../lib/native-reminders";
 import { widgetSnapshot } from "../lib/native-widgets";
 import { activeAccountId, activeAccountStorageKey, accountStorageKey, selectAccountStorage } from "../lib/account-storage";
@@ -1228,7 +1229,9 @@ async function loadCloudItems(session) {
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(payload.error || "云同步读取失败");
   if (payload.userId && payload.userId !== session.user.id) throw new Error("账号已切换，请刷新页面");
-  const items = payload.items || {};
+  const items = payload.compressedItems
+    ? decodeSyncPayload(payload.compressedItems).items || {}
+    : payload.items || {};
   Object.defineProperty(items, "__watchRevision", { value: payload.revision ?? null, enumerable: false });
   return items;
 }
@@ -1256,10 +1259,15 @@ async function saveWatchCloudState(session, prepare = cloud => ({ items: mergedW
       const cloud = await loadCloudItems(session);
       if (activeAccountId() !== session.user.id) throw new Error("账号已切换，本次保存已停止");
       const prepared = prepare(cloud);
+      const request = { items: prepared.items, expectedRevision: cloud.__watchRevision ?? null };
+      const plain = JSON.stringify(request);
+      const body = new Blob([plain]).size > 2.5 * 1024 * 1024
+        ? JSON.stringify({ watchEncoding: watchSyncEncoding, watchItems: encodeSyncPayload(prepared.items), expectedRevision: request.expectedRevision })
+        : plain;
       const response = await fetch("/api/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Workbench-Account": session.user.id },
-        body: JSON.stringify({ items: prepared.items, expectedRevision: cloud.__watchRevision ?? null }),
+        body,
       });
       const payload = await response.json().catch(() => ({}));
       if (activeAccountId() !== session.user.id) throw new Error("账号已切换，本次保存已停止");
@@ -8087,9 +8095,6 @@ export default function Workbench() {
         : {};
       const result = mergeWatchImport(before, payload, Date.now(), options);
       const items = { ...before, consultations: result.consultations, watchCheckins: result.watchCheckins };
-      if (new Blob([JSON.stringify({ items })]).size > 4 * 1024 * 1024) {
-        throw new Error("合并后的观影记录超过同步上限，尚未写入，请先整理记录。");
-      }
       return { items, summary: result.summary };
     });
     assertAccount();

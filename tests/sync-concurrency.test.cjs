@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const crypto = require("node:crypto");
+const fflate = require("fflate");
 
 const source = file => fs.readFileSync(path.join(__dirname, "..", file), "utf8").replace(/^import .*;\r?\n/gm, "").replace(/export /g, "");
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -54,10 +55,10 @@ function harness(initial = [], options = {}) {
       } catch (error) { return reject(error); }
     }
   }
-  const context = vm.createContext({ ...crypto, crypto, Buffer, Response, URL, process: { env: {
+  const context = vm.createContext({ ...fflate, ...crypto, crypto, Buffer, Response, URL, process: { env: {
     WORKBENCH_SESSION_SECRET: "s".repeat(32), NEXT_PUBLIC_SUPABASE_URL: "https://database.invalid", SUPABASE_SERVICE_ROLE_KEY: "synthetic",
   } }, createClient: () => ({ from: table => { assert.equal(table, "workbench_records"); return new Query(); } }) });
-  for (const file of ["lib/access-auth.js", "lib/sync-server.js", "lib/novel-studio.js", "app/api/sync/route.js"]) vm.runInContext(source(file), context);
+  for (const file of ["lib/access-auth.js", "lib/watch-sync-codec.js", "lib/sync-server.js", "lib/novel-studio.js", "app/api/sync/route.js"]) vm.runInContext(source(file), context);
   const headers = owner => ({ Cookie: `workbench_session=${context.createSession(owner)}`, "Content-Type": "application/json", "X-Workbench-Account": owner });
   return {
     rows, queries, context,
@@ -219,10 +220,19 @@ test("watch heads are isolated by the signed owner and hostile batch keys cannot
   assert.equal(api.rows.length, 2);
 });
 
-test("head size is checked after retaining omitted markers and does not mutate an oversized snapshot", async () => {
-  const api = harness([legacy("deletedTmdbWatchlist", ["x".repeat(4 * 1024 * 1024)])]);
-  const before = clone(api.rows);
-  assert.equal((await api.write(bundle("large"))).status, 413);
-  assert.deepEqual(api.rows, before);
+test("large watch snapshots use compressed transport and can be read back above the plain request limit", async () => {
+  const api = harness();
+  const large = bundle("large");
+  large.items.consultations[0].body = "x".repeat(4 * 1024 * 1024);
+  const encoded = api.context.encodeSyncPayload(large.items);
+  assert.ok(encoded.length < 4 * 1024 * 1024);
+  const response = await api.write({ watchEncoding: "gzip-base64", watchItems: encoded, expectedRevision: null });
+  assert.equal(response.status, 200);
+  assert.ok(Buffer.byteLength(api.rows[0].note, "utf8") < 4 * 1024 * 1024);
+  const payload = await (await api.read()).json();
+  const items = api.context.decodeSyncPayload(payload.compressedItems).items;
+  assert.equal(items.consultations[0].id, "work-large");
+  assert.equal(items.consultations[0].body.length, 4 * 1024 * 1024);
+  assert.equal(items.watchCheckins[0].id, "event-large");
   assert.equal((await api.write({ name: "notes", value: "x".repeat(4 * 1024 * 1024) })).status, 413);
 });

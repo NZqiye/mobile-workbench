@@ -46,7 +46,7 @@ test('a resolved descendant does not manufacture a conflict when all earlier bra
  assert.equal(ctx.mergeNovelDocuments([original,right],[left,resolved])[0].content,'合稿');
 });
 test('server keeps manuscript snapshots append-only and returns conflicting originals together',async()=>{
- const api=vm.createContext({Response,Request,JSON,mergeNovelDocuments:ctx.mergeNovelDocuments,isAuthorized:()=>true,isSameOrigin:()=>true,readJson:r=>r.json(),validSyncName:()=>true,syncBodyLimit:4e6,nowText:()=>'',watchSyncHeadName:'__watch_sync_v1',watchSyncNames:['consultations','watchCheckins','deletedIds:consultations','deletedIds:watchCheckins','deletedTmdbWatchlist']});
+ const api=vm.createContext({Buffer,Response,Request,JSON,mergeNovelDocuments:ctx.mergeNovelDocuments,isAuthorized:()=>true,isSameOrigin:()=>true,readJson:r=>r.json(),validSyncName:()=>true,syncBodyLimit:4e6,nowText:()=>'',watchSyncHeadName:'__watch_sync_v1',watchSyncNames:['consultations','watchCheckins','deletedIds:consultations','deletedIds:watchCheckins','deletedTmdbWatchlist']});
  const l=ctx.reviseNovelDocument(original,{content:'手机'},2,'b'),r=ctx.reviseNovelDocument(original,{content:'电脑'},3,'c');
  let deletionCalls=0;
  api.syncConfig=()=>({page:'app_state',userId:'personal-workbench',supabase:{from:()=>({select(){return this;},eq(){return this;},like(){return this;},order(){return this;},range:async()=>({data:[{title:'personal-workbench:novelDocuments',note:JSON.stringify([l])},{title:'personal-workbench:novelDocuments',note:JSON.stringify([r])}]}),insert:()=>({select:async()=>({data:[{id:1}]})}),delete:()=>{deletionCalls++;throw Error('must not delete manuscripts')}})}});

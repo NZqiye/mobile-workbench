@@ -337,6 +337,17 @@ test("changing workbench session while reading cloud prevents all local and clou
   assert.equal(state.localWrites.length, 0);
 });
 
+test("large merged watch state is compressed before upload", async () => {
+  const body = "x".repeat(4 * 1024 * 1024);
+  const { context, state } = createWatchPageHarness({
+    consultations: [{ id: "large", title: "Large", body }],
+    watchCheckins: [],
+  });
+  await context.saveWatchCloudState(context.currentSession.current);
+  assert.equal(state.encodedPosts, 1);
+  assert.equal(state.writes[0].items.consultations[0].body.length, body.length);
+});
+
 function applyHarness(initial, verify = value => value) {
   return createWatchPageHarness(initial, { verify }).context;
 }

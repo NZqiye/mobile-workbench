@@ -1,5 +1,6 @@
 import { isAuthorized, isSameOrigin, readJson, unauthorizedResponse } from "../../../lib/access-auth";
-import { nowText, syncBodyLimit, syncConfig, validSyncName, watchSyncHeadId, watchSyncHeadName, watchSyncNames, decodeWatchSyncHead, readWatchSyncHead } from "../../../lib/sync-server";
+import { decodeWatchSyncHead, encodeWatchSyncHead, nowText, readWatchSyncHead, syncBodyLimit, syncConfig, validSyncName, watchSyncHeadId, watchSyncHeadName, watchSyncNames } from "../../../lib/sync-server";
+import { decodeSyncPayload, encodeSyncPayload } from "../../../lib/watch-sync-codec";
 import { mergeNovelDocuments } from "../../../lib/novel-studio";
 import { randomUUID } from "node:crypto";
 
@@ -37,8 +38,10 @@ async function saveWatchItems(config, body, patch) {
   const current = await readWatchSyncHead(config);
   if ((current?.revision ?? null) !== body.expectedRevision) return syncConflict();
   const items = { ...(current?.items || await readLegacyWatchItems(config)), ...patch };
-  const note = JSON.stringify({ version: 1, items });
-  if (Buffer.byteLength(note, "utf8") > syncBodyLimit) return Response.json({ error: "观影同步记录过大" }, { status: 413 });
+  let note;
+  try { note = encodeWatchSyncHead(items); } catch {
+    return Response.json({ error: "观影同步记录压缩后仍然过大" }, { status: 413 });
+  }
   const revision = randomUUID();
   const row = { page: config.page, title: `${config.userId}:${watchSyncHeadName}`, meta: revision, note };
   const table = config.supabase.from("workbench_records");
@@ -87,6 +90,10 @@ export async function GET(request) {
     }
   }
   if (watchHead) Object.assign(items, watchHead.items);
+  const plain = JSON.stringify({ items, userId: config.userId, revision: watchHead?.revision ?? null });
+  if (Buffer.byteLength(plain, "utf8") > syncBodyLimit) {
+    return Response.json({ compressedItems: encodeSyncPayload({ items }), userId: config.userId, revision: watchHead?.revision ?? null }, { headers: { "Cache-Control": "private, no-store" } });
+  }
   return Response.json({ items, userId: config.userId, revision: watchHead?.revision ?? null }, { headers: { "Cache-Control": "private, no-store" } });
 }
 
@@ -101,6 +108,13 @@ export async function POST(request) {
     body = await readJson(request, syncBodyLimit);
   } catch (error) {
     return Response.json({ error: error.message === "请求体过大" ? error.message : "请求格式无效" }, { status: error.message === "请求体过大" ? 413 : 400 });
+  }
+  if (body?.watchEncoding === "gzip-base64" && typeof body.watchItems === "string") {
+    try {
+      body = { items: decodeSyncPayload(body.watchItems), expectedRevision: body.expectedRevision };
+    } catch {
+      return Response.json({ error: "观影同步压缩数据无效" }, { status: 400 });
+    }
   }
 
   if (Object.hasOwn(body, "items")) {

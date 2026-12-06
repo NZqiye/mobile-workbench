@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const fflate = require('fflate');
 const crypto = require('node:crypto');
 const root = path.resolve(__dirname, '..');
 const source = fs.readFileSync(path.join(root, 'app/page.jsx'), 'utf8');
@@ -47,8 +48,8 @@ test('test account does not seed primary stock lists, fund positions, index obse
 
 test('cloud read and write owners come exclusively from signed server sessions', async () => {
   const requests = [];
-  const context = vm.createContext({ ...crypto, Buffer, Response, URL, process: { env: { WORKBENCH_SESSION_SECRET: 's'.repeat(32), NEXT_PUBLIC_SUPABASE_URL: 'https://database.invalid', SUPABASE_SERVICE_ROLE_KEY: 'server-key' } }, createClient: () => ({ from: () => ({ select() { return this; }, eq() { return this; }, like(name, value) { requests.push(value); return this; }, order() { return this; }, range: async () => ({ data: [] }), insert: value => { requests.push(value.title); return { select: async () => ({ data: [] }) }; } }) }) });
-  for (const file of ['lib/access-auth.js', 'lib/sync-server.js', 'app/api/sync/route.js']) vm.runInContext(code(file), context);
+  const context = vm.createContext({ ...fflate, ...crypto, Buffer, Response, URL, process: { env: { WORKBENCH_SESSION_SECRET: 's'.repeat(32), NEXT_PUBLIC_SUPABASE_URL: 'https://database.invalid', SUPABASE_SERVICE_ROLE_KEY: 'server-key' } }, createClient: () => ({ from: () => ({ select() { return this; }, eq() { return this; }, like(name, value) { requests.push(value); return this; }, order() { return this; }, range: async () => ({ data: [] }), insert: value => { requests.push(value.title); return { select: async () => ({ data: [] }) }; } }) }) });
+  for (const file of ['lib/access-auth.js', 'lib/watch-sync-codec.js', 'lib/sync-server.js', 'app/api/sync/route.js']) vm.runInContext(code(file), context);
   for (const owner of ['personal-workbench', 'test-workbench']) {
     const cookie = `workbench_session=${context.createSession(owner)}`;
     const headers = { Cookie: cookie, 'Content-Type': 'application/json', 'X-Workbench-Account': owner };

@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const assert = require("node:assert/strict");
+const fflate = require("fflate");
 const root = path.resolve(__dirname, "../..");
 const page = fs.readFileSync(path.join(root, "app/page.jsx"), "utf8");
 const clone = value => structuredClone(value);
@@ -21,7 +22,7 @@ function createWatchPageHarness(initial = {}, options = {}) {
     accountId: "personal-workbench",
   };
   const context = vm.createContext({
-    Blob, Date, Map, Set, AbortController, AbortSignal,
+    ...fflate, Blob, Buffer, Date, Map, Set, AbortController, AbortSignal,
     crypto: { randomUUID: () => "test-record" },
     currentSession: { current: { user: { id: "personal-workbench" } } },
     activeAccountId: () => state.accountId,
@@ -44,7 +45,11 @@ function createWatchPageHarness(initial = {}, options = {}) {
         return reply(200, { userId, items, revision });
       }
       state.postAttempts++;
-      const body = JSON.parse(request.body);
+      const wireBody = JSON.parse(request.body);
+      if (wireBody.watchEncoding) state.encodedPosts = (state.encodedPosts || 0) + 1;
+      const body = wireBody.watchEncoding
+        ? { items: context.decodeSyncPayload(wireBody.watchItems), expectedRevision: wireBody.expectedRevision }
+        : wireBody;
       const override = await options.onWrite?.(body, state, context);
       if (override) return reply(override.status, override.payload || {});
       if (body.items && body.expectedRevision !== state.revision) return reply(409, { code: "SYNC_CONFLICT" });
@@ -54,6 +59,7 @@ function createWatchPageHarness(initial = {}, options = {}) {
       return reply(200, { revision: state.revision });
     },
   });
+  vm.runInContext(fs.readFileSync(path.join(root, "lib/watch-sync-codec.js"), "utf8").replace(/^import .*;\r?\n/gm, "").replace(/export /g, ""), context);
   vm.runInContext(fs.readFileSync(path.join(root, "lib/watch-import.js"), "utf8").replace(/export /g, ""), context);
   const helpers = [
     "hasChineseText", "mediaTitle", "syncDeletedKey", "itemUpdatedAt", "stampItems", "mergeById", "mergeConsultations",
