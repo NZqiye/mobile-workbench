@@ -203,7 +203,7 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
   const pending = busy === "authorizing";
   return <section className={`panel ${styles.panel}`} aria-label="Trakt 观影同步" aria-busy={Boolean(busy)}>
     <div className="panel-head"><div><h2>Trakt 观影同步</h2><p>播放器里记一次，观影记录自动带回来</p></div><span className={`tag ${connected ? styles.connected : ""}`}>{connected ? "已连接" : pending ? "等待授权" : "未连接"}</span></div>
-    <p className={styles.description}>日常只同步 Trakt 发生变化的内容，约每月自动完整校准一次，再将评分与片单状态同步到 TMDB。</p>
+    <p className={styles.description}>每周日午夜自动增量同步，约每月完整校准一次，再将评分与片单状态同步到 TMDB。</p>
     {!primary ? <p className={styles.feedback}>{owner ? "请切换到主账号，再连接你自己的 Trakt。" : "请先登录上方的工作台账号，再连接 Trakt。"}</p>
       : <>
         {connected && <div className={styles.identity}><strong>{connection.username || "Trakt 已授权"}</strong><span>上次同步 · {syncTime(connection.lastSyncedAt)}</span></div>}

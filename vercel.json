@@ -9,6 +9,7 @@
   },
   "crons": [
     { "path": "/api/push/cron", "schedule": "0 2 * * *" },
-    { "path": "/api/push/cron", "schedule": "0 7 * * *" }
+    { "path": "/api/push/cron", "schedule": "0 7 * * *" },
+    { "path": "/api/trakt/scheduled-sync", "schedule": "0 16 * * 0" }
   ]
 }

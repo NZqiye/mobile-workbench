@@ -13,6 +13,7 @@ import FoodPhoto from "./components/food-photo";
 import AccountPanel from "./components/account-panel";
 import TraktConnectionPanel from "./components/trakt-connection-panel";
 import MediaPoster from "./components/media-poster";
+import RecentWatch from "./components/recent-watch";
 import AppUpdatePanel from "./components/app-update-panel";
 import WatchEpisodeList from "./components/watch-episode-list";
 import WhaleCompanion from "./components/whale-companion";
@@ -4860,6 +4861,7 @@ function WatchSchedule({ items = [], compact = false, activeView = "today", tmdb
   const [recommendationMode, setRecommendationMode] = useState("hot");
   const [recommendationExpanded, setRecommendationExpanded] = useState(false);
   const allItems = Array.isArray(items) ? items : [];
+  const recentWatched = recentWatchedMedia(watchCheckins, allItems, todayKey());
   const managedWatchItems = allItems.filter((item) => item.status !== "已归档");
   const watchListKeyword = watchListQuery.trim();
   const hasActiveWatchFilter = Boolean(watchListKeyword) || watchListStatus !== "all";
@@ -5072,7 +5074,7 @@ function WatchSchedule({ items = [], compact = false, activeView = "today", tmdb
               <input value={tmdbQuery} onChange={(event) => setTmdbQuery(event.target.value)} placeholder="搜索剧名" aria-label="搜索影视名称" />
               <button className="chip-button" type="submit">搜索</button>
             </form>
-            {tmdbStatus && tmdbStatus !== "输入剧名搜索，点击结果即可加入观影列表" && <p className="tmdb-action-status" role="status">{tmdbStatus}</p>}
+            {tmdbStatus && tmdbStatus !== "输入剧名搜索，点击结果即可加入观影列表和 Trakt 待看" && <p className="tmdb-action-status" role="status">{tmdbStatus}</p>}
             <div className="tmdb-results">
               {searchResults.map((item) => (
                 <button className="tmdb-result" type="button" key={`${item.type}-${item.tmdbId}`} onClick={() => onImportTmdb(item)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onImportTmdb(item); } }}>
@@ -5195,6 +5197,7 @@ function WatchSchedule({ items = [], compact = false, activeView = "today", tmdb
       {activeView === "rating" && (
         <WatchCheckin items={managedWatchItems} compact={compact} tmdbResults={tmdbResults} tmdbStatus={tmdbStatus} onSearchTmdb={onSearchTmdb} onImportTmdb={onImportTmdb} onCheckin={onWatchCheckin} onSyncTmdbRating={onSyncTmdbRating} onRemoveCheckin={onRemoveCheckin} onRefreshCloud={onRefreshWatchCheckins} syncStatus={syncStatus} watchCheckins={watchCheckins} />
       )}
+      {activeView === "recent" && <RecentWatch records={recentWatched} />}
       {selectedRecommendationSection && (
         <section className="tmdb-recommendations">
           <div className="recommendation-mode-tabs" aria-label="榜单类型">
@@ -6394,7 +6397,7 @@ export default function Workbench() {
   const [nativeConnection, setNativeConnection] = useState(0);
   const [ponyTheme, setPonyTheme] = useState("jade");
   const [tmdbResults, setTmdbResults] = useState([]);
-  const [tmdbStatus, setTmdbStatus] = useState("输入剧名搜索，点击结果即可加入观影列表");
+  const [tmdbStatus, setTmdbStatus] = useState("输入剧名搜索，点击结果即可加入观影列表和 Trakt 待看");
   const [tmdbSections, setTmdbSections] = useState([]);
   const [animeRecommendationInfo, setAnimeRecommendationInfo] = useState({ loading: true });
   const animeRequestRef = useRef(0);
@@ -7033,7 +7036,7 @@ export default function Workbench() {
       const data = text ? JSON.parse(text) : {};
       if (!response.ok) throw new Error(data.error || data.status_message || "搜索失败");
       setTmdbResults(Array.isArray(data.results) ? data.results : []);
-      setTmdbStatus(`找到 ${data.results?.length || 0} 条结果，点击卡片即可加入观影列表`);
+      setTmdbStatus(`找到 ${data.results?.length || 0} 条结果，点击卡片即可加入观影列表和 Trakt 待看`);
     } catch (error) {
       setTmdbStatus(`TMDB 搜索暂时失败：${error.message || "请稍后重试"}`);
     }
@@ -7083,6 +7086,23 @@ export default function Workbench() {
         watchlistStatus = " · 已同步 TMDB 片单";
       } catch (error) {
         watchlistStatus = ` · TMDB 片单未同步：${error.message || "请稍后重试"}`;
+      }
+      try {
+        const response = await fetch("/api/trakt/watchlist", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mediaId: item.tmdbId, mediaType }),
+        });
+        const text = await response.text();
+        const data = text ? JSON.parse(text) : {};
+        if (!response.ok) throw Object.assign(new Error(data.error || "写入 Trakt 待看失败"), { code: data.code });
+        watchlistStatus += data.alreadyAdded ? " · Trakt 待看已有" : " · 已加入 Trakt 待看";
+      } catch (error) {
+        watchlistStatus += error.code === "not_connected"
+          ? " · Trakt 待看未添加（未连接）"
+          : error.code === "needs_authorization"
+            ? " · Trakt 待看需要重新授权"
+            : ` · Trakt 待看未同步：${error.message || "请稍后重试"}`;
       }
     }
     const mergedItem = {
@@ -8484,11 +8504,11 @@ export default function Workbench() {
                 {activePage === "consultations" ? (
                   <div className="module-tabs consultation-tabs" aria-label="观影内容切换">
                     <button className={consultationView === "today" ? "active" : ""} type="button" onClick={() => setConsultationView("today")}>追剧日历</button>
+                    <button className={consultationView === "recent" ? "active" : ""} type="button" onClick={() => setConsultationView("recent")}>最近追更</button>
                     <button className={consultationView === "tv" ? "active" : ""} type="button" onClick={() => setConsultationView("tv")}>电视剧</button>
                     <button className={consultationView === "movies" ? "active" : ""} type="button" onClick={() => setConsultationView("movies")}>电影</button>
                     <button className={consultationView === "variety" ? "active" : ""} type="button" onClick={() => setConsultationView("variety")}>综艺</button>
                     <button className={consultationView === "anime" ? "active" : ""} type="button" onClick={() => setConsultationView("anime")}>动漫</button>
-                    <button className={consultationView === "rating" ? "active" : ""} type="button" onClick={() => setConsultationView("rating")}>观影评分</button>
                   </div>
                 ) : activePage === "market" ? (
                   <div className="module-tabs market-tabs" aria-label="行情内容切换">

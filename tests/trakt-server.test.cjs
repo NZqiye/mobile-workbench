@@ -107,8 +107,8 @@ async function readAllResources(h, syncId) {
 test("Trakt endpoints enforce signed primary sessions and same-origin writes before storage or fetch", async () => {
   const h = harness();
   const testSession = h.context.createSession("test-workbench");
-  for (const endpoint of ["Status", "Connect", "Disconnect", "Sync"]) {
-    const method = h.context[`trakt${endpoint}`];
+  for (const endpoint of ["Status", "Connect", "Disconnect", "Sync", "Watchlist"]) {
+    const method = h.context[endpoint === "Watchlist" ? "traktWatchlistAdd" : `trakt${endpoint}`];
     const body = endpoint === "Status" ? undefined : { step: "start" };
     assert.equal((await method(h.request(endpoint.toLowerCase(), body, { unsigned: true }))).status, 401);
     assert.equal((await method(h.request(endpoint.toLowerCase(), body, { owner: "test-workbench", session: testSession }))).status, 403);
@@ -128,6 +128,47 @@ test("missing or insecure callback configuration returns a safe status without o
     assert.equal((await h.context.traktConnect(h.request("connect", {}))).status, 503);
     assert.equal(h.queries.length, 0);
   }
+});
+
+test("status keeps the last completed time when a scoped watermark is absent", async () => {
+  const h = harness();
+  await h.connected({ lastSyncedAt: "2026-12-05T16:20:00.000Z", syncWatermarks: {} });
+  const response = await h.context.traktStatus(h.request("status"));
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).lastSyncedAt, "2026-12-05T16:20:00.000Z");
+});
+
+test("connected accounts can add searched movies and shows to the Trakt watchlist", async () => {
+  const h = harness({ fetch: async () => result({ added: { movies: 1, shows: 0 }, existing: { movies: 0, shows: 1 } }, 201) });
+  await h.connected();
+
+  const added = await h.context.traktWatchlistAdd(h.request("watchlist", { mediaId: 550, mediaType: "movie" }));
+  assert.equal(added.status, 200);
+  assert.deepEqual(await added.json(), { ok: true, added: 1, existing: 0, alreadyAdded: false });
+  assert.equal(h.calls.at(-1).url, "https://api.trakt.tv/sync/watchlist");
+  assert.equal(h.calls.at(-1).options.method, "POST");
+  assert.deepEqual(JSON.parse(h.calls.at(-1).options.body), { movies: [{ ids: { tmdb: 550 } }] });
+
+  const existing = await h.context.traktWatchlistAdd(h.request("watchlist", { mediaId: 1396, mediaType: "tv" }));
+  assert.deepEqual(await existing.json(), { ok: true, added: 0, existing: 1, alreadyAdded: true });
+  assert.deepEqual(JSON.parse(h.calls.at(-1).options.body), { shows: [{ ids: { tmdb: 1396 } }] });
+});
+
+test("Trakt watchlist writes reject invalid input, missing connections and unmatched items", async () => {
+  const h = harness();
+  const invalid = await h.context.traktWatchlistAdd(h.request("watchlist", { mediaId: 0, mediaType: "movie" }));
+  assert.equal(invalid.status, 400);
+  assert.equal((await invalid.json()).code, "invalid_request");
+
+  const disconnected = await h.context.traktWatchlistAdd(h.request("watchlist", { mediaId: 550, mediaType: "movie" }));
+  assert.equal(disconnected.status, 409);
+  assert.equal((await disconnected.json()).code, "not_connected");
+
+  await h.connected();
+  h.state.fetch = async () => result({ added: {}, existing: {}, not_found: { movies: 1 } }, 201);
+  const missing = await h.context.traktWatchlistAdd(h.request("watchlist", { mediaId: 550, mediaType: "movie" }));
+  assert.equal(missing.status, 422);
+  assert.equal((await missing.json()).code, "not_found");
 });
 
 test("PKCE stores its verifier encrypted and returns only the official authorization URL", async () => {
@@ -860,8 +901,8 @@ test("encrypted credential corruption or database exceptions never expose server
   assert.equal((await response.text()).includes("do-not-leak"), false);
 });
 
-test("only explicit server routes expose the five handlers using the Node runtime", () => {
-  for (const [route, method, handler] of [["status", "GET", "Status"], ["connect", "POST", "Connect"], ["callback", "GET", "Callback"], ["disconnect", "POST", "Disconnect"], ["sync", "POST", "Sync"]]) {
+test("only explicit server routes expose the six handlers using the Node runtime", () => {
+  for (const [route, method, handler] of [["status", "GET", "Status"], ["connect", "POST", "Connect"], ["callback", "GET", "Callback"], ["disconnect", "POST", "Disconnect"], ["sync", "POST", "Sync"], ["watchlist", "POST", "WatchlistAdd"]]) {
     const code = fs.readFileSync(path.join(root, `app/api/trakt/${route}/route.js`), "utf8");
     assert.match(code, /export const runtime = "nodejs"/);
     assert.ok(code.includes(`export async function ${method}(request)`));
