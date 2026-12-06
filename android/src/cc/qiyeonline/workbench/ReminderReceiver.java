@@ -5,5 +5,9 @@ import android.content.Context;
 import android.content.Intent;
 
 public final class ReminderReceiver extends BroadcastReceiver {
-    @Override public void onReceive(Context context, Intent intent) { NativeReminders.refresh(context); WorkbenchWidgets.updateAll(context); }
+    @Override public void onReceive(Context context, Intent intent) {
+        if (FundProfitNotifications.ACTION_ALARM.equals(intent.getAction())) FundProfitNotifications.onAlarm(context);
+        else { NativeReminders.refresh(context); FundProfitNotifications.schedule(context); }
+        WorkbenchWidgets.updateAll(context);
+    }
 }

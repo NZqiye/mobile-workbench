@@ -19,7 +19,7 @@ fs.copyFileSync(path.join(root, 'public', 'icons', 'icon-512.png'), path.join(re
 fs.cpSync(path.join(root, 'android', 'res'), path.join(build, 'res'), { recursive: true });
 fs.copyFileSync(path.join(root, 'android', 'AndroidManifest.xml'), path.join(build, 'AndroidManifest.xml'));
 fs.copyFileSync(path.join(root, 'android', 'src', 'cc', 'qiyeonline', 'workbench', 'MainActivity.java'), path.join(build, 'MainActivity.java'));
-const sources = ['MainActivity.java', 'BundledAssets.java', 'BundledAssetPolicy.java', 'AppUpdater.java', 'UpdateFileProvider.java', 'FoodPhotoProvider.java', 'WorkbenchWidgets.java', 'WidgetWatchService.java', 'WidgetAssetConfigActivity.java', 'WidgetAnniversaryConfigActivity.java', 'WidgetPolicy.java', 'WidgetImages.java', 'UpdateSecurity.java', 'NativeReminders.java', 'ReminderReceiver.java', 'ReminderPolicy.java'];
+const sources = ['MainActivity.java', 'BundledAssets.java', 'BundledAssetPolicy.java', 'AppUpdater.java', 'UpdateFileProvider.java', 'FoodPhotoProvider.java', 'WorkbenchWidgets.java', 'WidgetWatchService.java', 'WidgetAssetConfigActivity.java', 'WidgetAnniversaryConfigActivity.java', 'WidgetPolicy.java', 'WidgetImages.java', 'UpdateSecurity.java', 'NativeReminders.java', 'ReminderReceiver.java', 'ReminderPolicy.java', 'FundProfitPolicy.java', 'FundProfitNotifications.java', 'FundProfitJobService.java'];
 for (const name of sources.slice(1)) fs.copyFileSync(path.join(root, 'android', 'src', 'cc', 'qiyeonline', 'workbench', name), path.join(build, name));
 const windows = process.platform === 'win32';
 const javaTool = name => process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 'bin', name + (windows ? '.exe' : '')) : name;
@@ -60,7 +60,7 @@ fs.copyFileSync(builtApk, apk);
 const checksum = crypto.createHash('sha256').update(fs.readFileSync(apk)).digest('hex');
 fs.writeFileSync(path.join(output, 'SHA256SUMS.txt'), `${checksum}  ${path.basename(apk)}\n`);
 const versionCode = Number(fs.readFileSync(path.join(root, 'android', 'AndroidManifest.xml'), 'utf8').match(/android:versionCode="(\d+)"/)[1]);
-const updateManifest = JSON.stringify({ version, versionCode, url: `https://github.com/NZqiye/mobile-workbench/releases/download/android-v${version}/${path.basename(apk)}`, sha256: checksum, notes: '新增每日习惯未打卡提醒，习惯完成后当天自动取消；非待办提醒收敛到未来90天，追剧、纪念日和订阅不再无限堆积。Trakt 改为每页读取100条，并在读取期间有更新时自动重新同步一次，修复记录发生变化后无法完成同步的问题。可直接覆盖安装，保留原有记录。' }, null, 2) + '\n';
+const updateManifest = JSON.stringify({ version, versionCode, url: `https://github.com/NZqiye/mobile-workbench/releases/download/android-v${version}/${path.basename(apk)}`, sha256: checksum, notes: '新增每天 14:40 基金盈亏通知。交易日显示盘中估算，周末显示休市；只使用当天有效估值，缺数据或网络失败不会把旧收益当作今天。点击通知可直达基金页。可直接覆盖安装，保留原有记录。' }, null, 2) + '\n';
 fs.writeFileSync(path.join(output, 'app-update.json'), updateManifest);
 fs.writeFileSync(path.join(root, 'public', 'app-update.json'), updateManifest);
 console.log(`APK: ${apk}\nSHA-256: ${checksum}`);

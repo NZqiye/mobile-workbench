@@ -38,7 +38,7 @@
     }).then(data => data.notifications);
   };
   window.QiyeNative = {
-    version: '1.1.27',
+    version: '1.1.28',
     updateStatus: '',
     checkUpdates() {
       if (!port) return false;
@@ -69,6 +69,7 @@
     enableNotifications: () => request('notification-enable'),
     disableNotifications: () => request('notification-disable'),
     syncReminders: (tasks, owner = 'personal-workbench') => request('notification-sync', { tasks, owner }),
+    syncFundProfit: (snapshot, owner = 'personal-workbench') => request('fund-profit-sync', { snapshot, owner }),
     configureNotifications: settings => request('notification-configure', { settings }),
     syncWidgets: snapshot => { if (!port) return false; port.postMessage(JSON.stringify({ action: 'widgets-sync', snapshot })); return true; },
     testNotification: () => request('notification-test'),

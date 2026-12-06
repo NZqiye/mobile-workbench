@@ -8,6 +8,9 @@ function normalizeCode(code) {
 }
 
 function mapFund(data) {
+  const estimateAvailable = [data.GSZ, data.GSZZL].every((value) =>
+    ["number", "string"].includes(typeof value) && String(value).trim() !== "" && Number.isFinite(Number(value)))
+    && Number(data.GSZ) > 0;
   return {
     code: data.FCODE,
     name: data.SHORTNAME,
@@ -16,6 +19,7 @@ function mapFund(data) {
     estimate: Number(data.GSZ || data.NAV),
     estimateRate: Number(data.GSZZL || 0),
     estimateTime: data.GZTIME,
+    estimateAvailable,
     source: "天天基金",
   };
 }
@@ -27,6 +31,7 @@ async function fetchFunds(codes) {
       "User-Agent": "Mozilla/5.0",
     },
     cache: "no-store",
+    signal: AbortSignal.timeout(10000),
   });
   if (!response.ok) throw new Error("基金估值读取失败");
   const data = await response.json();
@@ -34,10 +39,13 @@ async function fetchFunds(codes) {
 }
 
 export async function GET(request) {
-  const codes = (request.nextUrl.searchParams.get("codes") || defaultCodes)
+  const codes = [...new Set((request.nextUrl.searchParams.get("codes") ?? defaultCodes)
     .split(",")
     .map(normalizeCode)
-    .filter(Boolean);
+    .filter(Boolean))];
+  if (!codes.length || codes.length > 100) {
+    return NextResponse.json({ quotes: [], errors: [codes.length ? "每次最多查询 100 只基金" : "请提供有效的六位基金代码"] }, { status: 400 });
+  }
 
   try {
     const quotes = await fetchFunds(codes);
@@ -45,6 +53,7 @@ export async function GET(request) {
     const errors = codes.filter((code) => !returnedCodes.has(code)).map((code) => `${code} 没有可用估值`);
     return NextResponse.json({ quotes, errors });
   } catch (error) {
-    return NextResponse.json({ quotes: [], errors: [error.message || "基金读取失败"] }, { status: 200 });
+    const timeout = ["TimeoutError", "AbortError"].includes(error?.name);
+    return NextResponse.json({ quotes: [], errors: [timeout ? "基金估值读取超时，请稍后重试" : "基金估值暂时不可用，请稍后重试"] }, { status: 502 });
   }
 }

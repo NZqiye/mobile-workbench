@@ -43,14 +43,14 @@ final class NativeReminders {
     static void configure(Context context, JSONObject settings) {
         SharedPreferences.Editor edit = prefs(context).edit();
         for (String kind : KINDS) edit.remove("category:" + kind);
-        edit.apply(); refresh(context);
+        edit.apply(); refresh(context); FundProfitNotifications.schedule(context);
     }
     static boolean exact(Context context) { return Build.VERSION.SDK_INT < 31 || context.getSystemService(AlarmManager.class).canScheduleExactAlarms(); }
     static boolean enabled(Context context) { return prefs(context).getBoolean("enabled", false); }
     static void enable(Context context, boolean value) {
         prefs(context).edit().putBoolean("enabled", value).apply();
         if (!value) manager(context).cancelAll();
-        refresh(context);
+        refresh(context); FundProfitNotifications.schedule(context);
     }
     private static JSONArray tasks(Context context) {
         try { return new JSONArray(prefs(context).getString("tasks", "[]")); }
@@ -146,6 +146,6 @@ final class NativeReminders {
             JSONObject task = tasks.getJSONObject(i); String kind = task.optString("kind", "tasks");
             if (allowed(context, kind) && ReminderPolicy.pending(task.getLong("at"), delivered.optLong(task.getString("id")), now)) { pending++; counts.put(kind, counts.optInt(kind) + 1); next = Math.min(next, task.getLong("at")); }
         }
-        return new JSONObject().put("enabled", enabled(context)).put("permitted", permitted).put("exact", exact(context)).put("pending", pending).put("categories", categories).put("counts", counts).put("channels", channels).put("nextAt", next == Long.MAX_VALUE ? 0 : next).put("lastSynced", prefs(context).getLong("lastSynced", 0)).put("error", prefs(context).getString("error", ""));
+        return new JSONObject().put("enabled", enabled(context)).put("permitted", permitted).put("exact", exact(context)).put("pending", pending).put("categories", categories).put("counts", counts).put("channels", channels).put("nextAt", next == Long.MAX_VALUE ? 0 : next).put("lastSynced", prefs(context).getLong("lastSynced", 0)).put("error", prefs(context).getString("error", "")).put("fundProfit", FundProfitNotifications.state(context));
     }
 }

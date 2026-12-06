@@ -236,6 +236,7 @@ public final class MainActivity extends Activity {
                                     break;
                                 case "notification-state": replyNotifications(data.optString("id")); break;
                                 case "notification-sync": NativeReminders.sync(MainActivity.this, data.getJSONArray("tasks"), data.optString("owner", "personal-workbench")); replyNotifications(data.optString("id")); break;
+                                case "fund-profit-sync": FundProfitNotifications.sync(MainActivity.this, data.getJSONObject("snapshot"), data.optString("owner", "personal-workbench")); replyNotifications(data.optString("id")); break;
                                 case "notification-configure": NativeReminders.configure(MainActivity.this, data.getJSONObject("settings")); replyNotifications(data.optString("id")); break;
                                 case "widgets-sync": WorkbenchWidgets.sync(MainActivity.this, data.getJSONObject("snapshot")); break;
                                 case "notification-enable":
@@ -266,7 +267,7 @@ public final class MainActivity extends Activity {
                             }
                         } catch (Exception error) {
                             if (data != null && data.optString("action").equals("widgets-sync")) toast("桌面小部件更新失败，请重新打开 App");
-                            else if (data != null && data.optString("action").startsWith("notification-")) replyNative(data.optString("id"), error.getMessage() == null ? "提醒连接失败，请重试" : error.getMessage(), "Error");
+                            else if (data != null && (data.optString("action").startsWith("notification-") || data.optString("action").equals("fund-profit-sync"))) replyNative(data.optString("id"), error.getMessage() == null ? "提醒连接失败，请重试" : error.getMessage(), "Error");
                             else { replyNative(audioId, "手机录音连接失败，请重试", "Error"); finishNativeAudio(true); }
                         }
                     }
@@ -296,7 +297,7 @@ public final class MainActivity extends Activity {
 
     private void openPageFromWidget() {
         String page = getIntent().getStringExtra("widgetPage");
-        if ((!"plans".equals(page) && !"diet".equals(page) && !"consultations".equals(page) && !"assets".equals(page) && !"anniversaries".equals(page) && !"subscriptions".equals(page) && !"habits".equals(page)) || web == null || !trusted(Uri.parse(web.getUrl()))) return;
+        if ((!"plans".equals(page) && !"diet".equals(page) && !"consultations".equals(page) && !"assets".equals(page) && !"anniversaries".equals(page) && !"subscriptions".equals(page) && !"habits".equals(page) && !"funds".equals(page)) || web == null || !trusted(Uri.parse(web.getUrl()))) return;
         web.evaluateJavascript("window.__qiyeOpenWidget ? window.__qiyeOpenWidget(" + JSONObject.quote(page) + ") : (window.__qiyeWidgetPending = " + JSONObject.quote(page) + ")", null);
         getIntent().removeExtra("widgetPage");
     }
@@ -505,6 +506,7 @@ public final class MainActivity extends Activity {
         if (readerFullscreen) setReaderFullscreen(true);
         if (web != null) web.onResume();
         NativeReminders.refresh(this);
+        FundProfitNotifications.schedule(this);
         if (web != null && trusted(Uri.parse(web.getUrl()))) {
             try { web.evaluateJavascript("window.dispatchEvent(new CustomEvent('qiye-notification-state', {detail:" + NativeReminders.state(this).toString() + "}))", null); }
             catch (Exception ignored) { }

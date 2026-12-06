@@ -23,6 +23,7 @@ import { bundledAssetUrl } from "../lib/bundled-assets";
 import NativeNotificationPanel from "./components/native-notification-panel";
 import { decodeSyncPayload, encodeSyncPayload, watchSyncEncoding } from "../lib/watch-sync-codec";
 import { nativeReminderTasks, nativeReminderSchedule, nativeSupportsHabitReminders } from "../lib/native-reminders";
+import { fundNotificationSnapshot } from "../lib/fund-notification-snapshot";
 import { widgetSnapshot } from "../lib/native-widgets";
 import { activeAccountId, activeAccountStorageKey, accountStorageKey, selectAccountStorage } from "../lib/account-storage";
 import { parseEpisodeList, watchEntriesForDate } from "../lib/watch-schedule";
@@ -6405,6 +6406,7 @@ export default function Workbench() {
   const [tmdbRecommendationStatus, setTmdbRecommendationStatus] = useState("正在准备电影和电视剧片单");
   const [consultationView, setConsultationView] = useState("today");
   const [marketView, setMarketView] = useState("stocks");
+  const [fundSnapshotRevision, setFundSnapshotRevision] = useState(0);
   const [assetSection, setAssetSection] = useState("assets");
   const [assetView, setAssetView] = useState("服役中");
   const [petSupplies, setPetSupplies] = useState(defaultPetSupplies);
@@ -6619,6 +6621,7 @@ export default function Workbench() {
         localStorage.removeItem(key("fundCodes"));
       }
       localStorage.removeItem(key("fundCache"));
+      setFundSnapshotRevision(value => value + 1);
     }
     if (Array.isArray(cloud.indexTrackerItems)) {
       writeStorage("indexTrackerItems", normalizeIndexTrackerItems(cloud.indexTrackerItems));
@@ -6871,6 +6874,18 @@ export default function Workbench() {
   }, [androidApp, storageLoaded, nativeConnection, plans, visibleConsultations, anniversaries, subscriptionRecords, habits, done, accountState, session, widgetDate]);
 
   useEffect(() => {
+    if (!storageLoaded || accountState === "checking" || !androidApp || !window.QiyeNative?.syncFundProfit) return;
+    let current = true;
+    const snapshot = fundNotificationSnapshot(readStorage("fundPortfolio", []));
+    window.QiyeNative.syncFundProfit(snapshot, session?.user.id || activeAccountId()).then(state => {
+      if (current) window.dispatchEvent(new CustomEvent("qiye-notification-state", { detail: state }));
+    }).catch(error => {
+      if (current) window.dispatchEvent(new CustomEvent("qiye-notification-error", { detail: error.message }));
+    });
+    return () => { current = false; };
+  }, [androidApp, storageLoaded, nativeConnection, accountState, session, fundSnapshotRevision]);
+
+  useEffect(() => {
     if (!storageLoaded || accountState === "checking" || !androidApp || !window.QiyeNative?.syncWidgets) return;
     window.QiyeNative.syncWidgets({ ...widgetSnapshot(plans, dietRecords, waterTarget, widgetDate, visibleConsultations, assetItems, assetIconImageMap, anniversaries), owner: session?.user.id || activeAccountId() });
   }, [androidApp, storageLoaded, nativeConnection, plans, dietRecords, waterTarget, widgetDate, visibleConsultations, assetItems, anniversaries, accountState, session]);
@@ -6878,8 +6893,9 @@ export default function Workbench() {
   useEffect(() => {
     if (!androidApp || !storageLoaded) return;
     const open = (page) => {
-      if (!["plans", "diet", "consultations", "assets", "anniversaries", "subscriptions", "habits"].includes(page)) return;
-      switchPage(page === "anniversaries" || page === "habits" ? "plans" : page === "subscriptions" ? "assets" : page);
+      if (!["plans", "diet", "consultations", "assets", "anniversaries", "subscriptions", "habits", "funds"].includes(page)) return;
+      if (page === "funds") { setMarketView("funds"); switchPage("market"); }
+      else switchPage(page === "anniversaries" || page === "habits" ? "plans" : page === "subscriptions" ? "assets" : page);
       if (page === "anniversaries") setArrangementView("anniversaries");
       else if (page === "subscriptions") setAssetSection("subscriptions");
       else if (page === "plans") setArrangementView("tasks");
@@ -7360,6 +7376,7 @@ export default function Workbench() {
         writeStorage('fundCodes', codes);
         persist('fundCodes', codes);
         localStorage.removeItem(key('fundCache'));
+        setFundSnapshotRevision(current => current + 1);
       }
       if (name === 'indexTrackerItems') localStorage.removeItem(key('indexTrackerCache'));
     }
@@ -8410,6 +8427,7 @@ export default function Workbench() {
     setSession(null);
     setSyncStatus("正在切换独立工作台…");
     if (window.QiyeNative?.syncReminders) await window.QiyeNative.syncReminders([], id).catch(() => {});
+    if (window.QiyeNative?.syncFundProfit) await window.QiyeNative.syncFundProfit({ funds: [], updatedAt: Date.now() }, id).catch(() => {});
     window.QiyeNative?.syncWidgets?.({ ...widgetSnapshot([], [], defaultWaterTarget, todayKey()), owner: id });
     window.location.reload();
     return true;
@@ -8708,7 +8726,7 @@ export default function Workbench() {
           )}
 
           {activePage === "market" && (
-            marketView === "indexes" ? <IndexTrackerBoard onItemsChange={syncIndexItemsToCloud} /> : marketView === "funds" ? <FundBoard onPortfolioChange={syncFundPortfolioToCloud} /> : <MarketBoard onAssetsChange={syncAssetsToCloud} />
+            marketView === "indexes" ? <IndexTrackerBoard onItemsChange={syncIndexItemsToCloud} /> : marketView === "funds" ? <FundBoard onPortfolioChange={(next) => { syncFundPortfolioToCloud(next); setFundSnapshotRevision(value => value + 1); }} /> : <MarketBoard onAssetsChange={syncAssetsToCloud} />
           )}
 
           {activePage === "diet" && (
