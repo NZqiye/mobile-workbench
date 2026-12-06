@@ -263,6 +263,19 @@ test("database failures report only the stage, safe code and status", async () =
   assert.equal(JSON.stringify(h.warnings).includes("private-"), false);
 });
 
+test("credential updates use a short revision instead of the encrypted note in the query", async () => {
+  const h = harness();
+  const row = await h.connected();
+  assert.match(row.meta, /^[a-f0-9]{32}$/);
+  const before = h.queries.length;
+  const replaced = await h.context.replaceCredential(h.config(), row, { ...row.document, phase: "disconnected" });
+  assert.notEqual(replaced.meta, row.meta);
+  assert.match(replaced.meta, /^[a-f0-9]{32}$/);
+  const update = h.queries.slice(before).find(query => query.operation === "update");
+  assert.ok(update.filters.some(([name, value]) => name === "meta" && value === row.meta));
+  assert.equal(update.filters.some(([name]) => name === "note"), false);
+});
+
 test("blocked token exchange preserves a safe callback and polling error without retrying", async () => {
   const h = harness({ fetch: async () => new Response("<html>private-response private-access official-code</html>", {
     status: 403, headers: { "Content-Type": "text/html", "cf-mitigated": "challenge" },
@@ -345,7 +358,7 @@ test("concurrent callbacks have a single CAS claimant and disconnect prevents a 
   assert.equal(h.calls.some(call => call.url === "https://auth.trakt.tv/oauth/revoke"), true);
   for (const query of h.queries.filter(value => value.operation === "update")) {
     assert.equal(query.filters.some(([name]) => name === "id"), true);
-    assert.equal(query.filters.some(([name]) => name === "note"), true);
+    assert.equal(query.filters.some(([name]) => name === "meta"), true);
   }
 });
 
