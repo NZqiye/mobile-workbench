@@ -16,8 +16,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 final class NativeReminders {
-    private static final String[] KINDS = { "tasks", "watch", "anniversaries", "subscriptions" };
-    private static final String[] TITLES = { "任务到时间了", "追剧更新", "纪念日提醒", "订阅与话费提醒" };
+    private static final String[] KINDS = { "tasks", "habits", "watch", "anniversaries", "subscriptions" };
+    private static final String[] TITLES = { "任务到时间了", "习惯打卡提醒", "追剧更新", "纪念日提醒", "订阅与话费提醒" };
     private static int index(String kind) { for (int i = 0; i < KINDS.length; i++) if (KINDS[i].equals(kind)) return i; return 0; }
     private static String channelId(String kind) { return "tasks".equals(kind) ? "task-reminders" : kind + "-reminders"; }
     private static SharedPreferences prefs(Context context) { return context.getSharedPreferences("native-reminders", Context.MODE_PRIVATE); }

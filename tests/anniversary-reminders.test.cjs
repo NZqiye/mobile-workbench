@@ -104,7 +104,7 @@ test('lunar birthdays use actual Chinese calendar dates, including the lunar yea
   assert.equal(beijingDateKey(Date.parse('2026-11-25T16:01Z')), '2026-11-26');
 });
 
-test('all four reminder types have stable IDs, Beijing times and no private notes', async () => {
+test('all five reminder types have stable IDs, Beijing times and no private notes', async () => {
   const { nativeReminderSchedule } = await import('../lib/native-reminders.js');
   const now = Date.parse('2026-11-26T00:00:00+08:00');
   const source = {
@@ -117,9 +117,11 @@ test('all four reminder types have stable IDs, Beijing times and no private note
     ],
     anniversaries: [{ id: 'birthday', title: '生日', date: '2000-11-27', type: 'birthday', note: 'private' }, { id: 'holiday', title: '已归档节日', date: '2026-12-01', type: 'countdown', archived: true }],
     subscriptionRecords: [{ id: 'sub', title: '订阅', endDate: '2026-11-29', purchaseType: '订阅会员' }, { id: 'permanent', title: '永久', endDate: '2026-11-29', purchaseType: '永久会员' }],
+    habits: [{ id: 'sleep', title: '早睡' }, { id: 'sport', title: '运动' }, { id: 'review', title: '复盘' }],
+    done: { review: true },
   };
   const schedule = nativeReminderSchedule(source, now);
-  assert.deepEqual([...new Set(schedule.map(item => item.kind))].sort(), ['anniversaries', 'subscriptions', 'tasks', 'watch']);
+  assert.deepEqual([...new Set(schedule.map(item => item.kind))].sort(), ['anniversaries', 'habits', 'subscriptions', 'tasks', 'watch']);
   const show = schedule.find(item => item.id.startsWith('watch:show:'));
   assert.equal(show.at, Date.parse('2026-11-27T21:30:00+08:00'));
   assert.match(show.title, /第2季 第1、2、3、4、5、6集/);
@@ -128,10 +130,40 @@ test('all four reminder types have stable IDs, Beijing times and no private note
   assert.equal(schedule.find(item => item.id === 'anniversary:birthday:2026-11-27:1').at, Date.parse('2026-11-26T09:00:00+08:00'));
   assert.equal(schedule.some(item => item.id.startsWith('anniversary:holiday:')), false);
   assert.equal(schedule.find(item => item.id === 'subscription:sub:2026-11-29:3').at, Date.parse('2026-11-26T09:00:00+08:00'));
+  assert.equal(schedule.find(item => item.id === 'habits:2026-11-26').at, Date.parse('2026-11-26T21:00:00+08:00'));
+  assert.match(schedule.find(item => item.id === 'habits:2026-11-26').title, /2 项.*早睡、运动/);
+  assert.doesNotMatch(schedule.find(item => item.id === 'habits:2026-11-26').title, /复盘/);
+  assert.equal(schedule.filter(item => item.kind === 'habits').length, 30);
   assert.equal(JSON.stringify(schedule).includes('private'), false);
   assert.equal(JSON.stringify(schedule).includes('不提醒'), false);
   assert.deepEqual(nativeReminderSchedule({}, now), []);
   assert.equal(schedule.some(item => item.id === 'done'), false);
+});
+
+test('completed habits omit today while future daily reminders remain available', async () => {
+  const { nativeReminderSchedule } = await import('../lib/native-reminders.js');
+  const now = Date.parse('2026-11-26T10:00:00+08:00');
+  const source = {
+    habits: [{ id: 'sleep', title: '早睡' }, { id: 'sport', title: '运动' }],
+    done: { sleep: true, sport: true },
+  };
+  const schedule = nativeReminderSchedule(source, now);
+  assert.equal(schedule.some(item => item.id === 'habits:2026-11-26'), false);
+  assert.equal(schedule.find(item => item.id === 'habits:2026-11-27').at, Date.parse('2026-11-27T21:00:00+08:00'));
+  assert.match(schedule.find(item => item.id === 'habits:2026-11-27').title, /早睡、运动/);
+});
+
+test('non-task reminders stay within 90 days while explicit task reminders are retained', async () => {
+  const { nativeReminderSchedule } = await import('../lib/native-reminders.js');
+  const now = Date.parse('2026-11-26T10:00:00+08:00');
+  const schedule = nativeReminderSchedule({
+    plans: [{ id: 'far-task', title: '远期任务', reminderAt: '2027-06-01T09:00' }],
+    anniversaries: [{ id: 'far-anniversary', title: '远期日子', type: 'countdown', date: '2027-06-02' }],
+    subscriptionRecords: [{ id: 'far-sub', title: '远期订阅', endDate: '2027-06-03', purchaseType: '订阅会员' }],
+  }, now);
+  assert.equal(schedule.some(item => item.id === 'far-task'), true);
+  assert.equal(schedule.some(item => item.id.startsWith('anniversary:far-anniversary:')), false);
+  assert.equal(schedule.some(item => item.id.startsWith('subscription:far-sub:')), false);
 });
 
 test('reminders omit records over a day late and calculate phone recharge estimates', async () => {

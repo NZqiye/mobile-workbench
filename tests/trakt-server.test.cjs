@@ -209,7 +209,7 @@ test("Trakt API, OAuth exchange and revocation identify the actual application",
   await h.context.upstream(h.config(), "/oauth/token", { oauth: true, body: { grant_type: "authorization_code", code: "official-code" } });
   await h.context.revokeToken(h.config(), "private-access");
   assert.deepEqual(h.calls.map(call => call.url), ["https://api.trakt.tv/users/settings", "https://auth.trakt.tv/oauth/token", "https://auth.trakt.tv/oauth/revoke"]);
-  for (const call of h.calls) assert.equal(call.options.headers["User-Agent"], "QiyeOnline/1.1.26 (+https://qiyeonline.cc.cd)");
+  for (const call of h.calls) assert.equal(call.options.headers["User-Agent"], "QiyeOnline/1.1.27 (+https://qiyeonline.cc.cd)");
   assert.equal(h.warnings.length, 0);
 });
 
@@ -514,7 +514,7 @@ test("sync reads authoritative pagination, preserves backfilled old history and 
   assert.equal(page.itemCount, 41);
   assert.equal(page.payload.raw[0].watched_at, "2001-01-02T00:00:00Z");
   const url = new URL(h.calls.find(call => call.url.includes("/sync/history")).url);
-  assert.equal(url.searchParams.get("limit"), "20");
+  assert.equal(url.searchParams.get("limit"), "100");
   assert.equal(url.searchParams.has("start_at"), false);
   assert.equal((await h.read()).document.lastSyncedAt, "");
   assert.equal((await h.context.traktSync(h.request("sync", { step: "complete", syncId: start.syncId }))).status, 409);
@@ -557,7 +557,7 @@ test("all four rating resources use fixed read-only paths and require valid pagi
     const response = await h.context.traktSync(h.request("sync", { step: "page", syncId, resource, page: 1 }));
     assert.equal(response.status, 200);
     assert.equal((await response.json()).pageCount, 1);
-    assert.equal(h.calls.at(-1).url, `https://api.trakt.tv/sync/ratings/${resource}?page=1&limit=20`);
+    assert.equal(h.calls.at(-1).url, `https://api.trakt.tv/sync/ratings/${resource}?page=1&limit=100`);
   }
   for (const invalid of [{ resource: "../users/settings", page: 1 }, { resource: "movies", page: 0 }, { resource: "movies", page: 1.5 }]) {
     assert.equal((await h.context.traktSync(h.request("sync", { step: "page", syncId, ...invalid }))).status, 400);

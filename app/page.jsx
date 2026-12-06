@@ -6844,14 +6844,16 @@ export default function Workbench() {
   useEffect(() => {
     if (!storageLoaded || accountState === "checking" || !androidApp || !window.QiyeNative?.syncReminders) return;
     let current = true;
-    const reminders = window.QiyeNative.configureNotifications ? nativeReminderSchedule({ plans, consultations: visibleConsultations, anniversaries, subscriptionRecords }) : nativeReminderTasks(plans);
+    const reminders = window.QiyeNative.configureNotifications
+      ? nativeReminderSchedule({ plans, consultations: visibleConsultations, anniversaries, subscriptionRecords, habits, done })
+      : nativeReminderTasks(plans);
     window.QiyeNative.syncReminders(reminders, session?.user.id || activeAccountId()).then(state => {
       if (current) window.dispatchEvent(new CustomEvent("qiye-notification-state", { detail: state }));
     }).catch(error => {
       if (current) window.dispatchEvent(new CustomEvent("qiye-notification-error", { detail: error.message }));
     });
     return () => { current = false; };
-  }, [androidApp, storageLoaded, nativeConnection, plans, visibleConsultations, anniversaries, subscriptionRecords, accountState, session, widgetDate]);
+  }, [androidApp, storageLoaded, nativeConnection, plans, visibleConsultations, anniversaries, subscriptionRecords, habits, done, accountState, session, widgetDate]);
 
   useEffect(() => {
     if (!storageLoaded || accountState === "checking" || !androidApp || !window.QiyeNative?.syncWidgets) return;
@@ -6861,11 +6863,12 @@ export default function Workbench() {
   useEffect(() => {
     if (!androidApp || !storageLoaded) return;
     const open = (page) => {
-      if (!["plans", "diet", "consultations", "assets", "anniversaries", "subscriptions"].includes(page)) return;
-      switchPage(page === "anniversaries" ? "plans" : page === "subscriptions" ? "assets" : page);
+      if (!["plans", "diet", "consultations", "assets", "anniversaries", "subscriptions", "habits"].includes(page)) return;
+      switchPage(page === "anniversaries" || page === "habits" ? "plans" : page === "subscriptions" ? "assets" : page);
       if (page === "anniversaries") setArrangementView("anniversaries");
       else if (page === "subscriptions") setAssetSection("subscriptions");
       else if (page === "plans") setArrangementView("tasks");
+      else if (page === "habits") setArrangementView("habits");
       else if (page === "diet") setDietView("water");
       else if (page === "consultations") setConsultationView("today");
       else { setAssetSection("assets"); setAssetView("服役中"); }

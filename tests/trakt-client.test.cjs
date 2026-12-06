@@ -123,6 +123,31 @@ test("a server stability rejection never reaches apply or source deletion", asyn
   assert.equal(calls.some(call => call.step === "complete"), false);
 });
 
+test("an in-flight Trakt change is retried once from a fresh stable snapshot", async () => {
+  const calls = [];
+  let starts = 0;
+  let changed = true;
+  let saved = 0;
+  const result = await harness().runTraktSync({
+    request: async body => {
+      calls.push(body);
+      if (body.step === "start") { starts++; return startReply; }
+      if (body.step === "page" && body.resource === "history" && changed) {
+        changed = false;
+        throw Object.assign(new Error("Trakt 记录在读取期间发生变化"), { code: "source_changed" });
+      }
+      if (body.step === "verify") return verification();
+      if (body.step === "complete") return { completed: true };
+      return emptyPage;
+    },
+    applyImport: async () => { saved++; return {}; },
+  });
+  assert.equal(starts, 2);
+  assert.equal(saved, 1);
+  assert.equal(result.imported, true);
+  assert.equal(calls.at(-1).step, "complete");
+});
+
 test("only a complete stable manifest for the same source account may reach apply", async () => {
   for (const change of [{ stable: false }, { complete: false }, { accountId: "trakt:another-account" }, { resources: {} }]) {
     await assert.rejects(harness().runTraktSync({ request: async body => {

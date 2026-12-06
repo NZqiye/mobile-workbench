@@ -60,7 +60,7 @@ fs.copyFileSync(builtApk, apk);
 const checksum = crypto.createHash('sha256').update(fs.readFileSync(apk)).digest('hex');
 fs.writeFileSync(path.join(output, 'SHA256SUMS.txt'), `${checksum}  ${path.basename(apk)}\n`);
 const versionCode = Number(fs.readFileSync(path.join(root, 'android', 'AndroidManifest.xml'), 'utf8').match(/android:versionCode="(\d+)"/)[1]);
-const updateManifest = JSON.stringify({ version, versionCode, url: `https://github.com/NZqiye/mobile-workbench/releases/download/android-v${version}/${path.basename(apk)}`, sha256: checksum, notes: '新增Trakt官方PKCE账号连接，导入观看历史与可选的个人评分，并将支持的评分和片单状态同步到TMDB。来源记录与手工内容分别保留，支持同步失败重试。优化栏目文案，移除阅读日历下方说明小字。可直接覆盖安装，保留原有记录。' }, null, 2) + '\n';
+const updateManifest = JSON.stringify({ version, versionCode, url: `https://github.com/NZqiye/mobile-workbench/releases/download/android-v${version}/${path.basename(apk)}`, sha256: checksum, notes: '新增每日习惯未打卡提醒，习惯完成后当天自动取消；非待办提醒收敛到未来90天，追剧、纪念日和订阅不再无限堆积。Trakt 改为每页读取100条，并在读取期间有更新时自动重新同步一次，修复记录发生变化后无法完成同步的问题。可直接覆盖安装，保留原有记录。' }, null, 2) + '\n';
 fs.writeFileSync(path.join(output, 'app-update.json'), updateManifest);
 fs.writeFileSync(path.join(root, 'public', 'app-update.json'), updateManifest);
 console.log(`APK: ${apk}\nSHA-256: ${checksum}`);
