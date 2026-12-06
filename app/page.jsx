@@ -7213,20 +7213,38 @@ export default function Workbench() {
     const automatic = options.automatic === true;
     const account = activeAccountId();
     const tracked = consultations.filter((item) => item.tmdbId && tmdbMediaType(item) !== "movie");
-    if (automatic && !tracked.length) return;
-    if (!tracked.length) {
+    const automaticTargets = tracked
+      .filter((item) => !["看过的剧", "暂停/弃剧", "已归档"].includes(item.status))
+      .sort((left, right) => Number(right.status === "正在看") - Number(left.status === "正在看")
+        || Number(right.updatedAt || 0) - Number(left.updatedAt || 0))
+      .slice(0, 24);
+    const targets = automatic ? automaticTargets : tracked;
+    if (!targets.length) {
+      if (automatic) return;
       setTmdbStatus("当前没有可刷新的 TMDB 剧集。");
       return;
     }
-    setTmdbStatus(`正在刷新 ${tracked.length} 部剧集更新...`);
+    setTmdbStatus(automatic
+      ? `正在刷新 ${targets.length} 部近期剧集更新...`
+      : `正在刷新 ${targets.length} 部剧集更新...`);
     try {
-      const settled = await Promise.allSettled(tracked.map(async (item) => {
-        const response = await fetch(`/api/tmdb/details?id=${encodeURIComponent(item.tmdbId)}&type=${encodeURIComponent(tmdbMediaType(item))}`);
-        const text = await response.text();
-        const data = text ? JSON.parse(text) : {};
-        if (!response.ok) throw new Error(data.error || `${item.title} 更新失败`);
-        return { key: consultationKey(item), item: data };
-      }));
+      const settled = [];
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < targets.length) {
+          const item = targets[cursor++];
+          try {
+            const response = await fetch(`/api/tmdb/details?id=${encodeURIComponent(item.tmdbId)}&type=${encodeURIComponent(tmdbMediaType(item))}`);
+            const text = await response.text();
+            const data = text ? JSON.parse(text) : {};
+            if (!response.ok) throw new Error(data.error || `${item.title} 更新失败`);
+            settled.push({ status: "fulfilled", value: { key: consultationKey(item), item: data } });
+          } catch (reason) {
+            settled.push({ status: "rejected", reason });
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(4, targets.length) }, worker));
       const freshByKey = new Map(settled
         .filter((result) => result.status === "fulfilled")
         .map((result) => [result.value.key, result.value.item]));
@@ -7239,7 +7257,7 @@ export default function Workbench() {
       const next = syncConsultationStatusFromWatchCheckins(refreshedItems, readStorage("watchCheckins", watchCheckins));
       setConsultations(next);
       persist("consultations", next);
-      setTmdbStatus(`剧集更新已刷新：${freshByKey.size}/${tracked.length} 部`);
+      setTmdbStatus(`剧集更新已刷新：${freshByKey.size}/${targets.length} 部`);
     } catch (error) {
       setTmdbStatus(`剧集更新刷新失败：${error.message || "请稍后重试"}`);
     }

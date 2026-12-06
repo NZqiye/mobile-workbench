@@ -181,6 +181,75 @@ test("TMDB detail refresh merges onto the latest local edits made while requests
   assert.equal(state.local.consultations.find(item => item.id === "show").title, "新片名");
 });
 
+test("automatic TMDB refresh caps a large library to recently active shows", async () => {
+  const shows = Array.from({ length: 40 }, (_, index) => ({
+    ...movie,
+    id: `show-${index}`,
+    tmdbId: 100 + index,
+    type: "电视剧",
+    tmdbMediaType: "tv",
+    status: index < 30 ? "正在看" : "看过的剧",
+    updatedAt: index,
+  }));
+  const { context, state } = createWatchPageHarness({ consultations: shows, watchCheckins: [] });
+  const urls = [];
+  context.fetch = async (url) => {
+    urls.push(url);
+    const id = Number(new URL(url, "http://localhost").searchParams.get("id"));
+    return { ok: true, text: async () => JSON.stringify({ tmdbId: id, title: `更新-${id}` }) };
+  };
+  context.setTmdbStatus = () => {};
+  context.session = null;
+  context.syncedCollections = ["consultations", "watchCheckins"];
+  vm.runInContext(["persist", "refreshTmdbTrackedItems"].map(functionSource).join("\n"), context);
+
+  await context.refreshTmdbTrackedItems({ automatic: true });
+
+  assert.equal(urls.length, 24, "An automatic startup refresh must not request the whole Trakt history");
+  assert.equal(state.localWrites.length, 1);
+});
+
+test("TMDB detail refresh limits concurrent requests while processing a large library", async () => {
+  const shows = Array.from({ length: 10 }, (_, index) => ({
+    ...movie,
+    id: `show-${index}`,
+    tmdbId: 200 + index,
+    type: "电视剧",
+    tmdbMediaType: "tv",
+    status: "正在看",
+  }));
+  const { context } = createWatchPageHarness({ consultations: shows, watchCheckins: [] });
+  const releases = [];
+  let active = 0;
+  let maximumActive = 0;
+  context.fetch = (url) => {
+    const id = Number(new URL(url, "http://localhost").searchParams.get("id"));
+    active++;
+    maximumActive = Math.max(maximumActive, active);
+    return new Promise((resolve) => {
+      releases.push(() => {
+        active--;
+        resolve({ ok: true, text: async () => JSON.stringify({ tmdbId: id }) });
+      });
+    });
+  };
+  context.setTmdbStatus = () => {};
+  context.session = null;
+  context.syncedCollections = ["consultations", "watchCheckins"];
+  vm.runInContext(["persist", "refreshTmdbTrackedItems"].map(functionSource).join("\n"), context);
+
+  const pending = context.refreshTmdbTrackedItems();
+  for (let wave = 0; wave < 10; wave++) {
+    await tick();
+    const ready = releases.splice(0);
+    ready.forEach((release) => release());
+    await tick();
+  }
+  await pending;
+
+  assert.equal(maximumActive, 4);
+});
+
 test("TMDB watchlist reads keep pending phone edits and respect local removals without remote mutation", async () => {
   const original = { ...movie, review: "原影评" };
   const { context, state } = createWatchPageHarness({ consultations: [original], watchCheckins: [], deletedTmdbWatchlist: [{ tmdbId: "99", mediaType: "movie" }] });
