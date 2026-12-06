@@ -105,7 +105,11 @@ test('lunar birthdays use actual Chinese calendar dates, including the lunar yea
 });
 
 test('all five reminder types have stable IDs, Beijing times and no private notes', async () => {
-  const { nativeReminderSchedule } = await import('../lib/native-reminders.js');
+  const { nativeReminderSchedule, nativeSupportsHabitReminders } = await import('../lib/native-reminders.js');
+  assert.equal(nativeSupportsHabitReminders('1.1.26'), false);
+  assert.equal(nativeSupportsHabitReminders('1.1.27'), true);
+  assert.equal(nativeSupportsHabitReminders('1.2.0'), true);
+  assert.equal(nativeSupportsHabitReminders('unknown'), false);
   const now = Date.parse('2026-11-26T00:00:00+08:00');
   const source = {
     plans: [{ id: 'task', title: '待办', reminderAt: '2026-11-27T08:00', note: 'private' }, { id: 'done', title: '完成', status: '已完成', reminderAt: '2026-11-27T08:00' }],

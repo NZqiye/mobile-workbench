@@ -20,7 +20,7 @@ import MobileNavigation from "./components/mobile-navigation";
 import BookShelf from "./components/book-shelf";
 import { bundledAssetUrl } from "../lib/bundled-assets";
 import NativeNotificationPanel from "./components/native-notification-panel";
-import { nativeReminderTasks, nativeReminderSchedule } from "../lib/native-reminders";
+import { nativeReminderTasks, nativeReminderSchedule, nativeSupportsHabitReminders } from "../lib/native-reminders";
 import { widgetSnapshot } from "../lib/native-widgets";
 import { activeAccountId, activeAccountStorageKey, accountStorageKey, selectAccountStorage } from "../lib/account-storage";
 import { parseEpisodeList, watchEntriesForDate } from "../lib/watch-schedule";
@@ -6845,7 +6845,8 @@ export default function Workbench() {
     if (!storageLoaded || accountState === "checking" || !androidApp || !window.QiyeNative?.syncReminders) return;
     let current = true;
     const reminders = window.QiyeNative.configureNotifications
-      ? nativeReminderSchedule({ plans, consultations: visibleConsultations, anniversaries, subscriptionRecords, habits, done })
+      ? nativeReminderSchedule({ plans, consultations: visibleConsultations, anniversaries, subscriptionRecords,
+        ...(nativeSupportsHabitReminders(window.QiyeNative.version) ? { habits, done } : {}) })
       : nativeReminderTasks(plans);
     window.QiyeNative.syncReminders(reminders, session?.user.id || activeAccountId()).then(state => {
       if (current) window.dispatchEvent(new CustomEvent("qiye-notification-state", { detail: state }));
