@@ -249,6 +249,20 @@ test("only token 403 produces the restricted diagnostic", async () => {
   }
 });
 
+test("database failures report only the stage, safe code and status", async () => {
+  const h = harness();
+  h.state.beforeQuery = async query => {
+    if (query.operation === "update") {
+      return Promise.reject({ code: "42501", status: 403, message: "private-access", details: "private-refresh" });
+    }
+  };
+  const authorization = await h.begin();
+  const response = await h.context.traktCallback(h.callback(authorization));
+  assert.equal(response.status, 503);
+  assert.equal(JSON.stringify(h.warnings.at(-1)), JSON.stringify([{ phase: "trakt_database", operation: "replace_connection", code: "42501", status: 403 }]));
+  assert.equal(JSON.stringify(h.warnings).includes("private-"), false);
+});
+
 test("blocked token exchange preserves a safe callback and polling error without retrying", async () => {
   const h = harness({ fetch: async () => new Response("<html>private-response private-access official-code</html>", {
     status: 403, headers: { "Content-Type": "text/html", "cf-mitigated": "challenge" },
