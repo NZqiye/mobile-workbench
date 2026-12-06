@@ -22,7 +22,7 @@ function createWatchPageHarness(initial = {}, options = {}) {
     accountId: "personal-workbench",
   };
   const context = vm.createContext({
-    ...fflate, Blob, Buffer, Date, Map, Set, AbortController, AbortSignal,
+    ...fflate, Blob, Buffer, Date, Map, Set, AbortController, AbortSignal, setTimeout,
     crypto: { randomUUID: () => "test-record" },
     currentSession: { current: { user: { id: "personal-workbench" } } },
     activeAccountId: () => state.accountId,

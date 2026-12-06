@@ -1223,9 +1223,12 @@ function migrateLegacyData() {
   }
 }
 
-async function loadCloudItems(session) {
+async function loadCloudItems(session, options = {}) {
   if (!session) return {};
-  const response = await fetch("/api/sync", { headers: { Accept: "application/json", "X-Workbench-Account": session.user.id } });
+  const response = await fetch("/api/sync", {
+    headers: { Accept: "application/json", "X-Workbench-Account": session.user.id },
+    cache: options.fresh ? "no-store" : "default",
+  });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(payload.error || "云同步读取失败");
   if (payload.userId && payload.userId !== session.user.id) throw new Error("账号已切换，请刷新页面");
@@ -8117,38 +8120,51 @@ export default function Workbench() {
     });
     assertAccount();
     const merged = { ...saved.items, summary: saved.summary };
-    const verified = await loadCloudItems(cloudSession);
-    assertAccount();
-    const titles = new Map((verified.consultations || []).map(item => [item.id, item]));
     const contains = (stored, expected) => expected && typeof expected === "object"
       ? Object.entries(expected).every(([name, value]) => contains(stored?.[name], value))
       : stored === expected;
-    const historyIds = new Map();
-    for (const record of verified.watchCheckins || []) {
-      for (const entry of record.traktHistory || []) {
-        const id = `${entry.sourceAccountId || "legacy"}:${entry.id}`;
-        if (!historyIds.has(id)) historyIds.set(id, []);
-        historyIds.get(id).push({ record, entry });
+    const cloudSaveVerified = (verified) => {
+      const titles = new Map((verified.consultations || []).map(item => [item.id, item]));
+      const historyIds = new Map();
+      for (const record of verified.watchCheckins || []) {
+        for (const entry of record.traktHistory || []) {
+          const id = `${entry.sourceAccountId || "legacy"}:${entry.id}`;
+          if (!historyIds.has(id)) historyIds.set(id, []);
+          historyIds.get(id).push({ record, entry });
+        }
       }
+      const titlesVerified = merged.consultations.every(item => {
+        const stored = titles.get(item.id);
+        if (!stored || !Object.entries(item.seasonProgress || {}).every(([season, episodes]) => episodes.every(episode => stored.seasonProgress?.[season]?.includes(episode)))) return false;
+        const sourceRatingsSaved = ["traktRating", "traktRatedAt", "traktRatingApplied", "traktSeasonRatings", "traktSeasonRatingsApplied", "traktEpisodeRatings"]
+          .every(name => item[name] == null || contains(stored[name], item[name]));
+        // A later manual edit may change the displayed score or status while retaining the imported source.
+        const displaySaved = itemUpdatedAt(stored) > itemUpdatedAt(item)
+          || ["rating", "status", "seasonRatings"].every(name => item[name] == null || contains(stored[name], item[name]));
+        return sourceRatingsSaved && displaySaved;
+      });
+      const historyVerified = merged.watchCheckins.every(record => (record.traktHistory || []).every(entry => {
+        const copies = historyIds.get(`${entry.sourceAccountId || "legacy"}:${entry.id}`) || [];
+        if (copies.length !== 1) return false;
+        const saved = copies[0];
+        return saved.record.consultationId === record.consultationId && saved.record.mode === record.mode
+          && String(saved.record.season || "") === String(record.season || "") && contains(saved.entry, entry);
+      }));
+      return titlesVerified && historyVerified;
+    };
+    let verified;
+    let verifiedSaved = false;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      assertAccount();
+      verified = await loadCloudItems(cloudSession, { fresh: true });
+      assertAccount();
+      if (cloudSaveVerified(verified)) {
+        verifiedSaved = true;
+        break;
+      }
+      if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 150 * (attempt + 1)));
     }
-    const titlesVerified = merged.consultations.every(item => {
-      const stored = titles.get(item.id);
-      if (!stored || !Object.entries(item.seasonProgress || {}).every(([season, episodes]) => episodes.every(episode => stored.seasonProgress?.[season]?.includes(episode)))) return false;
-      const sourceRatingsSaved = ["traktRating", "traktRatedAt", "traktRatingApplied", "traktSeasonRatings", "traktSeasonRatingsApplied", "traktEpisodeRatings"]
-        .every(name => item[name] == null || contains(stored[name], item[name]));
-      // A later manual edit may change the displayed score or status while retaining the imported source.
-      const displaySaved = itemUpdatedAt(stored) > itemUpdatedAt(item)
-        || ["rating", "status", "seasonRatings"].every(name => item[name] == null || contains(stored[name], item[name]));
-      return sourceRatingsSaved && displaySaved;
-    });
-    const historyVerified = merged.watchCheckins.every(record => (record.traktHistory || []).every(entry => {
-      const copies = historyIds.get(`${entry.sourceAccountId || "legacy"}:${entry.id}`) || [];
-      if (copies.length !== 1) return false;
-      const saved = copies[0];
-      return saved.record.consultationId === record.consultationId && saved.record.mode === record.mode
-        && String(saved.record.season || "") === String(record.season || "") && contains(saved.entry, entry);
-    }));
-    if (!titlesVerified || !historyVerified) throw new Error("云端保存核对未完成，请重新同步；已有观看记录会自动去重。");
+    if (!verifiedSaved) throw new Error("云端保存核对未完成，请重新同步；已有观看记录会自动去重。");
     const display = mergedWatchState(verified);
     assertAccount();
     writeStorage("consultations", display.consultations);

@@ -415,6 +415,25 @@ test("a newer manual edit can coexist with verified Trakt source ratings", async
   assert.equal(result.summary.matchedTitles, 1);
 });
 
+test("a stale cloud read after save is retried with a fresh snapshot", async () => {
+  const title = { id: "trakt-tv-10", title: "回读测试", type: "电视剧", tmdbId: 10, tmdbMediaType: "tv", seasonProgress: { "2": [1] } };
+  const record = { id: "trakt-tv-10-2", consultationId: title.id, mode: "season", type: "电视剧", season: "2", traktHistory: [
+    { id: "100", watchedAt: "2020-01-02T01:00:00Z", season: 1, episode: 1, mappedSeason: 2, mappedEpisode: 1 },
+  ] };
+  let staleReadReturned = false;
+  const { context } = createWatchPageHarness({ consultations: [], watchCheckins: [] }, {
+    onRead: state => {
+      if (state.writes.length && !staleReadReturned) {
+        staleReadReturned = true;
+        return { items: { consultations: [], watchCheckins: [] }, revision: 0 };
+      }
+    },
+  });
+  const result = await context.applyTraktSync({ consultations: [title], watchCheckins: [record] });
+  assert.equal(staleReadReturned, true);
+  assert.equal(result.summary.addedHistory, 1);
+});
+
 test("ordinary cloud refresh retains paused and archived titles after Trakt viewing history is added", () => {
   const context = harness();
   const workbench = fs.readFileSync(path.join(root, "app/page.jsx"), "utf8");
