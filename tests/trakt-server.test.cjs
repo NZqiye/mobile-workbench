@@ -536,6 +536,62 @@ test("sync reads authoritative pagination, preserves backfilled old history and 
   assert.equal((await h.context.traktSync(h.request("sync", { step: "complete", syncId: start.syncId }))).status, 409);
 });
 
+test("later activity changes read only the affected resource and history uses a bounded incremental cutoff", async () => {
+  const activity = {
+    movies: { watched_at: "2026-12-05T00:00:00Z", rated_at: "2026-12-05T00:00:00Z" },
+    episodes: { watched_at: "2026-12-05T00:00:00Z", rated_at: "2026-12-05T00:00:00Z" },
+    shows: { rated_at: "2026-12-05T00:00:00Z" },
+    seasons: { rated_at: "2026-12-05T00:00:00Z" },
+  };
+  const h = harness({ fetch: async url => url.endsWith("/users/settings")
+    ? result({ user: { username: "viewer", ids: { uuid: "account-1" } } })
+    : url.includes("last_activities")
+      ? result(activity)
+      : result([], 200, { "X-Pagination-Page-Count": "0", "X-Pagination-Item-Count": "0" }) });
+  await h.connected();
+
+  const full = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
+  assert.equal(full.mode, "full");
+  assert.deepEqual(full.resourcesToRead, ["history", "movies", "shows", "seasons", "episodes"]);
+  await readAllResources(h, full.syncId);
+  assert.equal((await h.context.traktSync(h.request("sync", { step: "verify", syncId: full.syncId }))).status, 200);
+  assert.equal((await h.context.traktSync(h.request("sync", { step: "complete", syncId: full.syncId }))).status, 200);
+
+  activity.movies.rated_at = "2026-12-06T00:00:00Z";
+  const ratingChange = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
+  assert.equal(ratingChange.mode, "incremental");
+  assert.deepEqual(ratingChange.resourcesToRead, ["movies"]);
+  assert.equal(ratingChange.historyStartAt, "");
+  assert.equal((await h.context.traktSync(h.request("sync", { step: "page", syncId: ratingChange.syncId, resource: "movies", page: 1 }))).status, 200);
+  const ratingVerified = await (await h.context.traktSync(h.request("sync", { step: "verify", syncId: ratingChange.syncId }))).json();
+  assert.equal(ratingVerified.sourceSnapshot.complete, false);
+  assert.equal(ratingVerified.sourceSnapshot.stable, true);
+  assert.equal(ratingVerified.sourceSnapshot.incremental, true);
+  assert.deepEqual(Object.keys(ratingVerified.sourceSnapshot.resources), ["movies"]);
+  assert.equal((await h.context.traktSync(h.request("sync", { step: "complete", syncId: ratingChange.syncId }))).status, 200);
+
+  activity.movies.watched_at = "2026-12-06T00:05:00Z";
+  const historyChange = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
+  assert.equal(historyChange.mode, "incremental");
+  assert.deepEqual(historyChange.resourcesToRead, ["history"]);
+  assert.ok(historyChange.historyStartAt);
+  assert.equal((await h.context.traktSync(h.request("sync", { step: "page", syncId: historyChange.syncId, resource: "history", page: 1 }))).status, 200);
+  const historyUrl = new URL(h.calls.filter(call => call.url.includes("/sync/history")).at(-1).url);
+  assert.equal(historyUrl.searchParams.get("start_at"), historyChange.historyStartAt);
+});
+
+test("unchanged activity does not repeat a full read merely because metadata was pending", async () => {
+  const activity = { movies: { watched_at: "2026-12-05T00:00:00Z" } };
+  const h = harness({ fetch: async () => result(activity) });
+  const hash = h.context.activitiesHash(activity);
+  const resourceHashes = h.context.activitySnapshot(activity).resources;
+  await h.connected({ lastSyncedAt: "2026-12-05T00:10:00Z", lastActivitiesHash: hash,
+    syncWatermarks: { "trakt:account-1": { lastSyncedAt: "2026-12-05T00:10:00Z", activitiesHash: hash,
+      resourceHashes, metadataPending: true } } });
+  const start = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
+  assert.equal(start.unchanged, true);
+});
+
 test("batch sync reads three pages and persists them in one credential revision", async () => {
   const events = Array.from({ length: 241 }, (_, index) => ({ id: index + 1, type: "movie", watched_at: "2026-12-05T00:00:00Z",
     movie: { title: "Batch film", ids: { trakt: index + 1, tmdb: index + 1000 } } }));
@@ -738,7 +794,7 @@ test("legacy credentials resolve an immutable account identity before recording 
   assert.equal((await h.read()).document.accountId, start.accountId);
 });
 
-test("failed TMDB metadata remains retryable even when Trakt activity has not changed", async () => {
+test("pending TMDB metadata does not force another Trakt history read", async () => {
   const h = harness({ fetch: async url => url.includes("last_activities") ? result({ movies: { watched_at: "2026-12-05T00:00:00Z" } })
     : url.includes("/sync/history")
       ? result([{ id: 1, watched_at: "2026-12-05T00:00:00Z", movie: { title: "Synthetic movie", ids: { tmdb: 1, trakt: 2 } } }], 200,
@@ -752,8 +808,8 @@ test("failed TMDB metadata remains retryable even when Trakt activity has not ch
   assert.equal((await h.context.traktSync(h.request("sync", { step: "complete", syncId }))).status, 200);
   assert.equal((await h.read()).document.syncWatermarks["trakt:account-1"].metadataPending, true);
   const retry = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
-  assert.ok(retry.syncId);
-  assert.notEqual(retry.unchanged, true);
+  assert.equal(retry.unchanged, true);
+  assert.equal(retry.syncId, undefined);
 });
 
 test("upstream auth, account limits, rate limits and server errors return safe actionable responses", async () => {

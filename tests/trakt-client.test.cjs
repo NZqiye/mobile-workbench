@@ -86,6 +86,49 @@ test("an 80-page history is read in three-page batches without changing its comp
   assert.equal(calls.filter(call => call.step === "batch").length, 31);
 });
 
+test("an incremental rating change reads only the changed resource and saves a stable additive snapshot", async () => {
+  const calls = [];
+  let saved = false;
+  const incrementalStart = {
+    ...startReply,
+    mode: "incremental",
+    resourcesToRead: ["movies"],
+    historyStartAt: "",
+  };
+  const result = await harness().runTraktSync({ request: async body => {
+    calls.push(body);
+    if (body.step === "start") return incrementalStart;
+    if (body.step === "verify") return {
+      sourceSnapshot: {
+        version: 1,
+        accountId: startReply.accountId,
+        activitiesHash: startReply.activitiesHash,
+        snapshotAt: "2026-12-06T00:00:00Z",
+        mode: "incremental",
+        complete: false,
+        stable: true,
+        incremental: true,
+        resources: { movies: { pageCount: 1, itemCount: 0, pagesRead: [1] } },
+      },
+    };
+    if (body.step === "complete") {
+      assert.equal(saved, true);
+      return { completed: true };
+    }
+    return batchAt([pageAt(body.page)]);
+  }, applyImport: async payload => {
+    assert.equal(payload.sourceSnapshot.complete, false);
+    assert.equal(payload.sourceSnapshot.stable, true);
+    assert.equal(payload.sourceSnapshot.incremental, true);
+    saved = true;
+    return { stored: true };
+  }, exportTmdb: async () => ({ ok: true, exported: 0 }) });
+  assert.equal(result.incremental, true);
+  assert.equal(result.imported, true);
+  assert.deepEqual(calls.filter(call => call.step === "batch").map(call => call.resource), ["movies"]);
+  assert.equal(calls.at(-1).step, "complete");
+});
+
 test("a source change during a long read saves the returned pages without verification or TMDB export", async () => {
   const calls = [];
   let savedSnapshot;
