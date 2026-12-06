@@ -74,7 +74,9 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
       });
       if (signal.aborted || current !== operation.current) return;
       setSummary(result);
-      const sourceMessage = result.unchanged ? "Trakt 记录已是最新。" : "Trakt 观影记录与评分已保存。";
+      const sourceMessage = result.unchanged ? "Trakt 记录已是最新。"
+        : result.partial ? "Trakt 仍在更新，本次读取到的观影记录已安全保存；稍后同步会继续补齐。"
+          : "Trakt 观影记录与评分已保存。";
       const tmdb = result.tmdb;
       const exportIncomplete = tmdb?.ok === false || tmdb?.failed > 0 || tmdb?.pending > 0;
       setFeedback(`${sourceMessage}${exportIncomplete ? `TMDB 已写入 ${tmdb.exported || 0} 项，其余可点“立即同步”重试。` : tmdb?.exported ? `TMDB 已写入 ${tmdb.exported} 项。` : tmdb?.ok ? "TMDB 已是最新。" : ""}`);

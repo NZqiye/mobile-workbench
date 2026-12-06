@@ -16,6 +16,11 @@ function harness() {
 
 const startReply = { syncId: "test-sync", accountId: "trakt:account-1", activitiesHash: "activity-1" };
 const emptyPage = { pageCount: 1, itemCount: 0, recordCount: 0, payload: { consultations: [], watchCheckins: [] } };
+const pageAt = (page, overrides = {}) => ({ page, ...emptyPage, ...overrides });
+const batchAt = (pages, overrides = {}) => ({
+  pages, pageCount: pages.at(-1)?.pageCount, itemCount: pages.at(-1)?.itemCount,
+  recordCount: pages.reduce((count, page) => count + page.recordCount, 0), ...overrides,
+});
 function verification(overrides = {}) {
   return { sourceSnapshot: { version: 1, accountId: startReply.accountId, activitiesHash: startReply.activitiesHash,
     snapshotAt: "2026-12-06T00:00:00Z", complete: true, stable: true,
@@ -34,8 +39,11 @@ test("Trakt sync follows server pagination, deduplicates events, and acknowledge
     if (body.step === "start") return startReply;
     if (body.step === "verify") return verification({ history: { pageCount: 2, itemCount: 2, pagesRead: [1, 2] } });
     if (body.step === "complete") { assert.equal(saved, true); return { completed: true }; }
-    if (body.resource === "history") return { pageCount: 2, itemCount: 2, recordCount: 1, payload: { consultations: [title], watchCheckins: [{ id: "checkin-1", consultationId: title.id, type: "电影", mode: "movie", traktHistory: [event] }] } };
-    return emptyPage;
+    if (body.resource === "history") return batchAt([
+      pageAt(1, { pageCount: 2, itemCount: 2, recordCount: 1, payload: { consultations: [title], watchCheckins: [{ id: "checkin-1", consultationId: title.id, type: "电影", mode: "movie", traktHistory: [event] }] } }),
+      pageAt(2, { pageCount: 2, itemCount: 2, recordCount: 1 }),
+    ]);
+    return batchAt([pageAt(1)]);
   };
   const result = await context.runTraktSync({ request, applyImport: async payload => {
     assert.equal(payload.consultations.length, 1);
@@ -48,9 +56,59 @@ test("Trakt sync follows server pagination, deduplicates events, and acknowledge
     return { stored: true };
   } });
   assert.equal(result.stored, true);
-  assert.deepEqual(calls.filter(call => call.resource === "history").map(call => call.page), [1, 2]);
-  assert.deepEqual(calls.filter(call => call.step === "page").map(call => call.resource), ["history", "history", "movies", "shows", "seasons", "episodes"]);
+  assert.deepEqual(calls.filter(call => call.resource === "history").map(call => call.page), [1]);
+  assert.deepEqual(calls.filter(call => call.step === "batch").map(call => call.resource), ["history", "movies", "shows", "seasons", "episodes"]);
   assert.equal(calls.at(-1).step, "complete");
+});
+
+test("an 80-page history is read in three-page batches without changing its complete manifest", async () => {
+  const calls = [];
+  let applied = false;
+  const result = await harness().runTraktSync({ request: async body => {
+    calls.push(body);
+    if (body.step === "start") return startReply;
+    if (body.step === "verify") return verification({
+      history: { pageCount: 80, itemCount: 80, pagesRead: Array.from({ length: 80 }, (_, index) => index + 1) },
+    });
+    if (body.step === "complete") return { completed: true };
+    if (body.resource === "history") {
+      const pages = [];
+      for (let page = body.page; page <= Math.min(80, body.page + body.count - 1); page++) {
+        pages.push(pageAt(page, { pageCount: 80, itemCount: 80, recordCount: 1 }));
+      }
+      return batchAt(pages);
+    }
+    return batchAt([pageAt(1)]);
+  }, applyImport: async () => { applied = true; return {}; } });
+  assert.equal(applied, true);
+  assert.equal(result.imported, true);
+  assert.equal(calls.filter(call => call.resource === "history").length, 27);
+  assert.equal(calls.filter(call => call.step === "batch").length, 31);
+});
+
+test("a source change during a long read saves the returned pages without verification or TMDB export", async () => {
+  const calls = [];
+  let savedSnapshot;
+  const result = await harness().runTraktSync({ request: async body => {
+    calls.push(body);
+    if (body.step === "start") return startReply;
+    if (body.step === "batch" && body.resource === "history") return {
+      ...batchAt([pageAt(1, { pageCount: 80, itemCount: 80, recordCount: 1 })]),
+      partial: true,
+      sourceSnapshot: {
+        version: 1, accountId: startReply.accountId, activitiesHash: startReply.activitiesHash,
+        snapshotAt: "2026-12-06T00:00:00Z", complete: false, stable: false, partial: true,
+      },
+    };
+    throw new Error("sync should stop after the partial snapshot");
+  }, applyImport: async payload => {
+    savedSnapshot = payload.sourceSnapshot;
+    return { stored: true };
+  }, exportTmdb: () => assert.fail("partial source must not update TMDB") });
+  assert.equal(savedSnapshot.complete, false);
+  assert.equal(result.partial, true);
+  assert.equal(calls.some(call => call.step === "verify"), false);
+  assert.equal(calls.some(call => call.step === "complete"), false);
 });
 
 test("unchanged activity performs no import and no completion write", async () => {
@@ -68,13 +126,13 @@ test("manual retry can request a full refresh when TMDB metadata has recovered",
   }, applyImport: () => assert.fail("must not save unchanged data") });
 });
 
-test("a failed history page does not import a partial history or acknowledge completion", async () => {
+test("a failed history batch does not import a partial history or acknowledge completion", async () => {
   const calls = [];
   await assert.rejects(harness().runTraktSync({ request: async body => {
     calls.push(body);
     if (body.step === "start") return startReply;
-    if (body.page === 2) throw new Error("synthetic network failure");
-    return { ...emptyPage, pageCount: 2, itemCount: 2, recordCount: 1 };
+    if (body.step === "batch" && body.resource === "history") throw new Error("synthetic network failure");
+    return batchAt([pageAt(body.page)]);
   }, applyImport: () => assert.fail("partial data must not save") }), /synthetic network failure/);
   assert.equal(calls.some(call => call.step === "complete"), false);
 });
@@ -83,7 +141,7 @@ test("cloud verification failure leaves the sync unacknowledged and retryable", 
   const calls = [];
   await assert.rejects(harness().runTraktSync({ request: async body => {
     calls.push(body);
-    return body.step === "start" ? startReply : body.step === "verify" ? verification() : emptyPage;
+    return body.step === "start" ? startReply : body.step === "verify" ? verification() : batchAt([pageAt(body.page)]);
   }, applyImport: async () => { throw new Error("verification failed"); } }), /verification failed/);
   assert.equal(calls.some(call => call.step === "complete"), false);
 });
@@ -93,7 +151,7 @@ test("cancelling after a save prevents completion from advancing the activity ma
   const controller = new AbortController();
   await assert.rejects(harness().runTraktSync({ signal: controller.signal, request: async body => {
     calls.push(body);
-    return body.step === "start" ? startReply : body.step === "verify" ? verification() : emptyPage;
+    return body.step === "start" ? startReply : body.step === "verify" ? verification() : batchAt([pageAt(body.page)]);
   }, applyImport: async () => { controller.abort(); return {}; } }), { name: "AbortError" });
   assert.equal(calls.some(call => call.step === "complete"), false);
 });
@@ -107,19 +165,34 @@ test("changing pagination totals aborts before apply, verification and completio
   await assert.rejects(harness().runTraktSync({ request: async body => {
     calls.push(body);
     if (body.step === "start") return startReply;
-    return { ...emptyPage, pageCount: body.page === 1 ? 3 : 2, itemCount: body.page === 1 ? 41 : 40, recordCount: 20 };
+    if (body.step === "batch" && body.resource === "history") return batchAt([
+      pageAt(1, { pageCount: 3, itemCount: 41, recordCount: 20 }),
+      pageAt(2, { pageCount: 2, itemCount: 40, recordCount: 20 }),
+    ]);
+    return batchAt([pageAt(body.page)]);
   }, applyImport: () => assert.fail("changing source must not apply") }), /分页读取期间发生变化/);
   assert.equal(calls.some(call => ["verify", "complete"].includes(call.step)), false);
 });
 
-test("a server stability rejection never reaches apply or source deletion", async () => {
+test("an unstable verification returns an additive snapshot without source deletion or completion", async () => {
   const calls = [];
-  await assert.rejects(harness().runTraktSync({ request: async body => {
+  let saved = false;
+  const result = await harness().runTraktSync({ request: async body => {
     calls.push(body);
     if (body.step === "start") return startReply;
-    if (body.step === "verify") throw new Error("source changed");
-    return emptyPage;
-  }, applyImport: () => assert.fail("unstable snapshot must not apply") }), /source changed/);
+    if (body.step === "verify") return {
+      partial: true,
+      sourceSnapshot: { ...verification().sourceSnapshot, complete: false, stable: false },
+    };
+    return batchAt([pageAt(body.page)]);
+  }, applyImport: async payload => {
+    assert.equal(payload.sourceSnapshot.complete, false);
+    assert.equal(payload.sourceSnapshot.stable, false);
+    saved = true;
+    return { stored: true };
+  }, exportTmdb: () => assert.fail("partial source must not update TMDB") });
+  assert.equal(saved, true);
+  assert.equal(result.partial, true);
   assert.equal(calls.some(call => call.step === "complete"), false);
 });
 
@@ -132,13 +205,13 @@ test("an in-flight Trakt change is retried once from a fresh stable snapshot", a
     request: async body => {
       calls.push(body);
       if (body.step === "start") { starts++; return startReply; }
-      if (body.step === "page" && body.resource === "history" && changed) {
+      if (body.step === "batch" && body.resource === "history" && changed) {
         changed = false;
         throw Object.assign(new Error("Trakt 记录在读取期间发生变化"), { code: "source_changed" });
       }
       if (body.step === "verify") return verification();
       if (body.step === "complete") return { completed: true };
-      return emptyPage;
+      return batchAt([pageAt(body.page)]);
     },
     applyImport: async () => { saved++; return {}; },
   });
@@ -149,13 +222,35 @@ test("an in-flight Trakt change is retried once from a fresh stable snapshot", a
 });
 
 test("only a complete stable manifest for the same source account may reach apply", async () => {
-  for (const change of [{ stable: false }, { complete: false }, { accountId: "trakt:another-account" }, { resources: {} }]) {
+  for (const change of [{ stable: false }, { complete: false, stable: true }, { accountId: "trakt:another-account" }, { resources: {} }]) {
     await assert.rejects(harness().runTraktSync({ request: async body => {
       if (body.step === "start") return startReply;
       if (body.step === "verify") return { sourceSnapshot: { ...verification().sourceSnapshot, ...change } };
-      return emptyPage;
+      return batchAt([pageAt(body.page)]);
     }, applyImport: () => assert.fail("unverified source must not apply absence changes") }), /完整性核对未通过/);
   }
+});
+
+test("a changing source is applied as an incomplete snapshot and never acknowledged as complete", async () => {
+  const calls = [];
+  let saved;
+  const result = await harness().runTraktSync({ request: async body => {
+    calls.push(body);
+    if (body.step === "start") return startReply;
+    if (body.step === "verify") return {
+      partial: true,
+      sourceSnapshot: { ...verification().sourceSnapshot, complete: false, stable: false },
+    };
+    return batchAt([pageAt(body.page)]);
+  }, applyImport: async payload => {
+    saved = payload.sourceSnapshot;
+    return { stored: true };
+  }, exportTmdb: () => assert.fail("partial source must not update TMDB") });
+  assert.equal(saved.complete, false);
+  assert.equal(saved.stable, false);
+  assert.equal(result.partial, true);
+  assert.equal(result.pendingReconcile, true);
+  assert.equal(calls.some(call => call.step === "complete"), false);
 });
 
 test("TMDB export runs after durable import and completion and fails independently", async () => {
@@ -165,7 +260,7 @@ test("TMDB export runs after durable import and completion and fails independent
     if (body.step === "start") return startReply;
     if (body.step === "verify") return verification();
     if (body.step === "complete") { assert.equal(saved, true); completed = true; return { completed: true }; }
-    return emptyPage;
+    return batchAt([pageAt(body.page)]);
   }, applyImport: async () => { saved = true; return { stored: true }; }, exportTmdb: async details => {
     assert.equal(completed, true);
     assert.equal(details.payload.sourceSnapshot.accountId, startReply.accountId);

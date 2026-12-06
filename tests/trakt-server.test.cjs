@@ -536,6 +536,66 @@ test("sync reads authoritative pagination, preserves backfilled old history and 
   assert.equal((await h.context.traktSync(h.request("sync", { step: "complete", syncId: start.syncId }))).status, 409);
 });
 
+test("batch sync reads three pages and persists them in one credential revision", async () => {
+  const events = Array.from({ length: 241 }, (_, index) => ({ id: index + 1, type: "movie", watched_at: "2026-12-05T00:00:00Z",
+    movie: { title: "Batch film", ids: { trakt: index + 1, tmdb: index + 1000 } } }));
+  const h = harness({ fetch: async url => {
+    if (url.includes("last_activities")) return result({ movies: { watched_at: "2026-12-05T00:00:00Z" } });
+    if (!url.includes("/sync/history")) return result([], 200, { "X-Pagination-Page-Count": "0", "X-Pagination-Item-Count": "0" });
+    const page = Number(new URL(url).searchParams.get("page"));
+    return result(events.slice((page - 1) * 100, page * 100), 200, {
+      "X-Pagination-Page": String(page), "X-Pagination-Page-Count": "3", "X-Pagination-Item-Count": "241",
+    });
+  } });
+  await h.connected();
+  const { syncId } = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
+  const writesBefore = h.queries.filter(query => query.operation === "update").length;
+  const response = await h.context.traktSync(h.request("sync", {
+    step: "batch", syncId, resource: "history", page: 1, count: 3,
+  }));
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.deepEqual(body.pages.map(page => page.page), [1, 2, 3]);
+  assert.deepEqual(body.pages.map(page => page.recordCount), [100, 100, 41]);
+  assert.equal(body.pageCount, 3);
+  assert.equal(body.itemCount, 241);
+  assert.equal(h.queries.filter(query => query.operation === "update").length - writesBefore, 1);
+});
+
+test("a source change after a batch returns its pages as a safe partial snapshot", async () => {
+  let activity = "2026-12-05T00:00:00Z";
+  const h = harness({ fetch: async url => {
+    if (url.includes("last_activities")) return result({ movies: { watched_at: activity } });
+    if (!url.includes("/sync/history")) return result([], 200, { "X-Pagination-Page-Count": "0", "X-Pagination-Item-Count": "0" });
+    const page = Number(new URL(url).searchParams.get("page"));
+    return result([{ id: page, type: "movie", watched_at: "2026-12-05T00:00:00Z",
+      movie: { title: "Changing film", ids: { trakt: page, tmdb: page + 100 } } }], 200, {
+      "X-Pagination-Page": String(page), "X-Pagination-Page-Count": "15", "X-Pagination-Item-Count": "15",
+    });
+  } });
+  await h.connected();
+  const { syncId } = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
+  for (const page of [1, 4, 7, 10]) {
+    const response = await h.context.traktSync(h.request("sync", {
+      step: "batch", syncId, resource: "history", page, count: 3,
+    }));
+    assert.equal(response.status, 200);
+    assert.notEqual((await response.json()).partial, true);
+  }
+  activity = "2026-12-06T00:00:00Z";
+  const response = await h.context.traktSync(h.request("sync", {
+    step: "batch", syncId, resource: "history", page: 13, count: 3,
+  }));
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.partial, true);
+  assert.equal(body.sourceSnapshot.complete, false);
+  assert.equal(body.sourceSnapshot.stable, false);
+  assert.deepEqual(body.pages.map(page => page.page), [13, 14, 15]);
+  assert.equal((await h.read()).document.activeSync, undefined);
+  assert.equal((await h.read()).document.lastSyncedAt, "");
+});
+
 test("signed sync sessions reject tampering, another signed browser, cancelled or replaced connections", async () => {
   const h = harness({ fetch: async () => result({ movies: { watched_at: "2026-12-05T00:00:00Z" } }) });
   await h.connected();
@@ -626,24 +686,35 @@ test("a source record rejected by the converter cannot be recorded as a complete
   assert.equal((await h.read()).document.lastSyncedAt, "");
 });
 
-test("activity changes before verify or after durable apply prevent a completed source watermark", async () => {
-  for (const changeAfterVerify of [false, true]) {
-    let activity = "2026-12-05T00:00:00Z";
-    const h = harness({ fetch: async url => url.includes("last_activities") ? result({ movies: { watched_at: activity } })
-      : result([], 200, { "X-Pagination-Page-Count": "0", "X-Pagination-Item-Count": "0" }) });
-    await h.connected();
-    const { syncId } = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
-    await readAllResources(h, syncId);
-    if (changeAfterVerify) {
-      assert.equal((await h.context.traktSync(h.request("sync", { step: "complete", syncId }))).status, 409);
-      assert.equal((await h.context.traktSync(h.request("sync", { step: "verify", syncId }))).status, 200);
-    }
-    activity = "2026-12-06T00:00:00Z";
-    const changed = await h.context.traktSync(h.request("sync", { step: changeAfterVerify ? "complete" : "verify", syncId }));
-    assert.equal(changed.status, 409);
-    assert.equal((await changed.json()).code, "source_changed");
-    assert.equal((await h.read()).document.lastSyncedAt, "");
-  }
+test("activity changes before verify return a safe partial snapshot, while later changes stay for the next sync", async () => {
+  let activity = "2026-12-05T00:00:00Z";
+  const before = harness({ fetch: async url => url.includes("last_activities") ? result({ movies: { watched_at: activity } })
+    : result([], 200, { "X-Pagination-Page-Count": "0", "X-Pagination-Item-Count": "0" }) });
+  await before.connected();
+  const first = await (await before.context.traktSync(before.request("sync", { step: "start" }))).json();
+  await readAllResources(before, first.syncId);
+  activity = "2026-12-06T00:00:00Z";
+  const partial = await before.context.traktSync(before.request("sync", { step: "verify", syncId: first.syncId }));
+  assert.equal(partial.status, 200);
+  const partialBody = await partial.json();
+  assert.equal(partialBody.partial, true);
+  assert.equal(partialBody.sourceSnapshot.complete, false);
+  assert.equal(partialBody.sourceSnapshot.stable, false);
+  assert.equal((await before.read()).document.lastSyncedAt, "");
+  assert.equal((await before.read()).document.activeSync, undefined);
+
+  activity = "2026-12-05T00:00:00Z";
+  const after = harness({ fetch: async url => url.includes("last_activities") ? result({ movies: { watched_at: activity } })
+    : result([], 200, { "X-Pagination-Page-Count": "0", "X-Pagination-Item-Count": "0" }) });
+  await after.connected();
+  const second = await (await after.context.traktSync(after.request("sync", { step: "start" }))).json();
+  await readAllResources(after, second.syncId);
+  assert.equal((await after.context.traktSync(after.request("sync", { step: "verify", syncId: second.syncId }))).status, 200);
+  activity = "2026-12-06T00:00:00Z";
+  assert.equal((await after.context.traktSync(after.request("sync", { step: "complete", syncId: second.syncId }))).status, 200);
+  assert.ok((await after.read()).document.lastSyncedAt);
+  const next = await (await after.context.traktSync(after.request("sync", { step: "start" }))).json();
+  assert.ok(next.syncId);
 });
 
 test("sync watermarks are scoped to the immutable Trakt account id", async () => {
