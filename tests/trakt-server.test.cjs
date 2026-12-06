@@ -592,6 +592,20 @@ test("unchanged activity does not repeat a full read merely because metadata was
   assert.equal(start.unchanged, true);
 });
 
+test("an older watermark without resource hashes upgrades to an additive incremental sync", async () => {
+  const previousActivity = { movies: { watched_at: "2026-12-05T00:00:00Z" } };
+  const currentActivity = { movies: { watched_at: "2026-12-06T00:00:00Z" } };
+  const h = harness({ fetch: async () => result(currentActivity) });
+  await h.connected({ lastSyncedAt: "2026-12-05T00:10:00Z",
+    lastActivitiesHash: h.context.activitiesHash(previousActivity),
+    syncWatermarks: { "trakt:account-1": { lastSyncedAt: "2026-12-05T00:10:00Z",
+      activitiesHash: h.context.activitiesHash(previousActivity), metadataPending: true } } });
+  const start = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
+  assert.equal(start.mode, "incremental");
+  assert.deepEqual(start.resourcesToRead, ["history", "movies", "shows", "seasons", "episodes"]);
+  assert.ok(start.historyStartAt);
+});
+
 test("batch sync reads three pages and persists them in one credential revision", async () => {
   const events = Array.from({ length: 241 }, (_, index) => ({ id: index + 1, type: "movie", watched_at: "2026-12-05T00:00:00Z",
     movie: { title: "Batch film", ids: { trakt: index + 1, tmdb: index + 1000 } } }));
