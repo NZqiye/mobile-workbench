@@ -276,6 +276,22 @@ test("credential updates use a short revision instead of the encrypted note in t
   assert.equal(update.filters.some(([name]) => name === "note"), false);
 });
 
+test("disconnect appends a tombstone when a legacy credential row cannot be replaced", async () => {
+  const h = harness();
+  await h.connected();
+  let failedUpdate = false;
+  h.state.beforeQuery = async query => {
+    if (query.operation === "update" && !failedUpdate) {
+      failedUpdate = true;
+      h.rows[0].meta = "concurrent-update";
+    }
+  };
+  const response = await h.context.traktDisconnect(h.request("disconnect", {}));
+  assert.equal(response.status, 200);
+  assert.equal((await h.read()).document.phase, "disconnected");
+  assert.equal(failedUpdate, true);
+});
+
 test("blocked token exchange preserves a safe callback and polling error without retrying", async () => {
   const h = harness({ fetch: async () => new Response("<html>private-response private-access official-code</html>", {
     status: 403, headers: { "Content-Type": "text/html", "cf-mitigated": "challenge" },
