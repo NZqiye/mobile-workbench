@@ -57,14 +57,14 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
     return data;
   }
 
-  async function synchronize(signal = lifecycle.current.signal, force = false) {
+  async function synchronize(signal = lifecycle.current.signal) {
     const current = ++operation.current;
     inFlight.current = true;
     lastCheck.current = Date.now();
     setBusy("syncing"); setError(""); setSummary(null); setConfirmDisconnect(false);
     try {
       const result = await runTraktSync({
-        signal, force, request: body => api("sync", body, signal),
+        signal, force: false, request: body => api("sync", body, signal),
         applyImport: (payload, activeSignal) => apply.current(payload, activeSignal),
         exportTmdb: details => {
           if (!signal.aborted && current === operation.current) setFeedback("Trakt 已保存，正在更新 TMDB 评分与片单…");
@@ -80,7 +80,7 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
             : "Trakt 观影记录与评分已保存。";
       const tmdb = result.tmdb;
       const exportIncomplete = tmdb?.ok === false || tmdb?.failed > 0 || tmdb?.pending > 0;
-      setFeedback(`${sourceMessage}${exportIncomplete ? `TMDB 已写入 ${tmdb.exported || 0} 项，其余可点“立即同步”重试。` : tmdb?.exported ? `TMDB 已写入 ${tmdb.exported} 项。` : tmdb?.ok ? "TMDB 已是最新。" : ""}`);
+      setFeedback(`${sourceMessage}${exportIncomplete ? `TMDB 已写入 ${tmdb.exported || 0} 项，其余可再次更新重试。` : tmdb?.exported ? `TMDB 已写入 ${tmdb.exported} 项。` : tmdb?.ok ? "TMDB 已是最新。" : ""}`);
       if (exportIncomplete) {
         const firstError = tmdb.errors?.[0];
         setError((typeof firstError === "string" ? firstError : firstError?.message) || "TMDB 同步未全部完成，Trakt 记录已保留，请稍后重试。");
@@ -200,18 +200,19 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
 
   const connected = connection?.connected;
   const pending = busy === "authorizing";
+  const needsInitialSync = connection?.needsInitialSync ?? !connection?.lastSyncedAt;
+  const syncLabel = busy === "syncing" ? "同步中…" : needsInitialSync ? "首次完整同步" : "增量更新";
   return <section className={`panel ${styles.panel}`} aria-label="Trakt 观影同步" aria-busy={Boolean(busy)}>
     <div className="panel-head"><div><h2>Trakt 观影同步</h2><p>播放器里记一次，观影记录自动带回来</p></div><span className={`tag ${connected ? styles.connected : ""}`}>{connected ? "已连接" : pending ? "等待授权" : "未连接"}</span></div>
-    <p className={styles.description}>每周日午夜自动增量同步，约每月完整校准一次，再将评分与片单状态同步到 TMDB。</p>
+    <p className={styles.description}>每天北京时间早上 7 点左右自动增量更新，首次同步会完整导入观影记录。</p>
     {!primary ? <p className={styles.feedback}>{owner ? "请切换到主账号，再连接你自己的 Trakt。" : "请先登录上方的工作台账号，再连接 Trakt。"}</p>
       : <>
         {connected && <div className={styles.identity}><strong>{connection.username || "Trakt 已授权"}</strong><span>上次同步 · {syncTime(connection.lastSyncedAt)}</span></div>}
         {connection?.configured === false && <p className={styles.feedback}>Trakt 接入尚未配置完成，配置好后即可在这里一键授权。</p>}
         {connection?.needsAuthorization && <p className={styles.feedback}>Trakt 授权已失效，请重新连接；已有观影记录会保留。</p>}
         <div className={styles.actions}>
-          {connected ? <button className={`chip-button ${styles.primary}`} type="button" disabled={Boolean(busy)} onClick={() => synchronize(lifecycle.current.signal)}>{busy === "syncing" ? "同步中…" : "立即同步 Trakt"}</button>
+          {connected ? <button className={`chip-button ${styles.primary}`} type="button" disabled={Boolean(busy)} onClick={() => synchronize(lifecycle.current.signal)}>{syncLabel}</button>
             : <button className={`chip-button ${styles.primary}`} type="button" disabled={Boolean(busy) || !connection?.configured} onClick={connect}>{busy === "connecting" ? "准备授权…" : busy === "checking" ? "检查连接…" : pending ? "等待 Trakt 授权…" : connection?.needsAuthorization ? "重新授权 Trakt" : "连接 Trakt"}</button>}
-          {connected && <button className="chip-button" type="button" disabled={Boolean(busy)} onClick={() => synchronize(lifecycle.current.signal, true)}>完整校准</button>}
           {!pending && (connected || connection?.pending) && <button className="chip-button" type="button" disabled={Boolean(busy)} onClick={() => setConfirmDisconnect(true)}>断开连接</button>}
           {pending && <button className="chip-button" type="button" onClick={disconnect}>取消本次授权</button>}
           {error && !busy && <button className="chip-button" type="button" onClick={refresh}>重新检查连接</button>}

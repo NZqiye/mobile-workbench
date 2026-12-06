@@ -208,14 +208,14 @@ const petSupplyItems = [
   { id: "cat", label: "吃早餐", preview: "meal", action: "鲸鱼娘坐下来吃饭，陪你好好吃一餐。" },
 ];
 const ponyThemes = [
-  { id: "rmb", name: "赤焰", note: "红金烈焰", primary: "#8f1d2c", accent: "#f0c56a" },
-  { id: "gold", name: "暮金", note: "黑金琥珀", primary: "#b7791f", accent: "#f7d77a" },
-  { id: "ink", name: "紫曜", note: "深紫玫瑰", primary: "#5b2a86", accent: "#f0a6ca" },
-  { id: "jade", name: "青瓷", note: "青绿瓷釉", primary: "#0e7c72", accent: "#f2c86b" },
-  { id: "blue", name: "星蓝", note: "深空极光", primary: "#2563eb", accent: "#c084fc" },
-  { id: "pine", name: "森岚", note: "雾森松绿", primary: "#1f7a4d", accent: "#e8b85c" },
-  { id: "bw", name: "黑白", note: "极简黑白", primary: "#18181b", accent: "#f4f4f5" },
-  { id: "moon", name: "月白", note: "雾蓝月光", primary: "#496b82", accent: "#b9d3dc" },
+  { id: "rmb", name: "赤焰", note: "红金烈焰", primary: "#8f1d2c", accent: "#f0c56a", asset: "/pony/lamb-chiyan.webp" },
+  { id: "gold", name: "暮金", note: "黑金琥珀", primary: "#b7791f", accent: "#f7d77a", asset: "/pony/lamb-mujin.webp" },
+  { id: "ink", name: "紫曜", note: "深紫玫瑰", primary: "#5b2a86", accent: "#f0a6ca", asset: "/pony/lamb-ziyao.webp" },
+  { id: "jade", name: "青瓷", note: "青绿瓷釉", primary: "#0e7c72", accent: "#f2c86b", asset: "/pony/lamb-qingci.webp" },
+  { id: "blue", name: "星蓝", note: "深空极光", primary: "#2563eb", accent: "#c084fc", asset: "/pony/lamb-xinglan.webp" },
+  { id: "pine", name: "森岚", note: "雾森松绿", primary: "#1f7a4d", accent: "#e8b85c", asset: "/pony/lamb-senlan.webp" },
+  { id: "bw", name: "黑白", note: "极简黑白", primary: "#18181b", accent: "#f4f4f5", asset: "/pony/lamb-heibai.webp" },
+  { id: "moon", name: "月白", note: "雾蓝月光", primary: "#496b82", accent: "#b9d3dc", asset: "/pony/lamb-yuebai.webp" },
 ];
 const noteTypes = [
   { value: "life", label: "生活" },
@@ -675,7 +675,7 @@ function CrewNavIcon({ name }) {
 }
 
 function PonyMark({ theme = "rmb", compact = false }) {
-  const ponyAsset = theme === "jade" ? "/pony/celadon-pony.png" : theme === "pine" ? "/pony/pine-pony.png" : "/pony/forest-pony-base.png";
+  const ponyAsset = ponyThemes.find((item) => item.id === theme)?.asset || ponyThemes[0].asset;
   return (
     <img className={`pony-mark ${compact ? "compact" : ""} theme-${theme}`} src={ponyAsset} alt="" aria-hidden="true" loading="lazy" />
   );
@@ -692,8 +692,8 @@ function PonyThemePanel({ value, onChange }) {
     <section className="panel pony-theme-panel">
       <div className="panel-head">
         <div>
-          <h2>主题小马</h2>
-          <p>选择一匹小马，切换工作台主色</p>
+          <h2>主题小羊</h2>
+          <p>选择一只小羊，切换主题配色</p>
         </div>
         <span className="tag">{ponyThemes.find((item) => item.id === value)?.name || "赤焰"}</span>
       </div>
@@ -886,7 +886,7 @@ function PushSettings({ androidApp, session }) {
     finally { setBusy(false); }
   }
   if (androidApp) return <NativeNotificationPanel />;
-  return <section className="panel notification-settings"><div className="panel-head"><div><h2>消息提醒</h2><p>{status}</p></div><button className="chip-button" type="button" onClick={enablePush} disabled={busy || !session}>{busy ? "开启中…" : "开启提醒"}</button></div><p className="notification-description">登录后可开启浏览器通知。已设置提醒时间的未完成任务，会在服务器检查到期时推送；目前每天北京时间 10:00 和 15:00 检查，并非按分钟即时提醒。</p></section>;
+  return <section className="panel notification-settings"><div className="panel-head"><div><h2>消息提醒</h2><p>{status}</p></div><button className="chip-button" type="button" onClick={enablePush} disabled={busy || !session}>{busy ? "开启中…" : "开启提醒"}</button></div><p className="notification-description">浏览器仅提醒到期未完成待办，每天 10:00、15:00 检查（北京时间）。</p></section>;
 }
 
 function writeStorage(name, value) {

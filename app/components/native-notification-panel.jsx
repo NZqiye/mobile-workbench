@@ -54,9 +54,8 @@ export default function NativeNotificationPanel({ compact = false, onSettings })
     return <section className={`panel ${styles.panel}`} aria-label="开启手机提醒"><div className="panel-head"><div><h2>开启重要提醒</h2><p>待办、习惯、追剧、纪念日与订阅到期</p></div><button type="button" className="chip-button" disabled={busy} onClick={() => act("enableNotifications")}>{busy ? "开启中…" : "开启提醒"}</button></div>{(status || state.error) && <p role="status" className={styles.status}>{status || state.error}</p>}<button type="button" className={styles.settingsLink} onClick={onSettings}>查看提醒设置</button></section>;
   }
   return <section className={`panel ${styles.panel}`} aria-label="App 消息提醒">
-    <div className="panel-head"><div><h2>消息提醒</h2><p>{!supported ? "安装新版后开启" : !state ? "正在读取提醒状态…" : enabled ? `已开启 · ${state.pending} 条待提醒` : state.enabled ? "系统通知未允许" : "未开启"}</p></div>{supported ? !enabled && <button className="chip-button" type="button" disabled={busy || !state} onClick={() => act("enableNotifications")}>{busy ? "处理中…" : "允许手机提醒"}</button> : <a href="https://github.com/NZqiye/mobile-workbench/releases/latest" target="_blank" rel="noopener noreferrer">下载新版</a>}</div>
-    <p className={styles.description}>待办、每日习惯、追剧、纪念日、订阅与话费到期都会提醒。</p>
-    <p className={styles.description}>提醒会安排到手机系统，后台、锁屏或暂时断网也能发送。电脑上修改的记录，需要先打开手机 App 同步。以下时间均为北京时间。</p>
+    <div className="panel-head"><div><h2>消息提醒</h2><p>{!supported ? "安装新版后开启" : !state ? "正在读取提醒状态…" : enabled ? "已开启" : state.enabled ? "系统通知未允许" : "未开启"}</p></div>{supported ? !enabled && <button className="chip-button" type="button" disabled={busy || !state} onClick={() => act("enableNotifications")}>{busy ? "处理中…" : "允许手机提醒"}</button> : <a href="https://github.com/NZqiye/mobile-workbench/releases/latest" target="_blank" rel="noopener noreferrer">下载新版</a>}</div>
+    {enabled && state.nextAt > 0 && <p className={styles.description}>下次提醒 · {formatTime(state.nextAt)}（北京时间）</p>}
     {supported && state && categories.some(([kind]) => state.channels?.[kind] === false) && <p className={styles.status} role="status">系统阻止了{categories.filter(([kind]) => state.channels?.[kind] === false).map(([, title]) => title).join("、")}提醒，请在通知设置中允许。</p>}
     {supported && state && !state.categories && <p className={styles.description}>当前安装包仅支持待办提醒，更新 App 后可接收全部提醒。</p>}
     {supported && state && <div className={styles.actions}>
@@ -64,9 +63,19 @@ export default function NativeNotificationPanel({ compact = false, onSettings })
       <button type="button" onClick={() => window.QiyeNative.openNotificationSettings()}>通知设置</button>
       {!state.exact && <button type="button" onClick={() => window.QiyeNative.openExactAlarmSettings()}>允许准时提醒</button>}
     </div>}
-    {supported && state && !state.exact && <p className={styles.description}>未开启“闹钟和提醒”权限时，系统可能延迟提醒。</p>}
-    {state?.lastSynced > 0 && <p className={styles.description}>最近同步 {formatTime(state.lastSynced)}{enabled && state.nextAt > 0 ? ` · 下次 ${formatTime(state.nextAt)}` : ""}</p>}
-    <p className={styles.description}>纪念日支持公历和农历。追剧只提醒已同步的排期，话费充值日按当前余额估算。强行停止 App 后需重新打开；若仍收不到，请允许后台运行并取消电池限制。</p>
+    <details className={styles.rules}>
+      <summary>提醒时间与规则</summary>
+      <dl>
+        <div><dt>待办</dt><dd>按设置时间提醒，已完成的不提醒</dd></div>
+        <div><dt>习惯打卡</dt><dd>每天 21:00，汇总未打卡习惯；当天全部完成则不提醒</dd></div>
+        <div><dt>追剧</dt><dd>有更新的当天 20:00 提醒；看完或弃剧不提醒</dd></div>
+        <div><dt>纪念日</dt><dd>提前 1 天和当天 09:00，支持公历、农历</dd></div>
+        <div><dt>订阅与话费</dt><dd>提前 3 天和当天 09:00；永久会员不提醒，话费按余额估算</dd></div>
+      </dl>
+      <p>以上均为北京时间。电脑上修改后，打开手机 App 同步一次。</p>
+      <p>已安排的提醒可在锁屏、离线时发送。若有延迟或收不到，请检查通知、准时提醒和后台运行权限；强行停止后需重新打开 App。</p>
+      {state?.lastSynced > 0 && <p>最近同步 · {formatTime(state.lastSynced)}</p>}
+    </details>
     {(status || state?.error) && <p className={styles.status} role="status">{status || state.error}</p>}
   </section>;
 }

@@ -7,3 +7,11 @@
 .panel :is(button, a):focus-visible { outline: 2px solid var(--ios-blue); outline-offset: 3px; }
 .status { margin: 12px 0 0; color: var(--ios-ink); font-size: 13px; line-height: 1.7; }
 .settingsLink { border: 0; padding: 12px 0 0; color: var(--ios-blue); background: transparent; font: inherit; font-size: 13px; min-height: 44px; }
+.rules { margin-top: 12px; font-size: 14px; line-height: 1.7; }
+.rules summary { min-height: 44px; align-content: center; cursor: pointer; color: var(--ios-ink); }
+.rules summary:focus-visible { outline: 2px solid var(--ios-blue); outline-offset: 3px; }
+.rules dl { margin: 8px 0; }
+.rules dl > div { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); gap: 12px; padding: 8px 0; }
+.rules dt { font-weight: 600; }
+.rules dd { margin: 0; }
+.rules p { margin: 8px 0 0; color: var(--ios-muted); overflow-wrap: anywhere; }

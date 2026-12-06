@@ -127,7 +127,7 @@ test('all five reminder types have stable IDs, Beijing times and no private note
   const schedule = nativeReminderSchedule(source, now);
   assert.deepEqual([...new Set(schedule.map(item => item.kind))].sort(), ['anniversaries', 'habits', 'subscriptions', 'tasks', 'watch']);
   const show = schedule.find(item => item.id.startsWith('watch:show:'));
-  assert.equal(show.at, Date.parse('2026-11-27T21:30:00+08:00'));
+  assert.equal(show.at, Date.parse('2026-11-27T20:00:00+08:00'));
   assert.match(show.title, /第2季 第1、2、3、4、5、6集/);
   assert.equal(schedule.filter(item => item.id.startsWith('watch:tmdb-tv-42')).length, 1);
   assert.match(schedule.find(item => item.id.startsWith('watch:tmdb-tv-42')).title, /7、8/);
@@ -142,6 +142,47 @@ test('all five reminder types have stable IDs, Beijing times and no private note
   assert.equal(JSON.stringify(schedule).includes('不提醒'), false);
   assert.deepEqual(nativeReminderSchedule({}, now), []);
   assert.equal(schedule.some(item => item.id === 'done'), false);
+});
+
+test('watch reminders use 20:00 Beijing time regardless of air time and omit inactive shows', async () => {
+  const { nativeReminderSchedule } = await import('../lib/native-reminders.js');
+  const now = Date.parse('2026-11-26T10:00:00+08:00');
+  const active = [
+    { id: 'morning', title: '早间更新', airTime: '08:00', nextAirDate: '2026-11-26', updateEpisodes: '3' },
+    { id: 'late', title: '深夜更新', airTime: '23:30', episodeSchedule: [{ date: '2026-11-26', episode: 4 }] },
+    { id: 'missing', title: '无播出时间', nextAirDate: '2026-11-26' },
+    { id: 'invalid', title: '无效播出时间', airTime: 'invalid', nextAirDate: '2026-11-26' },
+  ];
+  const inactive = ['已归档', '看过的剧', '暂停/弃剧'].map((status, index) => ({
+    id: `inactive-${index}`, title: status, status, nextAirDate: '2026-11-26', airTime: '08:00',
+  }));
+  const schedule = nativeReminderSchedule({ consultations: [...active, ...inactive] }, now);
+  assert.equal(schedule.length, active.length);
+  assert.ok(schedule.every(item => item.kind === 'watch' && item.at === Date.parse('2026-11-26T20:00:00+08:00')));
+  assert.ok(schedule.every(item => item.at > now));
+  assert.equal(schedule.some(item => item.id.includes('inactive-')), false);
+});
+
+test('watch reminders keep update dates and the existing 24-hour missed-reminder window', async () => {
+  const { nativeReminderSchedule } = await import('../lib/native-reminders.js');
+  const source = { consultations: [
+    { id: 'yesterday', title: '昨天更新', airTime: '23:30', nextAirDate: '2026-11-25' },
+    { id: 'today', title: '今天更新', airTime: '08:00', nextAirDate: '2026-11-26' },
+    { id: 'tomorrow', title: '明天更新', airTime: '08:00', nextAirDate: '2026-11-27' },
+    { id: 'old', title: '过期更新', nextAirDate: '2026-11-24' },
+  ] };
+  const before = Date.parse('2026-11-26T19:59:00+08:00');
+  const beforeSchedule = nativeReminderSchedule(source, before);
+  assert.equal(beforeSchedule.find(item => item.id.startsWith('watch:today:')).at, Date.parse('2026-11-26T20:00:00+08:00'));
+  assert.ok(beforeSchedule.find(item => item.id.startsWith('watch:today:')).at > before);
+  assert.equal(beforeSchedule.find(item => item.id.startsWith('watch:yesterday:')).at, Date.parse('2026-11-25T20:00:00+08:00'));
+  assert.equal(beforeSchedule.some(item => item.id.startsWith('watch:old:')), false);
+  const after = Date.parse('2026-11-26T20:01:00+08:00');
+  const afterSchedule = nativeReminderSchedule(source, after);
+  assert.ok(afterSchedule.find(item => item.id.startsWith('watch:today:')).at < after);
+  assert.ok(afterSchedule.find(item => item.id.startsWith('watch:tomorrow:')).at > after);
+  assert.equal(afterSchedule.some(item => item.id.startsWith('watch:yesterday:')), false);
+  assert.equal(afterSchedule.some(item => item.id.startsWith('watch:old:')), false);
 });
 
 test('completed habits omit today while future daily reminders remain available', async () => {

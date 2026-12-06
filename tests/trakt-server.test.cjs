@@ -124,18 +124,38 @@ test("missing or insecure callback configuration returns a safe status without o
     const h = harness({ env });
     const status = await h.context.traktStatus(h.request("status"));
     assert.equal(status.status, 200);
-    assert.equal((await status.json()).configured, false);
+    const body = await status.json();
+    assert.equal(body.configured, false);
+    assert.equal(body.needsInitialSync, true);
     assert.equal((await h.context.traktConnect(h.request("connect", {}))).status, 503);
     assert.equal(h.queries.length, 0);
   }
 });
 
-test("status keeps the last completed time when a scoped watermark is absent", async () => {
+test("status preserves legacy display time without counting it as a current-account sync watermark", async () => {
   const h = harness();
   await h.connected({ lastSyncedAt: "2026-12-05T16:20:00.000Z", syncWatermarks: {} });
   const response = await h.context.traktStatus(h.request("status"));
   assert.equal(response.status, 200);
-  assert.equal((await response.json()).lastSyncedAt, "2026-12-05T16:20:00.000Z");
+  const body = await response.json();
+  assert.equal(body.lastSyncedAt, "2026-12-05T16:20:00.000Z");
+  assert.equal(body.needsInitialSync, true);
+});
+
+test("initial sync status requires a valid watermark for the current immutable account", async () => {
+  const valid = { lastSyncedAt: "2026-10-01T07:00:00.000Z" };
+  for (const [accountId, syncWatermarks, expected] of [
+    ["trakt:account-1", { "trakt:another-account": valid }, true],
+    ["", { "trakt:account-1": valid }, true],
+    ["trakt:account-1", { "trakt:account-1": { lastSyncedAt: "invalid" } }, true],
+    ["trakt:account-1", { "trakt:account-1": valid }, false],
+  ]) {
+    const h = harness();
+    await h.connected({ accountId, lastSyncedAt: "2026-12-05T16:20:00.000Z", syncWatermarks });
+    const response = await h.context.traktStatus(h.request("status"));
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).needsInitialSync, expected);
+  }
 });
 
 test("connected accounts can add searched movies and shows to the Trakt watchlist", async () => {
@@ -633,6 +653,47 @@ test("unchanged activity does not repeat a full read merely because metadata was
   assert.equal(start.unchanged, true);
 });
 
+test("a completed sync older than thirty days stays unchanged when Trakt activity is unchanged", async () => {
+  const activity = { movies: { watched_at: "2026-10-01T00:00:00Z" } };
+  const h = harness({ fetch: async () => result(activity) });
+  const lastSyncedAt = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000).toISOString();
+  await h.connected({ syncWatermarks: { "trakt:account-1": {
+    lastSyncedAt, activitiesHash: h.context.activitiesHash(activity),
+    resourceHashes: h.context.activitySnapshot(activity).resources,
+  } } });
+  const response = await h.context.traktSync(h.request("sync", { step: "start" }));
+  assert.equal(response.status, 200);
+  const start = await response.json();
+  assert.equal(start.unchanged, true);
+  assert.equal(start.syncId, undefined);
+  assert.equal(h.calls.length, 1);
+});
+
+test("activity after thirty days still uses an additive incremental snapshot unless explicitly forced", async () => {
+  const previousActivity = { movies: { watched_at: "2026-10-01T00:00:00Z" } };
+  const currentActivity = { movies: { watched_at: "2026-12-06T00:00:00Z" } };
+  const h = harness({ fetch: async url => url.includes("last_activities") ? result(currentActivity)
+    : result([], 200, { "X-Pagination-Page-Count": "0", "X-Pagination-Item-Count": "0" }) });
+  const lastSyncedAt = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000).toISOString();
+  await h.connected({ syncWatermarks: { "trakt:account-1": {
+    lastSyncedAt, activitiesHash: h.context.activitiesHash(previousActivity),
+    resourceHashes: h.context.activitySnapshot(previousActivity).resources,
+  } } });
+  const start = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
+  assert.equal(start.mode, "incremental");
+  assert.deepEqual(start.resourcesToRead, ["history"]);
+  assert.equal(start.historyStartAt, new Date(Date.parse(lastSyncedAt) - 10 * 60 * 1000).toISOString());
+  assert.equal((await h.context.traktSync(h.request("sync", { step: "page", syncId: start.syncId, resource: "history", page: 1 }))).status, 200);
+  const verified = await (await h.context.traktSync(h.request("sync", { step: "verify", syncId: start.syncId }))).json();
+  assert.equal(verified.sourceSnapshot.complete, false);
+  assert.equal(verified.sourceSnapshot.incremental, true);
+  assert.equal((await h.context.traktSync(h.request("sync", { step: "complete", syncId: start.syncId }))).status, 200);
+  const forced = await (await h.context.traktSync(h.request("sync", { step: "start", force: true }))).json();
+  assert.equal(forced.mode, "full");
+  assert.equal(forced.historyStartAt, "");
+  assert.deepEqual(forced.resourcesToRead, ["history", "movies", "shows", "seasons", "episodes"]);
+});
+
 test("an older watermark without resource hashes upgrades to an additive incremental sync", async () => {
   const previousActivity = { movies: { watched_at: "2026-12-05T00:00:00Z" } };
   const currentActivity = { movies: { watched_at: "2026-12-06T00:00:00Z" } };
@@ -837,6 +898,7 @@ test("sync watermarks are scoped to the immutable Trakt account id", async () =>
       syncWatermarks: { [accountId]: { lastSyncedAt: "2026-12-05T00:00:00Z", activitiesHash: hash } } });
     const start = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
     assert.equal(start.unchanged === true, accountId === "trakt:account-1");
+    if (accountId !== "trakt:account-1") assert.equal(start.mode, "full");
   }
 });
 

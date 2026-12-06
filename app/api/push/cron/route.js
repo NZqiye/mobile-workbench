@@ -34,7 +34,9 @@ export async function GET(request) {
       try { plans = JSON.parse(row.note || "[]"); } catch { continue; }
       let changed = false;
       for (const plan of Array.isArray(plans) ? plans : []) {
-        const due = plan.reminderAt && !plan.reminderSentAt && new Date(plan.reminderAt).getTime() <= now;
+        const reminderAt = String(plan.reminderAt || "").replace(/^(\d{4}-\d{2}-\d{2})$/, "$1T00:00:00");
+        const at = Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/.test(reminderAt) ? reminderAt : `${reminderAt}+08:00`);
+        const due = reminderAt && !plan.reminderSentAt && at <= now;
         if (!due || plan.status === "已完成") continue;
         const payload = JSON.stringify({ title: "工作台提醒", body: plan.title || "有一项任务到时间了", url: "/" });
         let delivered = false;
