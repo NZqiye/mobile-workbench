@@ -26,6 +26,7 @@ import { nativeReminderTasks, nativeReminderSchedule, nativeSupportsHabitReminde
 import { fundNotificationSnapshot } from "../lib/fund-notification-snapshot";
 import { widgetSnapshot } from "../lib/native-widgets";
 import { activeAccountId, activeAccountStorageKey, accountStorageKey, selectAccountStorage } from "../lib/account-storage";
+import { applyAssetOrder, normalizeAssetOrder, mergeAssetOrder, reorderAssetIds } from "../lib/asset-order";
 import { parseEpisodeList, watchEntriesForDate } from "../lib/watch-schedule";
 import watchDetailStyles from "./components/watch-detail.module.css";
 import watchCalendarStyles from "./components/watch-calendar.module.css";
@@ -43,6 +44,7 @@ import { withDefaultChineseHolidays } from "../lib/china-holidays";
 import { recentWatchedMedia } from "../lib/recent-watch-media";
 import { WeeklyChart, MealBreakdown } from "./components/statistics-charts";
 import StockPriceChart from "./components/stock-price-chart";
+import DragHandleIcon from "./components/drag-handle-icon";
 import "./components/stock-lists.css";
 import "./components/android-app.css";
 import "./components/mobile-watch.css";
@@ -1109,6 +1111,7 @@ function mergeCloudWithLocal(cloud) {
     deletedTmdbWatchlist,
     watchCheckins: mergedWatchCheckins,
     assetRecords: mergeSyncedItems("assetRecords", readAssetRecords(), cloudAssetRecords(cloud), cloud),
+    assetOrder: mergeAssetOrder(readStorage("assetOrder", null), cloud.assetOrder),
     subscriptionRecords: mergeSyncedItems("subscriptionRecords", readStorage("subscriptionRecords", []), cloud.subscriptionRecords, cloud),
     travelRecords: mergeSyncedItems("travelRecords", readStorage("travelRecords", []), cloud.travelRecords, cloud),
     dietRecords: mergeSyncedItems("dietRecords", readStorage("dietRecords", []), cloud.dietRecords, cloud),
@@ -2631,7 +2634,7 @@ function MarketBoard({ compact = false, onAssetsChange }) {
                     }}
                     onPointerDown={(event) => startQuoteDrag(event, quote.symbol)}
                   >
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 3-3 3 3M8 10h8M8 14h8m-7 5 3 3 3-3" /></svg>
+                    <DragHandleIcon />
                   </button>
                 )}
                 <div className="quote-title">
@@ -3978,11 +3981,16 @@ function assetCategory(item) {
   }[item?.category] || "数码科技";
 }
 
-function AssetBoard({ items = [], status = "服役中", onAdd, onUpdate, onDelete }) {
+function AssetBoard({ items = [], order = [], status = "服役中", onAdd, onUpdate, onDelete, onReorder }) {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const formHeadingRef = useRef(null);
   const editButtonRef = useRef(null);
+  const assetDragRef = useRef(null);
+  const dragOrderRef = useRef([]);
+  const [dragOrder, setDragOrder] = useState(null);
+  const [draggingId, setDraggingId] = useState("");
+  const [sortStatus, setSortStatus] = useState("");
   const [formName, setFormName] = useState("");
   const [formPrice, setFormPrice] = useState("");
   const [formDate, setFormDate] = useState(todayKey());
@@ -3999,9 +4007,10 @@ function AssetBoard({ items = [], status = "服役中", onAdd, onUpdate, onDelet
   const matchingIcons = iconQuery.trim()
     ? [...new Set(assetIconCategories.filter((category) => category.id !== "common").flatMap((category) => category.icons.filter((icon) => `${assetIconLabel(icon)} ${icon} ${category.label}`.toLowerCase().includes(iconQuery.trim().toLowerCase()))))]
     : assetIconCategories.find((category) => category.id === iconTab)?.icons || [];
-  const assetList = Array.isArray(items) ? items : [];
+  const assetList = applyAssetOrder(Array.isArray(items) ? items : [], order);
   const activeItems = assetList.filter((item) => item.status === "服役中");
-  const visibleItems = assetList.filter((item) => (item.status || "服役中") === status);
+  const savedVisibleItems = assetList.filter((item) => (item.status || "服役中") === status);
+  const visibleItems = dragOrder ? dragOrder.map((id) => savedVisibleItems.find((item) => item.id === id)).filter(Boolean) : savedVisibleItems;
   const totalAmount = activeItems.reduce((sum, item) => sum + (Number(item.price) || 0), 0);
   const today = new Date();
   const avgDaily = activeItems.reduce((sum, item) => {
@@ -4026,6 +4035,116 @@ function AssetBoard({ items = [], status = "服役中", onAdd, onUpdate, onDelet
       editButtonRef.current = null;
     }
   }, [showForm, editingId]);
+
+  function startAssetDrag(event, id) {
+    if (event.button !== 0 || event.isPrimary === false || assetDragRef.current || showForm || !onReorder) return;
+    const list = event.currentTarget.closest(".asset-list");
+    const row = event.currentTarget.closest("[data-asset-id]");
+    let scrollElement = list.parentElement;
+    while (scrollElement && !(scrollElement.scrollHeight > scrollElement.clientHeight && /auto|scroll/.test(getComputedStyle(scrollElement).overflowY))) scrollElement = scrollElement.parentElement;
+    const ids = visibleItems.map((item) => item.id);
+    dragOrderRef.current = ids;
+    assetDragRef.current = { id, pointerId: event.pointerId, list, row, items, order, scrollElement: scrollElement || document.scrollingElement, initialIds: ids, startY: event.clientY, y: event.clientY, x: event.clientX, grabOffset: event.clientY - row.getBoundingClientRect().top, offset: 0, active: false, frame: 0, lastFrame: 0 };
+    list.setPointerCapture(event.pointerId);
+  }
+
+  function positionDraggedAsset() {
+    const drag = assetDragRef.current;
+    if (!drag?.active) return;
+    const rect = drag.row.getBoundingClientRect();
+    const bounds = drag.list.getBoundingClientRect();
+    const top = Math.max(bounds.top, Math.min(drag.y - drag.grabOffset, bounds.bottom - rect.height));
+    drag.offset = top - (rect.top - drag.offset);
+    drag.row.style.setProperty("--asset-drag-offset", `${drag.offset}px`);
+  }
+
+  function updateAssetDrag() {
+    const drag = assetDragRef.current;
+    if (!drag?.active) return;
+    positionDraggedAsset();
+    const bounds = drag.list.getBoundingClientRect();
+    if (drag.x < bounds.left - 40 || drag.x > bounds.right + 40) return;
+    const center = drag.y - drag.grabOffset + drag.row.getBoundingClientRect().height / 2;
+    const rows = [...drag.list.querySelectorAll("[data-asset-id]")];
+    const sourceIndex = rows.indexOf(drag.row);
+    const targetIndex = rows.filter((row, index) => {
+      const rect = row.getBoundingClientRect();
+      return row !== drag.row && center > rect.top + rect.height / 2 + (index < sourceIndex ? -4 : 4);
+    }).length;
+    const ids = [...dragOrderRef.current];
+    const currentIndex = ids.indexOf(drag.id);
+    if (currentIndex === targetIndex || currentIndex < 0) return;
+    ids.splice(currentIndex, 1);
+    ids.splice(targetIndex, 0, drag.id);
+    dragOrderRef.current = ids;
+    setDragOrder(ids);
+  }
+
+  function scrollAssetDrag(time) {
+    const drag = assetDragRef.current;
+    if (!drag?.active) return;
+    const scroll = drag.scrollElement;
+    const bounds = scroll === document.scrollingElement ? { top: 0, bottom: window.innerHeight } : scroll.getBoundingClientRect();
+    const header = document.querySelector(".phone-status")?.getBoundingClientRect();
+    const bottomNav = document.querySelector(".bottom-nav")?.getBoundingClientRect();
+    const top = Math.max(bounds.top, header?.bottom || 0);
+    const bottom = Math.min(bounds.bottom, bottomNav?.height ? bottomNav.top : window.innerHeight, window.innerHeight);
+    const speed = drag.y < top + 48 ? -Math.min(1, (top + 48 - drag.y) / 48) : drag.y > bottom - 48 ? Math.min(1, (drag.y - bottom + 48) / 48) : 0;
+    const elapsed = drag.lastFrame ? Math.min(time - drag.lastFrame, 32) : 16;
+    drag.lastFrame = time;
+    scroll.scrollTop += speed * elapsed * .6;
+    updateAssetDrag();
+    drag.frame = requestAnimationFrame(scrollAssetDrag);
+  }
+
+  function moveDraggedAsset(event) {
+    const drag = assetDragRef.current;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    drag.y = event.clientY;
+    drag.x = event.clientX;
+    if (!drag.active) {
+      if (Math.abs(drag.y - drag.startY) < 6) return;
+      drag.active = true;
+      setDraggingId(drag.id);
+      drag.frame = requestAnimationFrame(scrollAssetDrag);
+    }
+    event.preventDefault();
+    updateAssetDrag();
+  }
+
+  function finishAssetDrag(event, cancelled = false) {
+    const drag = assetDragRef.current;
+    if (!drag || (event.pointerId != null && event.pointerId !== drag.pointerId)) return;
+    cancelAnimationFrame(drag.frame);
+    drag.row.style.removeProperty("--asset-drag-offset");
+    assetDragRef.current = null;
+    setDraggingId("");
+    setDragOrder(null);
+    if (drag.list.hasPointerCapture(drag.pointerId)) drag.list.releasePointerCapture(drag.pointerId);
+    if (!drag.active) return;
+    if (cancelled) setSortStatus("已取消移动");
+    else if (dragOrderRef.current.some((id, index) => id !== drag.initialIds[index])) {
+      onReorder(dragOrderRef.current, status);
+      setSortStatus("已保存物品顺序");
+    }
+  }
+
+  function moveAssetWithKeyboard(id, direction) {
+    if (assetDragRef.current || showForm || !onReorder) return;
+    const ids = visibleItems.map((item) => item.id);
+    const index = ids.indexOf(id), target = index + direction;
+    if (index < 0 || target < 0 || target >= ids.length) return;
+    [ids[index], ids[target]] = [ids[target], ids[index]];
+    onReorder(ids, status);
+    setSortStatus(`已移至第 ${target + 1} 位`);
+  }
+
+  useLayoutEffect(() => { positionDraggedAsset(); }, [visibleItems, draggingId]);
+  useEffect(() => {
+    const drag = assetDragRef.current;
+    if (drag && (drag.items !== items || drag.order !== order || showForm)) finishAssetDrag({}, true);
+  }, [items, order, showForm]);
+  useEffect(() => () => { if (assetDragRef.current) cancelAnimationFrame(assetDragRef.current.frame); }, []);
 
   function resetForm() {
     setIconQuery("");
@@ -4130,10 +4249,11 @@ function AssetBoard({ items = [], status = "服役中", onAdd, onUpdate, onDelet
       </div>
       <button className="asset-add-btn" type="button" onClick={() => { editButtonRef.current = null; resetForm(); setShowForm(true); }}>+ 添加物品</button>
       {!editingId && assetForm}
-      <div className="asset-list">
+      <span className="asset-sort-status" role="status">{sortStatus}</span>
+      <div className="asset-list" onPointerMove={moveDraggedAsset} onPointerUp={finishAssetDrag} onPointerCancel={(event) => finishAssetDrag(event, true)} onLostPointerCapture={(event) => finishAssetDrag(event, true)} onKeyDown={(event) => { if (event.key === "Escape" && assetDragRef.current) { event.preventDefault(); finishAssetDrag(event, true); } }}>
         {visibleItems.length === 0 && <p className="empty">还没有{status}的资产。</p>}
         {visibleItems.map((item) => (
-          <div className={`asset-row ${item.status !== "服役中" && editingId !== item.id ? "asset-retired" : ""}`} key={item.id}>
+          <div className={`asset-row ${item.status !== "服役中" && editingId !== item.id ? "asset-retired" : ""} ${draggingId === item.id ? "asset-dragging" : ""}`} data-asset-id={item.id} key={item.id}>
             <div className="asset-row-main">
               <div className="asset-row-icon"><AssetIcon name={item.icon} size={36} /></div>
               <div className="asset-row-info">
@@ -4150,6 +4270,7 @@ function AssetBoard({ items = [], status = "服役中", onAdd, onUpdate, onDelet
               <span className={`asset-status-tag ${item.status === "服役中" ? "active" : ""}`}>{item.status}</span>
               <button type="button" aria-expanded={showForm && editingId === item.id} onClick={(event) => startEdit(item, event.currentTarget)}>编辑</button>
               <button type="button" onClick={() => { if (window.confirm("确定删除" + item.name + "？")) { onDelete(item.id); if (editingId === item.id) resetForm(); } }}>删除</button>
+              <button className="asset-drag-handle" type="button" title="拖动排序" aria-label={`拖动调整 ${item.name} 的顺序，或使用上下方向键`} aria-keyshortcuts="ArrowUp ArrowDown" disabled={showForm || visibleItems.length < 2} onPointerDown={(event) => startAssetDrag(event, item.id)} onKeyDown={(event) => { if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); moveAssetWithKeyboard(item.id, event.key === "ArrowUp" ? -1 : 1); } }}><DragHandleIcon /></button>
             </div>
             {editingId === item.id && assetForm}
           </div>
@@ -6366,6 +6487,7 @@ export default function Workbench() {
   const [consultations, setConsultations] = useState([]);
   const [watchCheckins, setWatchCheckins] = useState([]);
   const [assetItems, setAssetItems] = useState([]);
+  const [assetOrder, setAssetOrder] = useState({ ids: [], updatedAt: 0 });
   const [subscriptionRecords, setSubscriptionRecords] = useState([]);
   const [travelRecords, setTravelRecords] = useState([]);
   const [dietRecords, setDietRecords] = useState([]);
@@ -6542,6 +6664,11 @@ export default function Workbench() {
       setAssetItems(cloud.assetRecords);
       writeStorage("assetRecords", cloud.assetRecords);
     }
+    if (cloud.assetOrder != null) {
+      const nextAssetOrder = normalizeAssetOrder(cloud.assetOrder);
+      setAssetOrder(nextAssetOrder);
+      writeStorage("assetOrder", nextAssetOrder);
+    }
     if (Array.isArray(cloud.travelRecords)) {
       setTravelRecords(cloud.travelRecords);
       writeStorage("travelRecords", cloud.travelRecords);
@@ -6653,6 +6780,7 @@ export default function Workbench() {
         saveCloudItem(nextSession, "deletedHabitIds", merged.deletedHabitIds),
         saveCloudItem(nextSession, `done:${todayKey()}`, merged[`done:${todayKey()}`]),
         saveCloudItem(nextSession, "assetRecords", merged.assetRecords),
+        saveCloudItem(nextSession, "assetOrder", merged.assetOrder),
         saveCloudItem(nextSession, "subscriptionRecords", merged.subscriptionRecords),
         saveCloudItem(nextSession, "travelRecords", merged.travelRecords),
         saveCloudItem(nextSession, "assets", merged.assets),
@@ -6694,6 +6822,7 @@ export default function Workbench() {
         saveCloudItem(nextSession, "deletedHabitIds", merged.deletedHabitIds),
         saveCloudItem(nextSession, `done:${todayKey()}`, merged[`done:${todayKey()}`]),
         saveCloudItem(nextSession, "assetRecords", merged.assetRecords),
+        saveCloudItem(nextSession, "assetOrder", merged.assetOrder),
         saveCloudItem(nextSession, "subscriptionRecords", merged.subscriptionRecords),
         saveCloudItem(nextSession, "travelRecords", merged.travelRecords),
         saveCloudItem(nextSession, "assets", merged.assets),
@@ -6757,6 +6886,7 @@ export default function Workbench() {
     setWatchCheckins(savedWatchCheckins);
     writeStorage("watchCheckins", savedWatchCheckins);
     setAssetItems(readAssetRecords());
+    setAssetOrder(normalizeAssetOrder(readStorage("assetOrder", null)));
     setSubscriptionRecords(readStorage("subscriptionRecords", []));
     setTravelRecords(readStorage("travelRecords", []));
     const savedAnniversaries = readStorage("anniversaries", []);
@@ -7932,6 +8062,13 @@ export default function Workbench() {
     persist("assetRecords", next);
   }
 
+  function reorderAssets(ids, status) {
+    const nextIds = reorderAssetIds(assetItems, assetOrder.ids, ids, status);
+    const next = { ids: nextIds, updatedAt: Date.now() };
+    setAssetOrder(next);
+    persist("assetOrder", next);
+  }
+
   function addSubscription(values) {
     const item = stampItem({ id: crypto.randomUUID(), ...values });
     const next = [item, ...subscriptionRecords];
@@ -8101,6 +8238,7 @@ export default function Workbench() {
       consultations,
       watchCheckins,
       assetRecords: assetItems,
+      assetOrder,
       subscriptionRecords,
       travelRecords,
       dietRecords,
@@ -8263,6 +8401,11 @@ export default function Workbench() {
       if (nextAssetRecords) {
         setAssetItems(nextAssetRecords);
         persist("assetRecords", nextAssetRecords);
+      }
+      if (payload.assetOrder != null) {
+        const nextAssetOrder = normalizeAssetOrder(payload.assetOrder);
+        setAssetOrder(nextAssetOrder);
+        persist("assetOrder", nextAssetOrder);
       }
       if (Array.isArray(payload.travelRecords)) {
         setTravelRecords(payload.travelRecords);
@@ -8715,7 +8858,7 @@ export default function Workbench() {
                       <button className={assetView === status ? "active" : ""} type="button" key={status} onClick={() => setAssetView(status)}>{status}</button>
                     ))}
                   </div>
-                  <AssetBoard key={assetView} items={assetItems} status={assetView} onAdd={addAsset} onUpdate={updateAsset} onDelete={deleteAsset} />
+                  <AssetBoard key={assetView} items={assetItems} order={assetOrder.ids} status={assetView} onAdd={addAsset} onUpdate={updateAsset} onDelete={deleteAsset} onReorder={reorderAssets} />
                 </>
               ) : assetSection === "travel" ? (
                 <TravelBoard items={travelRecords} onAdd={addTravel} onUpdate={updateTravel} onDelete={deleteTravel} />

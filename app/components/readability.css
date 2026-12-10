@@ -13,6 +13,15 @@
   color: var(--ios-ink) !important;
   background: var(--ios-panel-muted) !important;
 }
+.phone-shell.ios18-shell.visual-aligned .asset-row .asset-row-actions .asset-drag-handle {
+  color: var(--ios-muted-strong) !important;
+  background: transparent !important;
+}
+.phone-shell.ios18-shell.visual-aligned .asset-row .asset-row-actions .asset-drag-handle:is(:hover, :active, :focus-visible):not(:disabled),
+.phone-shell.ios18-shell.visual-aligned .asset-dragging .asset-row-actions .asset-drag-handle {
+  color: var(--ios-blue) !important;
+  background: var(--ios-blue-soft) !important;
+}
 .phone-shell.ios18-shell.visual-aligned :is(.life-countdown, .life-countdown strong, .life-countdown span, .life-edit-button) {
   color: var(--ios-blue) !important;
 }

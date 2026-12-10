@@ -46,3 +46,11 @@ test('invalid record collections and settings are rejected before any state can 
     assert.throws(() => backup.decodeMarkdownBackup(backup.encodeMarkdownBackup('# Export',{...payload(),...patch})));
   }
 });
+
+test('asset card order is optional in older backups and round-trips separately from asset contents', () => {
+  const original = { ...payload(), assetOrder: { ids: ['asset-2', 'asset-1'], updatedAt: 200 } };
+  assert.deepEqual(JSON.parse(JSON.stringify(backup.decodeMarkdownBackup(backup.encodeMarkdownBackup('# Export', original)))), original);
+  for (const assetOrder of [[], { ids: ['a', 2], updatedAt: 200 }, { ids: ['a'], updatedAt: -1 }, { ids: ['a'] }]) {
+    assert.throws(() => backup.decodeMarkdownBackup(JSON.stringify({ ...payload(), assetOrder })));
+  }
+});

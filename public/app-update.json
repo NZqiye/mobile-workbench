@@ -1,7 +1,7 @@
 {
-  "version": "1.1.28",
-  "versionCode": 30,
-  "url": "https://github.com/NZqiye/mobile-workbench/releases/download/android-v1.1.28/qiyeonline-1.1.28.apk",
-  "sha256": "66914ef960fc3a22784f0b24506c791ad7ea2b761bec105783eca397b123fbd0",
-  "notes": "新增每天 14:40 基金盈亏通知。交易日显示盘中估算，周末显示休市；只使用当天有效估值，缺数据或网络失败不会把旧收益当作今天。点击通知可直达基金页。可直接覆盖安装，保留原有记录。"
+  "version": "1.1.29",
+  "versionCode": 31,
+  "url": "https://github.com/NZqiye/mobile-workbench/releases/download/android-v1.1.29/qiyeonline-1.1.29.apk",
+  "sha256": "2ece8de551a8b3f4e11c5c8b72faf81ae22d09f712eb95037d9e88bb21dc72d9",
+  "notes": "我的资产支持拖动卡片调整顺序，顺序会随账号云同步并纳入 Markdown 备份；优化股市列表的拖动图标。保留已有提醒与个人记录，可直接覆盖安装。"
 }

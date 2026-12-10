@@ -31,7 +31,7 @@ test('native bridge sends fund snapshots independently from fixed reminders', as
   });
   port.onmessage({ data: JSON.stringify({ id: sent[0].id, notifications: { fundProfit: { count: 1 } } }) });
   assert.equal((await request).fundProfit.count, 1);
-  assert.equal(context.window.QiyeNative.version, '1.1.28');
+  assert.equal(context.window.QiyeNative.version, '1.1.29');
 });
 
 test('Java fund policy handles Beijing schedule, weekends, fresh quotes and failures', () => {

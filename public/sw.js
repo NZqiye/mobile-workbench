@@ -1,4 +1,4 @@
-const CACHE_NAME = "qiyeworkbench-v51";
+const CACHE_NAME = "qiyeworkbench-v52";
 const APP_SHELL = ["/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/avatar-cultivation.webp"];
 
 self.addEventListener("install", (event) => {
