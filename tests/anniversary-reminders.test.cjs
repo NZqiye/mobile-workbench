@@ -36,6 +36,15 @@ test('default Chinese holidays include visible 2027 records and preserve archive
   assert.equal(withDefaultChineseHolidays([{ id: 'holiday-2026-labor-day', archived: false }]).find(item => item.id === 'holiday-2026-labor-day').archived, false);
 });
 
+test('restoring default Chinese holidays clears only built-in holiday deletion markers', async () => {
+  const { restoreDefaultChineseHolidays } = await import('../lib/china-holidays.js');
+  const personal = { id: 'personal-date', title: '个人日子' };
+  const result = restoreDefaultChineseHolidays([personal], ['holiday-2027-national-day', 'personal-date']);
+  assert.deepEqual(result.deletedIds, ['personal-date']);
+  assert.equal(result.items.some(item => item.id === 'holiday-2027-national-day'), true);
+  assert.equal(result.items.find(item => item.id === 'personal-date'), personal);
+});
+
 test('solar anniversaries repeat across year boundaries while countdowns and dated holidays stay fixed', async () => {
   const { anniversaryDates, isOfficialHolidayRecord } = await import('../lib/anniversary-dates.js');
   assert.deepEqual(anniversaryDates({ date: '2000-01-01', type: 'birthday' }, '2026-12-31'), ['2027-01-01', '2028-01-01', '2029-01-01']);

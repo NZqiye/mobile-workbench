@@ -9447,6 +9447,7 @@ body:has(.ios18-shell.pony-theme-moon) { --select-accent: #496b82; --select-acce
 .ios18-shell .daybook-add { border: 0; }
 .ios18-shell .daybook-add > summary { padding: 12px 14px; border: 1px solid var(--daybook-line); border-radius: 12px; color: var(--daybook-accent); background: var(--ios-blue-soft); font-size: 14px; }
 .ios18-shell .daybook-add .anniversary-form { margin: 14px 0 0; }
+.ios18-shell .daybook-restore-defaults { justify-self: start; min-height: 40px; padding: 8px 12px; border: 1px solid var(--daybook-line); border-radius: 12px; color: var(--daybook-accent); background: var(--ios-blue-soft); font-size: 12px; font-weight: 650; }
 .ios18-shell .daybook-empty { margin: 0; padding: 18px 4px; color: var(--daybook-muted); text-align: center; font-size: 13px; line-height: 1.8; }
 .daybook-board :is(button, summary):focus-visible { outline: 2px solid var(--daybook-accent); outline-offset: 3px; }
 .daybook-icon-library { display: grid; gap: 18px; padding: 12px 0; }

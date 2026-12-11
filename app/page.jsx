@@ -40,7 +40,7 @@ import { anniversaryProgress } from "../lib/anniversary-progress";
 import { anniversaryMessage } from "../lib/anniversary-messages";
 import { anniversaryDates, anniversaryRepeat as getAnniversaryRepeat, isOfficialHolidayRecord, isPaydayAnniversary, isRecurringAnniversary } from "../lib/anniversary-dates";
 import { archive2026HolidayRecords, isAnniversaryArchived } from "../lib/anniversary-archive";
-import { withDefaultChineseHolidays } from "../lib/china-holidays";
+import { restoreDefaultChineseHolidays, withDefaultChineseHolidays } from "../lib/china-holidays";
 import { recentWatchedMedia } from "../lib/recent-watch-media";
 import { WeeklyChart, MealBreakdown } from "./components/statistics-charts";
 import StockPriceChart from "./components/stock-price-chart";
@@ -3500,7 +3500,7 @@ function itemMatchesQuery(item, query, fields) {
     .some((value) => String(value).toLowerCase().includes(keyword));
 }
 
-function DailyArrangement({ view = "habits", habits, done, tasks, anniversaries, onAddHabit, onToggleHabit, onDeleteHabit, onAddTask, onToggleTask, onDeleteTask, onAddAnniversary, onSaveAnniversary, onDeleteAnniversary, onRestoreAnniversary, onUpdateAnniversaryIcon }) {
+function DailyArrangement({ view = "habits", habits, done, tasks, anniversaries, onAddHabit, onToggleHabit, onDeleteHabit, onAddTask, onToggleTask, onDeleteTask, onAddAnniversary, onSaveAnniversary, onDeleteAnniversary, onRestoreAnniversary, onRestoreDefaultHolidays, onUpdateAnniversaryIcon }) {
   const [anniversaryType, setAnniversaryType] = useState("countdown");
   const [anniversaryRepeat, setAnniversaryRepeat] = useState("once");
   const [anniversaryCalendarType, setAnniversaryCalendarType] = useState("solar");
@@ -3703,6 +3703,7 @@ function DailyArrangement({ view = "habits", habits, done, tasks, anniversaries,
           <div className="daybook-form-actions"><button type="submit">{editingAnniversary ? "保存修改" : "添加日子"}</button>{editingAnniversary && <button className="daybook-form-cancel" type="button" onClick={resetAnniversaryForm}>取消</button>}</div>
         </form>
         </details>
+        <button className="daybook-restore-defaults" type="button" onClick={onRestoreDefaultHolidays}>恢复默认节日</button>
         <div className="daybook-filters" role="group" aria-label="筛选纪念日">
           {[{ id: "all", label: "全部日子", icon: "thiings:notebook-223yak" }, ...anniversaryTypes].map((type) => (
             <button key={type.id} type="button" aria-pressed={anniversaryFilter === type.id} onClick={() => setAnniversaryFilter(type.id)}><img className="daybook-filter-icon" src={bundledAssetUrl(thiingsIconByKey[type.icon])} width="24" height="24" alt="" />{type.label}<span>{visibleAnniversaries.filter((item) => type.id === "all" || (isRecurringAnniversary(item) ? "recurring" : item.type || "memory") === type.id).length}</span></button>
@@ -7750,6 +7751,14 @@ export default function Workbench() {
     persist("anniversaries", next);
   }
 
+  function restoreDefaultHolidays() {
+    const restored = restoreDefaultChineseHolidays(anniversaries, readDeletedIds("anniversaries"));
+    persistDeletedIds("anniversaries", restored.deletedIds);
+    setAnniversaries(restored.items);
+    persist("anniversaries", restored.items);
+    setSyncStatus(`已恢复默认节日 · ${nowText()}`);
+  }
+
   function deleteAnniversary(id) {
     markDeleted("anniversaries", id);
     const next = anniversaries.filter((item) => item.id !== id);
@@ -8813,6 +8822,7 @@ export default function Workbench() {
               onSaveAnniversary={addAnniversary}
               onDeleteAnniversary={deleteAnniversary}
               onRestoreAnniversary={restoreAnniversary}
+              onRestoreDefaultHolidays={restoreDefaultHolidays}
               onUpdateAnniversaryIcon={updateAnniversaryIcon}
             />
           )}
