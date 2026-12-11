@@ -25,9 +25,14 @@ function createWatchPageHarness(initial = {}, options = {}) {
     ...fflate, Blob, Buffer, Date, Map, Set, AbortController, AbortSignal, setTimeout,
     crypto: { randomUUID: () => "test-record" },
     currentSession: { current: { user: { id: "personal-workbench" } } },
+    cloudCollectionSaveRef: { current: {} },
     activeAccountId: () => state.accountId,
     readStorage: (name, fallback) => state.local[name] ?? fallback,
-    writeStorage: (name, value) => { state.local[name] = clone(value); state.localWrites.push({ name, value: clone(value) }); },
+    writeStorage: (name, value) => {
+      options.onLocalWrite?.(name, value, state);
+      state.local[name] = clone(value);
+      state.localWrites.push({ name, value: clone(value) });
+    },
     consultations: clone(initial.consultations || []), watchCheckins: clone(initial.watchCheckins || []),
     setConsultations: value => { context.consultations = clone(value); state.restored.push({ name: "consultations", value: clone(value) }); },
     setWatchCheckins: value => { context.watchCheckins = clone(value); state.restored.push({ name: "watchCheckins", value: clone(value) }); },
@@ -59,6 +64,14 @@ function createWatchPageHarness(initial = {}, options = {}) {
       return reply(200, { revision: state.revision });
     },
   });
+  context.tryWriteStorage = (name, value) => {
+    try {
+      context.writeStorage(name, value);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   vm.runInContext(fs.readFileSync(path.join(root, "lib/watch-sync-codec.js"), "utf8").replace(/^import .*;\r?\n/gm, "").replace(/export /g, ""), context);
   vm.runInContext(fs.readFileSync(path.join(root, "lib/watch-import.js"), "utf8").replace(/export /g, ""), context);
   const helpers = [

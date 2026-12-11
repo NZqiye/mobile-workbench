@@ -57,14 +57,14 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
     return data;
   }
 
-  async function synchronize(signal = lifecycle.current.signal) {
+  async function synchronize(signal = lifecycle.current.signal, force = false) {
     const current = ++operation.current;
     inFlight.current = true;
     lastCheck.current = Date.now();
-    setBusy("syncing"); setError(""); setSummary(null); setConfirmDisconnect(false);
+    setBusy(force ? "full-syncing" : "syncing"); setError(""); setSummary(null); setConfirmDisconnect(false);
     try {
       const result = await runTraktSync({
-        signal, force: false, request: body => api("sync", body, signal),
+        signal, force, request: body => api("sync", body, signal),
         applyImport: (payload, activeSignal) => apply.current(payload, activeSignal),
         exportTmdb: details => {
           if (!signal.aborted && current === operation.current) setFeedback("Trakt 已保存，正在更新 TMDB 评分与片单…");
@@ -74,18 +74,34 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
       });
       if (signal.aborted || current !== operation.current) return;
       setSummary(result);
+      if (!result.partial && (result.imported === true || result.unchanged === true)) {
+        setConnection(previous => ({
+          ...previous, needsInitialSync: false,
+          lastSyncedAt: result.unchanged && previous?.lastSyncedAt ? previous.lastSyncedAt : new Date(Date.now()).toISOString(),
+        }));
+      }
       const sourceMessage = result.unchanged ? "Trakt 记录已是最新。"
         : result.partial ? "Trakt 仍在更新，本次读取到的观影记录已安全保存；稍后同步会继续补齐。"
           : result.incremental ? "Trakt 变化已增量同步。"
             : "Trakt 观影记录与评分已保存。";
+      const localCacheMessage = result.localCacheSaved === false
+        ? "云端保存已完成，但本机缓存写入失败；重新打开可从云端恢复。"
+        : "";
       const tmdb = result.tmdb;
       const exportIncomplete = tmdb?.ok === false || tmdb?.failed > 0 || tmdb?.pending > 0;
-      setFeedback(`${sourceMessage}${exportIncomplete ? `TMDB 已写入 ${tmdb.exported || 0} 项，其余可再次更新重试。` : tmdb?.exported ? `TMDB 已写入 ${tmdb.exported} 项。` : tmdb?.ok ? "TMDB 已是最新。" : ""}`);
+      setFeedback(`${sourceMessage}${localCacheMessage}${exportIncomplete ? `TMDB 已写入 ${tmdb.exported || 0} 项，其余可再次更新重试。` : tmdb?.exported ? `TMDB 已写入 ${tmdb.exported} 项。` : tmdb?.ok ? "TMDB 已是最新。" : ""}`);
       if (exportIncomplete) {
         const firstError = tmdb.errors?.[0];
         setError((typeof firstError === "string" ? firstError : firstError?.message) || "TMDB 同步未全部完成，Trakt 记录已保留，请稍后重试。");
       }
-      setConnection(await api("status", null, signal));
+      try {
+        const status = await api("status", null, signal);
+        if (!signal.aborted && current === operation.current) setConnection(status);
+      } catch {
+        if (!signal.aborted && current === operation.current) {
+          setError(previous => `${previous ? `${previous} ` : ""}连接状态暂时无法刷新，请点击“重新检查连接”重试。`);
+        }
+      }
     } catch (failure) {
       if (signal.aborted || current !== operation.current) return;
       setError(failure.message || "同步中断，请重试；重复记录会自动跳过。"); setFeedback("");
@@ -201,7 +217,8 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
   const connected = connection?.connected;
   const pending = busy === "authorizing";
   const needsInitialSync = connection?.needsInitialSync ?? !connection?.lastSyncedAt;
-  const syncLabel = busy === "syncing" ? "同步中…" : needsInitialSync ? "首次完整同步" : "增量更新";
+  const syncLabel = busy === "syncing" ? "更新中…" : "增量更新";
+  const fullSyncLabel = busy === "full-syncing" ? "同步中…" : needsInitialSync ? "首次完整同步" : "完整同步";
   return <section className={`panel ${styles.panel}`} aria-label="Trakt 观影同步" aria-busy={Boolean(busy)}>
     <div className="panel-head"><div><h2>Trakt 观影同步</h2><p>播放器里记一次，观影记录自动带回来</p></div><span className={`tag ${connected ? styles.connected : ""}`}>{connected ? "已连接" : pending ? "等待授权" : "未连接"}</span></div>
     <p className={styles.description}>每天北京时间早上 7 点左右自动增量更新，首次同步会完整导入观影记录。</p>
@@ -211,7 +228,10 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
         {connection?.configured === false && <p className={styles.feedback}>Trakt 接入尚未配置完成，配置好后即可在这里一键授权。</p>}
         {connection?.needsAuthorization && <p className={styles.feedback}>Trakt 授权已失效，请重新连接；已有观影记录会保留。</p>}
         <div className={styles.actions}>
-          {connected ? <button className={`chip-button ${styles.primary}`} type="button" disabled={Boolean(busy)} onClick={() => synchronize(lifecycle.current.signal)}>{syncLabel}</button>
+          {connected ? <>
+            <button className={`chip-button ${needsInitialSync ? "" : styles.primary}`} type="button" disabled={Boolean(busy) || needsInitialSync} title={needsInitialSync ? "请先完成首次完整同步，再使用增量更新。" : undefined} onClick={() => synchronize(lifecycle.current.signal, false)}>{syncLabel}</button>
+            <button className={`chip-button ${needsInitialSync ? styles.primary : ""}`} type="button" disabled={Boolean(busy)} onClick={() => synchronize(lifecycle.current.signal, true)}>{fullSyncLabel}</button>
+          </>
             : <button className={`chip-button ${styles.primary}`} type="button" disabled={Boolean(busy) || !connection?.configured} onClick={connect}>{busy === "connecting" ? "准备授权…" : busy === "checking" ? "检查连接…" : pending ? "等待 Trakt 授权…" : connection?.needsAuthorization ? "重新授权 Trakt" : "连接 Trakt"}</button>}
           {!pending && (connected || connection?.pending) && <button className="chip-button" type="button" disabled={Boolean(busy)} onClick={() => setConfirmDisconnect(true)}>断开连接</button>}
           {pending && <button className="chip-button" type="button" onClick={disconnect}>取消本次授权</button>}

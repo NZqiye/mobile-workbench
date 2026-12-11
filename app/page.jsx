@@ -21,7 +21,7 @@ import MobileNavigation from "./components/mobile-navigation";
 import BookShelf from "./components/book-shelf";
 import { bundledAssetUrl } from "../lib/bundled-assets";
 import NativeNotificationPanel from "./components/native-notification-panel";
-import { decodeSyncPayload, encodeSyncPayload, watchSyncEncoding } from "../lib/watch-sync-codec";
+import { decodeSyncPayload, encodeSyncPayload, watchSyncDecodedLimit, watchSyncEncoding } from "../lib/watch-sync-codec";
 import { nativeReminderTasks, nativeReminderSchedule, nativeSupportsHabitReminders } from "../lib/native-reminders";
 import { fundNotificationSnapshot } from "../lib/fund-notification-snapshot";
 import { widgetSnapshot } from "../lib/native-widgets";
@@ -859,7 +859,11 @@ function readStorage(name, fallback) {
   if (typeof window === "undefined") return fallback;
   if (activeAccountId() === "test-workbench" && name === "indexTrackerItems") fallback = [];
   try {
-    return JSON.parse(localStorage.getItem(key(name)) || JSON.stringify(fallback));
+    const stored = JSON.parse(localStorage.getItem(key(name)) || JSON.stringify(fallback));
+    if (["consultations", "watchCheckins"].includes(name) && stored?.storageEncoding === watchSyncEncoding && typeof stored.payload === "string") {
+      return decodeSyncPayload(stored.payload);
+    }
+    return stored;
   } catch {
     return fallback;
   }
@@ -893,7 +897,32 @@ function PushSettings({ androidApp, session }) {
 }
 
 function writeStorage(name, value) {
-  localStorage.setItem(key(name), JSON.stringify(value));
+  const serialized = JSON.stringify(value);
+  const storageKey = key(name);
+  const isWatchCollection = ["consultations", "watchCheckins"].includes(name);
+  const compressed = () => {
+    if (new Blob([serialized]).size > watchSyncDecodedLimit) throw new Error("观影记录超过本机缓存容量");
+    return JSON.stringify({ storageEncoding: watchSyncEncoding, payload: encodeSyncPayload(value) });
+  };
+  if (isWatchCollection && serialized.length > 512 * 1024) {
+    localStorage.setItem(storageKey, compressed());
+    return;
+  }
+  try {
+    localStorage.setItem(storageKey, serialized);
+  } catch (error) {
+    if (!isWatchCollection) throw error;
+    localStorage.setItem(storageKey, compressed());
+  }
+}
+
+function tryWriteStorage(name, value) {
+  try {
+    writeStorage(name, value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function readAssetRecords() {
@@ -1196,7 +1225,7 @@ function migrateLegacyData() {
         time: record.time || nowText(),
       })),
     );
-    writeStorage("notes", notes);
+    tryWriteStorage("notes", notes);
   }
 
   if (!Array.isArray(existingPlans)) {
@@ -1209,7 +1238,7 @@ function migrateLegacyData() {
       note: record.note || record.meta || "",
       time: record.time || nowText(),
     }));
-    writeStorage("plans", plans);
+    tryWriteStorage("plans", plans);
   }
 
   if (!Array.isArray(existingConsultations)) {
@@ -1224,7 +1253,7 @@ function migrateLegacyData() {
       nextAction: "",
       time: record.time || nowText(),
     }));
-    writeStorage("consultations", consultations);
+    tryWriteStorage("consultations", consultations);
   }
 }
 
@@ -1254,8 +1283,10 @@ function mergedWatchState(cloud, fallback = {}) {
     deletedTmdbWatchlist: normalizeDeletedTmdbWatchlist([...readStorage("deletedTmdbWatchlist", []), ...(cloud.deletedTmdbWatchlist || []), ...(fallback.deletedTmdbWatchlist || [])]),
   };
   const context = { ...cloud, ...deletions };
-  const watchCheckins = mergeSyncedItems("watchCheckins", readStorage("watchCheckins", fallback.watchCheckins || []), cloud.watchCheckins, context);
-  const consultations = filterDeletedTmdbConsultations(mergeSyncedItems("consultations", readStorage("consultations", fallback.consultations || []), cloud.consultations, context), deletions.deletedTmdbWatchlist);
+  const localWatchCheckins = mergeSyncedItems("watchCheckins", fallback.watchCheckins || [], readStorage("watchCheckins", []), context);
+  const localConsultations = mergeSyncedItems("consultations", fallback.consultations || [], readStorage("consultations", []), context);
+  const watchCheckins = mergeSyncedItems("watchCheckins", localWatchCheckins, cloud.watchCheckins, context);
+  const consultations = filterDeletedTmdbConsultations(mergeSyncedItems("consultations", localConsultations, cloud.consultations, context), deletions.deletedTmdbWatchlist);
   return { ...deletions, watchCheckins, consultations: reconcileWatchProgress(consultations, watchCheckins) };
 }
 
@@ -2328,8 +2359,10 @@ function MarketBoard({ compact = false, onAssetsChange }) {
     const savedAssets = localStorage.getItem(key(listName));
     const assets = savedStockList(listName);
     if (savedAssets !== assets) {
-      localStorage.setItem(key(listName), assets);
-      localStorage.removeItem(key(cacheKey));
+      try {
+        localStorage.setItem(key(listName), assets);
+        localStorage.removeItem(key(cacheKey));
+      } catch {}
     }
     if (!assets) {
       setQuotes([]);
@@ -6546,10 +6579,13 @@ export default function Workbench() {
 
   function persist(name, value) {
     const nextValue = syncedCollections.includes(name) && Array.isArray(value) ? stampItems(value) : value;
-    writeStorage(name, nextValue);
     const cloudSession = session;
+    const isWatchCollection = ["consultations", "watchCheckins"].includes(name);
+    let localCacheSaved = isWatchCollection && cloudSession
+      ? tryWriteStorage(name, nextValue)
+      : (writeStorage(name, nextValue), true);
     if (cloudSession) {
-      const mergedCollection = ["consultations", "watchCheckins"].includes(name);
+      const mergedCollection = isWatchCollection;
       if (mergedCollection) cloudCollectionSaveRef.current[name] = nextValue;
       const saveTask = mergedCollection
         ? saveMergedCloudCollection(cloudSession, name, nextValue)
@@ -6558,18 +6594,20 @@ export default function Workbench() {
         .then((savedValue) => {
           if (activeAccountId() !== cloudSession.user.id) return;
           if (mergedCollection && cloudCollectionSaveRef.current[name] !== nextValue) return;
-          if (mergedCollection && Array.isArray(savedValue)) savedValue = mergedWatchState({ [name]: savedValue })[name];
+          if (mergedCollection && Array.isArray(savedValue)) savedValue = mergedWatchState({ [name]: savedValue }, { consultations, watchCheckins, ...cloudCollectionSaveRef.current })[name];
           if (name === "consultations" && Array.isArray(savedValue)) {
             setConsultations(savedValue);
-            writeStorage("consultations", savedValue);
+            if (!tryWriteStorage("consultations", savedValue)) localCacheSaved = false;
           }
           if (name === "watchCheckins" && Array.isArray(savedValue)) {
             setWatchCheckins(savedValue);
-            writeStorage("watchCheckins", savedValue);
+            if (!tryWriteStorage("watchCheckins", savedValue)) localCacheSaved = false;
           }
-          setSyncStatus(`已同步 · ${nowText()}`);
+          setSyncStatus(localCacheSaved
+            ? `已同步 · ${nowText()}`
+            : `已保存到云端；本机缓存写入失败，重新打开可从云端恢复 · ${nowText()}`);
         })
-        .catch((error) => { if (activeAccountId() === cloudSession.user.id) setSyncStatus(`同步失败：${error.message}`); });
+        .catch((error) => { if (activeAccountId() === cloudSession.user.id) setSyncStatus(`同步失败：${error.message}${localCacheSaved ? "" : "；本机缓存写入失败，当前记录未写入本机"}`); });
     }
   }
 
@@ -6628,133 +6666,147 @@ export default function Workbench() {
   }
 
   function applyCloud(cloud) {
+    let localCacheSaved = true;
+    const cacheWrite = (write) => {
+      try {
+        write();
+      } catch {
+        localCacheSaved = false;
+      }
+    };
+    const writeCached = (name, value) => cacheWrite(() => writeStorage(name, value));
     const deletedTmdbWatchlist = normalizeDeletedTmdbWatchlist(cloud.deletedTmdbWatchlist);
-    if (deletedTmdbWatchlist.length) writeStorage("deletedTmdbWatchlist", deletedTmdbWatchlist);
+    if (deletedTmdbWatchlist.length) writeCached("deletedTmdbWatchlist", deletedTmdbWatchlist);
     if (Array.isArray(cloud.notes)) {
       setNotes(cloud.notes);
-      writeStorage("notes", cloud.notes);
+      writeCached("notes", cloud.notes);
     }
     if (Array.isArray(cloud.plans)) {
       setPlans(cloud.plans);
-      writeStorage("plans", cloud.plans);
+      writeCached("plans", cloud.plans);
     }
     const deletedConsultationIds = new Set((Array.isArray(cloud[syncDeletedKey("consultations")]) ? cloud[syncDeletedKey("consultations")] : []).map((id) => String(id)));
     if (Array.isArray(cloud.consultations)) {
       const nextConsultations = filterDeletedTmdbConsultations(cloud.consultations, deletedTmdbWatchlist).filter((item) => !deletedConsultationIds.has(String(item.id)));
       setConsultations(nextConsultations);
-      writeStorage("consultations", nextConsultations);
+      writeCached("consultations", nextConsultations);
     }
     if (Array.isArray(cloud.dietRecords)) {
       setDietRecords(cloud.dietRecords);
-      writeStorage("dietRecords", cloud.dietRecords);
+      writeCached("dietRecords", cloud.dietRecords);
     }
     if (Array.isArray(cloud.exerciseRecords)) {
       setExerciseRecords(cloud.exerciseRecords);
-      writeStorage("exerciseRecords", cloud.exerciseRecords);
+      writeCached("exerciseRecords", cloud.exerciseRecords);
     }
     if (Array.isArray(cloud.weightRecords)) {
       setWeightRecords(cloud.weightRecords);
-      writeStorage("weightRecords", cloud.weightRecords);
+      writeCached("weightRecords", cloud.weightRecords);
     }
     if (Array.isArray(cloud.watchCheckins)) {
       const nextWatchCheckins = dedupeWatchCheckins(cloud.watchCheckins);
       setWatchCheckins(nextWatchCheckins);
-      writeStorage("watchCheckins", nextWatchCheckins);
+      writeCached("watchCheckins", nextWatchCheckins);
     }
     if (Array.isArray(cloud.assetRecords)) {
       setAssetItems(cloud.assetRecords);
-      writeStorage("assetRecords", cloud.assetRecords);
+      writeCached("assetRecords", cloud.assetRecords);
     }
     if (cloud.assetOrder != null) {
       const nextAssetOrder = normalizeAssetOrder(cloud.assetOrder);
       setAssetOrder(nextAssetOrder);
-      writeStorage("assetOrder", nextAssetOrder);
+      writeCached("assetOrder", nextAssetOrder);
     }
     if (Array.isArray(cloud.travelRecords)) {
       setTravelRecords(cloud.travelRecords);
-      writeStorage("travelRecords", cloud.travelRecords);
+      writeCached("travelRecords", cloud.travelRecords);
     }
     if (Array.isArray(cloud.subscriptionRecords)) {
       setSubscriptionRecords(cloud.subscriptionRecords);
-      writeStorage("subscriptionRecords", cloud.subscriptionRecords);
+      writeCached("subscriptionRecords", cloud.subscriptionRecords);
     }
     if (Array.isArray(cloud.anniversaries)) {
       const nextAnniversaries = activeAccountId() === "test-workbench"
         ? archive2026HolidayRecords(cloud.anniversaries)
         : withDefaultChineseHolidays(cloud.anniversaries, mergeDeletedIds("anniversaries", cloud));
       setAnniversaries(nextAnniversaries);
-      writeStorage("anniversaries", nextAnniversaries);
+      writeCached("anniversaries", nextAnniversaries);
     }
     if (Array.isArray(cloud.lifeGoals)) {
       setLifeGoals(cloud.lifeGoals);
-      writeStorage("lifeGoals", cloud.lifeGoals);
+      writeCached("lifeGoals", cloud.lifeGoals);
     }
     if (Array.isArray(cloud.novelDocuments)) {
       const next = mergeNovelDocuments(readStorage("novelDocuments", []), cloud.novelDocuments);
-      localStorage.setItem(key("novelDocuments"), JSON.stringify(next));
+      cacheWrite(() => localStorage.setItem(key("novelDocuments"), JSON.stringify(next)));
       setNovelDocuments(next);
     }
     if (Array.isArray(cloud.bookShelf)) {
       setBookShelf(cloud.bookShelf);
-      writeStorage("bookShelf", cloud.bookShelf);
+      writeCached("bookShelf", cloud.bookShelf);
     }
     if (cloud.waterTarget != null && Number.isFinite(Number(cloud.waterTarget))) {
       setWaterTarget(Number(cloud.waterTarget));
-      writeStorage("waterTarget", Number(cloud.waterTarget));
+      writeCached("waterTarget", Number(cloud.waterTarget));
     }
     if (Array.isArray(cloud.habits || cloud.checkins)) {
       const nextHabits = cloud.habits || cloud.checkins;
       setHabits(nextHabits);
-      writeStorage("habits", nextHabits);
+      writeCached("habits", nextHabits);
     }
     if (Array.isArray(cloud.deletedHabitIds)) {
-      writeStorage("deletedHabitIds", cloud.deletedHabitIds);
+      writeCached("deletedHabitIds", cloud.deletedHabitIds);
     }
     syncedCollections.forEach((name) => {
       const deletedIds = cloud[syncDeletedKey(name)];
-      if (Array.isArray(deletedIds)) writeDeletedIds(name, deletedIds);
+      if (Array.isArray(deletedIds)) cacheWrite(() => writeDeletedIds(name, deletedIds));
     });
     if (cloud[`done:${todayKey()}`]) {
       setDone(cloud[`done:${todayKey()}`]);
-      writeStorage(`done:${todayKey()}`, cloud[`done:${todayKey()}`]);
+      writeCached(`done:${todayKey()}`, cloud[`done:${todayKey()}`]);
     }
     if (cloud.petSupplies && typeof cloud.petSupplies === "object") {
       const nextPetSupplies = normalizePetSupplies(cloud.petSupplies);
       setPetSupplies(nextPetSupplies);
-      writeStorage("petSupplies", nextPetSupplies);
+      writeCached("petSupplies", nextPetSupplies);
     }
     if (cloud.petSuppliesUpdatedAt != null) {
-      writeStorage("petSuppliesUpdatedAt", Number(cloud.petSuppliesUpdatedAt) || Date.now());
+      writeCached("petSuppliesUpdatedAt", Number(cloud.petSuppliesUpdatedAt) || Date.now());
     }
     if (cloud.petRewardHistory && typeof cloud.petRewardHistory === "object") {
-      writeStorage("petRewardHistory", cloud.petRewardHistory);
+      writeCached("petRewardHistory", cloud.petRewardHistory);
     }
     if (typeof cloud.assets === "string") {
       const nextAssets = normalizeSavedAssets(cloud.assets);
-      localStorage.setItem(key("assets"), nextAssets);
-      localStorage.removeItem(key("marketCache"));
+      cacheWrite(() => {
+        localStorage.setItem(key("assets"), nextAssets);
+        localStorage.removeItem(key("marketCache"));
+      });
     }
     if (typeof cloud.watchAssets === "string") {
-      localStorage.setItem(key("watchAssets"), normalizeSavedAssets(cloud.watchAssets, ""));
-      localStorage.removeItem(key("watchMarketCache"));
+      cacheWrite(() => {
+        localStorage.setItem(key("watchAssets"), normalizeSavedAssets(cloud.watchAssets, ""));
+        localStorage.removeItem(key("watchMarketCache"));
+      });
     }
     if (typeof cloud.assets === "string" || typeof cloud.watchAssets === "string") window.dispatchEvent(new Event("stock-lists-changed"));
     if (Array.isArray(cloud.fundPortfolio)) {
       const nextFundPortfolio = normalizeFundPortfolio(cloud.fundPortfolio);
-      writeStorage("fundPortfolio", nextFundPortfolio);
+      writeCached("fundPortfolio", nextFundPortfolio);
       const nextFundCodes = cloud.fundCodes || nextFundPortfolio.map((item) => item.code).join(",");
       if (nextFundCodes) {
-        localStorage.setItem(key("fundCodes"), nextFundCodes);
+        cacheWrite(() => localStorage.setItem(key("fundCodes"), nextFundCodes));
       } else {
-        localStorage.removeItem(key("fundCodes"));
+        cacheWrite(() => localStorage.removeItem(key("fundCodes")));
       }
-      localStorage.removeItem(key("fundCache"));
+      cacheWrite(() => localStorage.removeItem(key("fundCache")));
       setFundSnapshotRevision(value => value + 1);
     }
     if (Array.isArray(cloud.indexTrackerItems)) {
-      writeStorage("indexTrackerItems", normalizeIndexTrackerItems(cloud.indexTrackerItems));
-      localStorage.removeItem(key("indexTrackerCache"));
+      writeCached("indexTrackerItems", normalizeIndexTrackerItems(cloud.indexTrackerItems));
+      cacheWrite(() => localStorage.removeItem(key("indexTrackerCache")));
     }
+    return localCacheSaved;
   }
 
   async function syncFromCloud(nextSession = session) {
@@ -6764,7 +6816,7 @@ export default function Workbench() {
       const cloud = await loadCloudItems(nextSession);
       if (activeAccountId() !== nextSession.user.id) return;
       const merged = mergeCloudWithLocal(cloud);
-      applyCloud(merged);
+      const localCacheSaved = applyCloud(merged);
       await Promise.all([
         saveCloudItem(nextSession, "notes", merged.notes),
         saveCloudItem(nextSession, "plans", merged.plans),
@@ -6793,7 +6845,9 @@ export default function Workbench() {
         saveCloudItem(nextSession, "petSuppliesUpdatedAt", merged.petSuppliesUpdatedAt),
         saveCloudItem(nextSession, "petRewardHistory", merged.petRewardHistory),
       ]);
-      if (activeAccountId() === nextSession.user.id) setSyncStatus(`云同步已连接 · ${nowText()}`);
+      if (activeAccountId() === nextSession.user.id) setSyncStatus(localCacheSaved
+        ? `云同步已连接 · ${nowText()}`
+        : `云端已连接；部分本机缓存写入失败，重新打开可从云端恢复 · ${nowText()}`);
     } catch (error) {
       if (activeAccountId() === nextSession.user.id) setSyncStatus(`同步失败：${error.message || "请稍后再试"}`);
     }
@@ -6806,7 +6860,7 @@ export default function Workbench() {
       const cloud = await loadCloudItems(nextSession);
       if (activeAccountId() !== nextSession.user.id) return;
       const merged = mergeCloudWithLocal(cloud);
-      applyCloud(merged);
+      const localCacheSaved = applyCloud(merged);
       await Promise.all([
         saveCloudItem(nextSession, "notes", merged.notes),
         saveCloudItem(nextSession, "plans", merged.plans),
@@ -6835,7 +6889,9 @@ export default function Workbench() {
         saveCloudItem(nextSession, "petSuppliesUpdatedAt", merged.petSuppliesUpdatedAt),
         saveCloudItem(nextSession, "petRewardHistory", merged.petRewardHistory),
       ]);
-      if (activeAccountId() === nextSession.user.id) setSyncStatus(`同步完成 · ${nowText()}`);
+      if (activeAccountId() === nextSession.user.id) setSyncStatus(localCacheSaved
+        ? `同步完成 · ${nowText()}`
+        : `云端同步完成；部分本机缓存写入失败，重新打开可从云端恢复 · ${nowText()}`);
     } catch (error) {
       if (activeAccountId() === nextSession.user.id) setSyncStatus(`同步失败：${error.message || "请稍后再试"}`);
     }
@@ -6855,10 +6911,10 @@ export default function Workbench() {
       const nextWatchCheckins = merged.watchCheckins;
       const nextConsultations = syncConsultationStatusFromWatchCheckins(merged.consultations, nextWatchCheckins);
       setConsultations(nextConsultations);
-      writeStorage("consultations", nextConsultations);
+      const consultationCacheSaved = tryWriteStorage("consultations", nextConsultations);
       setWatchCheckins(nextWatchCheckins);
-      writeStorage("watchCheckins", nextWatchCheckins);
-      setSyncStatus(`观影记录已刷新 · 看过 ${countUniqueWatchItems(nextConsultations, (item) => item.status === "看过的剧")} · 记录 ${nextWatchCheckins.length} · ${nowText()}`);
+      const watchCacheSaved = tryWriteStorage("watchCheckins", nextWatchCheckins);
+      setSyncStatus(`观影记录已刷新 · 看过 ${countUniqueWatchItems(nextConsultations, (item) => item.status === "看过的剧")} · 记录 ${nextWatchCheckins.length}${consultationCacheSaved && watchCacheSaved ? "" : " · 本机缓存写入失败，重新打开可从云端恢复"} · ${nowText()}`);
       return true;
     } catch (error) {
       setSyncStatus(`观影记录刷新失败：${error.message || "请稍后再试"}`);
@@ -6880,12 +6936,12 @@ export default function Workbench() {
       savedWatchCheckins,
     );
     setConsultations(nextConsultations);
-    writeStorage("consultations", nextConsultations);
+    tryWriteStorage("consultations", nextConsultations);
     setDietRecords(readStorage("dietRecords", []));
     setExerciseRecords(readStorage("exerciseRecords", []));
     setWeightRecords(readStorage("weightRecords", []));
     setWatchCheckins(savedWatchCheckins);
-    writeStorage("watchCheckins", savedWatchCheckins);
+    tryWriteStorage("watchCheckins", savedWatchCheckins);
     setAssetItems(readAssetRecords());
     setAssetOrder(normalizeAssetOrder(readStorage("assetOrder", null)));
     setSubscriptionRecords(readStorage("subscriptionRecords", []));
@@ -6894,7 +6950,7 @@ export default function Workbench() {
     const nextAnniversaries = activeAccountId() === "test-workbench"
       ? archive2026HolidayRecords(savedAnniversaries)
       : withDefaultChineseHolidays(savedAnniversaries, readDeletedIds("anniversaries"));
-    if (nextAnniversaries !== savedAnniversaries) writeStorage("anniversaries", nextAnniversaries);
+    if (nextAnniversaries !== savedAnniversaries) tryWriteStorage("anniversaries", nextAnniversaries);
     setAnniversaries(nextAnniversaries);
     setLifeGoals(readStorage("lifeGoals", []));
     setBookShelf(readStorage("bookShelf", []));
@@ -6909,7 +6965,7 @@ export default function Workbench() {
       setAndroidApp(isAndroidApp);
       const nextMode = !isAndroidApp && window.innerWidth >= 960 ? "desktop" : "mobile";
       setDisplayMode(nextMode);
-      localStorage.setItem(key("displayMode"), nextMode);
+      try { localStorage.setItem(key("displayMode"), nextMode); } catch {}
       return nextMode;
     };
     if (nextPage === "consultations") setConsultationView("today");
@@ -6951,7 +7007,7 @@ export default function Workbench() {
 
     const refreshKey = key("tmdbTrackedRefreshDate:v2");
     if (localStorage.getItem(refreshKey) === todayKey()) return;
-    localStorage.setItem(refreshKey, todayKey());
+    try { localStorage.setItem(refreshKey, todayKey()); } catch {}
     refreshTmdbTrackedItems({ automatic: true });
   }, [activePage, consultations.length, androidApp, storageLoaded, widgetDate]);
 
@@ -6984,7 +7040,7 @@ export default function Workbench() {
   function switchPage(page) {
     setActivePage(page);
     if (page === "consultations") setConsultationView("today");
-    localStorage.setItem(key("activePage"), page);
+    try { localStorage.setItem(key("activePage"), page); } catch {}
     setMenuOpen(false);
     if (androidApp) document.querySelector(".work-area")?.scrollTo({ top: 0 });
   }
@@ -7350,7 +7406,8 @@ export default function Workbench() {
       const isDeleted = isDeletedTmdbItem;
       const keptIncoming = incoming.filter((item) => !isDeleted(item));
       const incomingByKey = new Map(keptIncoming.map((item) => [consultationKey(item), item]));
-      const refreshedItems = readStorage("consultations", consultations).map((item) => {
+      const current = mergedWatchState(cloudCollectionSaveRef.current, { consultations, watchCheckins });
+      const refreshedItems = current.consultations.map((item) => {
         const fresh = incomingByKey.get(consultationKey(item));
         return fresh ? mergeTmdbFields(item, fresh) : item;
       });
@@ -7370,7 +7427,7 @@ export default function Workbench() {
           time: nowText(),
         }));
       const refreshedCount = keptIncoming.length - nextItems.length;
-      const next = syncConsultationStatusFromWatchCheckins(dedupeConsultations([...nextItems, ...refreshedItems]), readStorage("watchCheckins", watchCheckins));
+      const next = syncConsultationStatusFromWatchCheckins(dedupeConsultations([...nextItems, ...refreshedItems]), current.watchCheckins);
       setConsultations(next);
       persist("consultations", next);
       setTmdbStatus(`TMDB 资料已刷新：更新 ${refreshedCount} 部、新增待看 ${nextItems.length} 部`);
@@ -7420,11 +7477,12 @@ export default function Workbench() {
         .map((result) => [result.value.key, result.value.item]));
       if (!freshByKey.size) throw settled.find((result) => result.status === "rejected")?.reason || new Error("没有刷新到剧集更新");
       if (activeAccountId() !== account) return;
-      const refreshedItems = readStorage("consultations", consultations).map((item) => {
+      const current = mergedWatchState(cloudCollectionSaveRef.current, { consultations, watchCheckins });
+      const refreshedItems = current.consultations.map((item) => {
         const fresh = freshByKey.get(consultationKey(item));
         return fresh ? mergeTmdbFields(item, fresh) : item;
       });
-      const next = syncConsultationStatusFromWatchCheckins(refreshedItems, readStorage("watchCheckins", watchCheckins));
+      const next = syncConsultationStatusFromWatchCheckins(refreshedItems, current.watchCheckins);
       setConsultations(next);
       persist("consultations", next);
       setTmdbStatus(`剧集更新已刷新：${freshByKey.size}/${targets.length} 部`);
@@ -8351,12 +8409,15 @@ export default function Workbench() {
     if (!verifiedSaved) throw new Error("云端保存核对未完成，请重新同步；已有观看记录会自动去重。");
     const display = mergedWatchState(verified);
     assertAccount();
-    writeStorage("consultations", display.consultations);
-    writeStorage("watchCheckins", display.watchCheckins);
+    const consultationCacheSaved = tryWriteStorage("consultations", display.consultations);
+    const watchCacheSaved = tryWriteStorage("watchCheckins", display.watchCheckins);
     setConsultations(display.consultations);
     setWatchCheckins(display.watchCheckins);
-    setSyncStatus(`已同步 · ${nowText()}`);
-    return { summary: merged.summary, unmapped: merged.watchCheckins.filter(record => record.mode === "trakt-unmapped").reduce((total, record) => total + (record.traktHistory?.length || 0), 0) };
+    const localCacheSaved = consultationCacheSaved && watchCacheSaved;
+    setSyncStatus(localCacheSaved
+      ? `已同步 · ${nowText()}`
+      : `已保存到云端；本机缓存写入失败，重新打开可从云端恢复 · ${nowText()}`);
+    return { summary: merged.summary, localCacheSaved, unmapped: merged.watchCheckins.filter(record => record.mode === "trakt-unmapped").reduce((total, record) => total + (record.traktHistory?.length || 0), 0) };
   }
 
   async function importBackup(event) {

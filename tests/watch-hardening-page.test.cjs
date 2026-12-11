@@ -160,6 +160,86 @@ test("full ISO-dated Trakt snapshots preserve source versions and later source r
   assert.equal(state.local.consultations[0].traktRating.sourceUpdatedAt, firstTime + 1000);
 });
 
+test("Trakt sync completes after cloud verification when the phone cache is full", async () => {
+  const record = {
+    id: "trakt-watch",
+    consultationId: movie.id,
+    tmdbId: movie.tmdbId,
+    tmdbMediaType: "movie",
+    type: "电影",
+    mode: "movie",
+    source: "Trakt",
+    traktHistory: [{ id: "player-event", sourceAccountId: "trakt:account-1", watchedAt: "2026-12-01T00:00:00Z" }],
+  };
+  const { context, state } = createWatchPageHarness({ consultations: [], watchCheckins: [] }, {
+    onLocalWrite: name => {
+      if (name === "watchCheckins") throw Object.assign(new Error("quota exceeded"), { name: "QuotaExceededError" });
+    },
+  });
+
+  const result = await context.applyTraktSync({
+    sourceSnapshot: snapshot(Date.now()),
+    consultations: [movie],
+    watchCheckins: [record],
+  });
+
+  assert.equal(result.localCacheSaved, false);
+  assert.equal(state.writes.length, 1, "The complete watch state must be durably saved to cloud");
+  assert.equal(state.cloud.watchCheckins[0].traktHistory[0].id, "player-event");
+  assert.match(state.status, /已保存到云端；本机缓存写入失败/);
+  assert.equal(state.restored.find(entry => entry.name === "watchCheckins").value[0].traktHistory[0].id, "player-event");
+});
+
+for (const name of ["consultations", "watchCheckins"]) {
+  test(`a new ${name} record reaches cloud and stays visible when an existing local cache cannot be replaced`, async () => {
+    const addedTitle = { ...movie, id: "added-title", tmdbId: 21, review: "new phone review", reviewUpdatedAt: 10, updatedAt: 10 };
+    const existingWatch = { id: "old-watch", consultationId: movie.id, tmdbId: movie.tmdbId, tmdbMediaType: "movie", type: "电影", mode: "movie", manualWatched: true, updatedAt: 1 };
+    const addedWatch = { ...existingWatch, id: "added-watch", consultationId: addedTitle.id, tmdbId: addedTitle.tmdbId, rating: "9", updatedAt: 10 };
+    const initial = { consultations: name === "consultations" ? [movie] : [movie, addedTitle], watchCheckins: [existingWatch] };
+    const { context, state } = createWatchPageHarness(initial, {
+      onLocalWrite: collection => {
+        if (collection === name) throw Object.assign(new Error("quota exceeded"), { name: "QuotaExceededError" });
+      },
+    });
+    installLocalWatchActions(context, state);
+    context.session = context.currentSession.current;
+    const added = name === "consultations" ? addedTitle : addedWatch;
+    const next = [...initial[name], added];
+    context[name === "consultations" ? "setConsultations" : "setWatchCheckins"](next);
+
+    context.persist(name, next);
+    await tick();
+
+    assert.equal(state.writes.length, 1);
+    assert.ok(state.cloud[name].some(item => item.id === added.id), "The submitted record must not be replaced by stale local cache data");
+    assert.deepEqual(plain(context[name].map(item => item.id)).sort(), next.map(item => item.id).sort());
+    assert.deepEqual(state.local[name], initial[name], "A failed cache replacement must retain its previous contents");
+    assert.match(state.status, /已保存到云端；本机缓存写入失败/);
+  });
+}
+
+test("watch state merges submitted values with existing cache and newer cloud fields", () => {
+  const localTitle = { ...movie, review: "old cached review", reviewUpdatedAt: 1 };
+  const cachedOnly = { ...movie, id: "cached-only", tmdbId: 22 };
+  const submittedTitle = { ...movie, review: "submitted review", reviewUpdatedAt: 20, updatedAt: 20 };
+  const submittedOnly = { ...movie, id: "submitted-only", tmdbId: 21, updatedAt: 20 };
+  const cloudTitle = { ...movie, review: "newer cloud review", reviewUpdatedAt: 30, updatedAt: 30 };
+  const cloudOnly = { ...movie, id: "cloud-only", tmdbId: 23, updatedAt: 30 };
+  const record = events => ({ id: "history", consultationId: movie.id, tmdbId: movie.tmdbId, tmdbMediaType: "movie", type: "电影", mode: "movie", source: "Trakt", traktHistory: events });
+  const event = id => ({ id, sourceAccountId: "trakt:account-1", watchedAt: "2026-12-01T00:00:00Z" });
+  const { context } = createWatchPageHarness({ consultations: [localTitle, cachedOnly], watchCheckins: [record([event("cached-event")])] });
+
+  const merged = context.mergedWatchState({
+    consultations: [cloudTitle, cloudOnly], watchCheckins: [record([event("cloud-event")])],
+  }, {
+    consultations: [submittedTitle, submittedOnly], watchCheckins: [record([event("submitted-event")])],
+  });
+
+  assert.deepEqual(plain(merged.consultations.map(item => item.id)).sort(), ["cached-only", "cloud-only", "movie", "submitted-only"]);
+  assert.equal(merged.consultations.find(item => item.id === movie.id).review, "newer cloud review");
+  assert.deepEqual(plain(merged.watchCheckins.flatMap(item => item.traktHistory || []).map(item => item.id)).sort(), ["cached-event", "cloud-event", "submitted-event"]);
+});
+
 test("TMDB detail refresh merges onto the latest local edits made while requests are pending", async () => {
   const original = { ...movie, id: "show", tmdbId: 30, type: "电视剧", tmdbMediaType: "tv", review: "旧影评" };
   const { context, state } = createWatchPageHarness({ consultations: [original], watchCheckins: [] });
@@ -180,6 +260,92 @@ test("TMDB detail refresh merges onto the latest local edits made while requests
   assert.equal(state.local.consultations.find(item => item.id === "show").review, "等待期间修改的影评");
   assert.equal(state.local.consultations.find(item => item.id === "show").title, "新片名");
 });
+
+for (const name of ["refreshTmdbTrackedItems", "syncTmdbWatchlist"]) {
+  test(`${name} saves fresh metadata and pending phone edits when a new Trakt show has no writable local cache`, async () => {
+    const show = {
+      id: "trakt-show", title: "导入的新剧", type: "电视剧", tmdbId: 30, tmdbMediaType: "tv", source: "Trakt",
+      summary: "旧简介", nextAirDate: "2026-12-01", review: "手写影评", reviewUpdatedAt: 10,
+      seasons: [{ seasonNumber: 1, episodeCount: 3 }],
+      traktRating: { source: "Trakt", rating: 8, ratedAt: "2026-12-01T00:00:00Z" },
+      traktSeasonRatings: { "trakt-season-1": { source: "Trakt", rating: 7, ratedAt: "2026-12-01T00:00:00Z", mappedSeason: 1 } },
+    };
+    const history = {
+      id: "trakt-history", consultationId: show.id, tmdbId: 30, tmdbMediaType: "tv", type: "电视剧", mode: "season", season: "1", source: "Trakt",
+      traktHistory: [{ id: "player-episode", sourceAccountId: "trakt:account-1", watchedAt: "2026-12-01T00:00:00Z", mappedSeason: 1, mappedEpisode: 1 }],
+    };
+    let releaseManualSave;
+    const { context, state } = createWatchPageHarness({ consultations: [], watchCheckins: [] }, {
+      onLocalWrite: collection => {
+        if (["consultations", "watchCheckins"].includes(collection)) throw Object.assign(new Error("quota exceeded"), { name: "QuotaExceededError" });
+      },
+      onWrite: (_body, current) => current.postAttempts === 2 ? new Promise(resolve => { releaseManualSave = resolve; }) : undefined,
+    });
+    await context.applyTraktSync({ sourceSnapshot: snapshot(Date.now()), consultations: [show], watchCheckins: [history] });
+    assert.deepEqual(state.local.consultations, []);
+    assert.deepEqual(state.local.watchCheckins, []);
+    assert.equal(context.consultations.length, 1);
+    assert.equal(state.cloud.consultations.length, 1);
+
+    installLocalWatchActions(context, state);
+    context.session = context.currentSession.current;
+    let displayed = plain(context.consultations);
+    // A React setter does not replace the array captured by an in-flight render.
+    context.setConsultations = value => { displayed = plain(value); };
+    const syncFetch = context.fetch;
+    let releaseMetadata;
+    context.fetch = (url, request) => {
+      if (url === "/api/sync") return syncFetch(url, request);
+      assert.equal(url, name === "syncTmdbWatchlist" ? "/api/tmdb/watchlist" : "/api/tmdb/details?id=30&type=tv");
+      return new Promise(resolve => { releaseMetadata = resolve; });
+    };
+    context.setTmdbStatus = value => { state.tmdbStatus = value; };
+    vm.runInContext(functionSource(name), context);
+    const pending = context[name]();
+    const editedAt = Date.now() + 1000;
+    const phoneAdded = { ...movie, id: "phone-added", tmdbId: 21, review: "请求期间新增作品", reviewUpdatedAt: editedAt, updatedAt: editedAt };
+    const latest = [
+      ...context.consultations.map(item => ({ ...item, review: "请求期间修改的手写影评", reviewUpdatedAt: editedAt, updatedAt: editedAt })),
+      phoneAdded,
+    ];
+    context.setConsultations(latest);
+    context.persist("consultations", latest);
+    await tick();
+    assert.equal(state.postAttempts, 2, "The newer phone edit must be in flight while TMDB responds");
+    const fresh = { tmdbId: 30, tmdbMediaType: "tv", type: "电视剧", title: "新片名", summary: "最新剧情简介", nextAirDate: "2026-12-20", tmdbRating: "7.2" };
+    releaseMetadata({ ok: true, text: async () => JSON.stringify(name === "syncTmdbWatchlist" ? { items: [fresh] } : fresh) });
+    await pending;
+
+    const assertShow = items => {
+      const actual = items.find(item => item.id === show.id);
+      assert.ok(actual, "The imported Trakt show must remain present");
+      assert.equal(actual.summary, fresh.summary);
+      assert.equal(actual.nextAirDate, fresh.nextAirDate);
+      assert.equal(actual.tmdbRating, "7.2");
+      assert.equal(actual.review, "请求期间修改的手写影评");
+      assert.equal(actual.reviewUpdatedAt, editedAt);
+      assert.equal(actual.traktRating.rating, 8);
+      assert.equal(actual.rating, "8");
+      assert.equal(actual.traktSeasonRatings["trakt-season-1"].rating, 7);
+      assert.equal(actual.seasonRatings[1], "7");
+      assert.deepEqual(plain(actual.seasonProgress || {})[1], [1]);
+      assert.equal(items.find(item => item.id === phoneAdded.id)?.review, phoneAdded.review);
+    };
+    assertShow(displayed);
+    releaseManualSave();
+    await vm.runInContext("cloudWriteQueue", context);
+    await tick();
+    assert.equal(state.writes.length, 3, "The import, phone edit, and fresh metadata must all reach cloud");
+    assertShow(state.cloud.consultations);
+    assertShow(displayed);
+    for (const records of [state.cloud.watchCheckins, context.watchCheckins]) {
+      assert.equal(records.flatMap(record => record.traktHistory || []).find(event => event.id === "player-episode")?.mappedEpisode, 1);
+    }
+    assert.deepEqual(state.local.consultations, [], "Quota pressure must persist throughout the metadata refresh");
+    assert.deepEqual(state.local.watchCheckins, []);
+    assert.match(state.status, /已保存到云端；本机缓存写入失败/);
+  });
+}
 
 test("automatic TMDB refresh caps a large library to recently active shows", async () => {
   const shows = Array.from({ length: 40 }, (_, index) => ({
