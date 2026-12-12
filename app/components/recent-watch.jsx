@@ -10,6 +10,7 @@ function dateLabel(value) {
 
 function progressLabel(record) {
   if (record.type === "电影") return record.status || "已观看";
+  if (record.mode === "trakt-unmapped") return ["集数待匹配", record.status].filter(Boolean).join(" · ");
   const episode = record.season && record.episode
     ? `第 ${record.season} 季 · 第 ${record.episode} 集`
     : record.episode ? `第 ${record.episode} 集` : "";

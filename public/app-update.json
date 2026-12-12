@@ -1,7 +1,7 @@
 {
-  "version": "1.1.29",
-  "versionCode": 31,
-  "url": "https://github.com/NZqiye/mobile-workbench/releases/download/android-v1.1.29/qiyeonline-1.1.29.apk",
-  "sha256": "2ece8de551a8b3f4e11c5c8b72faf81ae22d09f712eb95037d9e88bb21dc72d9",
-  "notes": "我的资产支持拖动卡片调整顺序，顺序会随账号云同步并纳入 Markdown 备份；优化股市列表的拖动图标。保留已有提醒与个人记录，可直接覆盖安装。"
+  "version": "1.1.30",
+  "versionCode": 32,
+  "url": "https://github.com/NZqiye/mobile-workbench/releases/download/android-v1.1.30/qiyeonline-1.1.30.apk",
+  "sha256": "619a2dd3ba03d6ceb027f3efc2bd67aea1e388715479f55363d322a409edfd28",
+  "notes": "修复 Trakt 首次完整同步长期停留在更新中、手机存储写入失败和最近追更状态未更新；区分首次完整同步与增量更新，支持TMDB未匹配记录安全重试。保留已有提醒与个人记录，可直接覆盖安装。"
 }

@@ -32,6 +32,51 @@ test("recent watched media ignores invalid and future dates and includes every r
   assert.deepEqual(records.map(({ title }) => title), ["甲", "乙", "丙", "丁"]);
 });
 
+test("recent Trakt progress uses the remapped check-in season and episode instead of stale title fields", async () => {
+  const { recentWatchedMedia } = await import("../lib/recent-watch-media.js");
+  const [record] = recentWatchedMedia([{
+    consultationId: "show", date: "2026-12-11", mode: "season", season: "2", episodes: [62],
+    traktHistory: [{ id: "event", watchedAt: "2026-12-11T12:00:00Z", mappedSeason: 2, mappedEpisode: 62 }],
+  }], [{
+    id: "show", title: "示例剧", titleZh: "示例剧", type: "电视剧", tmdbId: 42, tmdbMediaType: "tv",
+    status: "正在看", season: "1", currentSeason: "1", currentEpisode: "8", watchedDate: "2026-12-05",
+  }], "2026-12-12");
+
+  assert.equal(record.title, "示例剧");
+  assert.equal(record.season, "2");
+  assert.equal(record.episode, "62");
+  assert.equal(record.status, "正在看");
+});
+
+test("recent unmapped Trakt records do not display a guessed episode from stale title progress", async () => {
+  const { recentWatchedMedia } = await import("../lib/recent-watch-media.js");
+  const [record] = recentWatchedMedia([{
+    consultationId: "show", date: "2026-12-11", mode: "trakt-unmapped", season: "", episodes: [],
+    traktHistory: [{ id: "event", watchedAt: "2026-12-11T12:00:00Z", season: 2, episode: 3 }],
+  }], [{
+    id: "show", title: "示例剧", type: "电视剧", tmdbId: 42, tmdbMediaType: "tv",
+    status: "正在看", currentSeason: "1", currentEpisode: "8",
+  }], "2026-12-12");
+
+  assert.equal(record.mode, "trakt-unmapped");
+  assert.equal(record.season, "");
+  assert.equal(record.episode, "");
+});
+
+test("recent Trakt progress ignores excluded and inactive history events", async () => {
+  const { recentWatchedMedia } = await import("../lib/recent-watch-media.js");
+  const [record] = recentWatchedMedia([{
+    consultationId: "show", date: "2026-12-11", mode: "season", season: "2", episodes: [],
+    traktHistory: [
+      { id: "active", watchedAt: "2026-12-10T12:00:00Z", mappedSeason: 2, mappedEpisode: 8 },
+      { id: "excluded", watchedAt: "2026-12-11T12:00:00Z", mappedSeason: 2, mappedEpisode: 99, excluded: true },
+      { id: "inactive", watchedAt: "2026-12-12T12:00:00Z", mappedSeason: 2, mappedEpisode: 100, sourceActive: false },
+    ],
+  }], [{ id: "show", title: "示例剧", type: "电视剧", status: "正在看" }], "2026-12-12");
+
+  assert.equal(record.episode, "8");
+});
+
 for (const [today, firstDay, previousDay, nextDay] of [
   ["2026-12-06", "2026-11-30", "2026-11-29", "2026-12-07"],
   ["2027-01-03", "2026-12-28", "2026-12-27", "2027-01-04"],

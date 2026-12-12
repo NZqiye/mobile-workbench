@@ -377,6 +377,64 @@ test('confirmed episode remapping moves one event and subtracts its old source c
   assert.deepEqual(first, before);
 });
 
+test('metadata remaps preserve legacy event identity while applying a newly confirmed mapping', async () => {
+  const { mergeWatchImport } = await import('../lib/watch-import.js');
+  const existing = mappedFixture({ owner: 'legacy' });
+  const original = existing.watchCheckins[0].traktHistory[0];
+  delete original.mappedSeason;
+  delete original.mappedEpisode;
+  existing.watchCheckins[0].mode = 'trakt-unmapped';
+  existing.watchCheckins[0].season = '';
+  existing.watchCheckins[0].episodes = [];
+  existing.consultations[0].seasonProgress = {};
+  existing.consultations[0].traktSeasonProgress = {};
+  existing.consultations[0].status = '想看的剧';
+
+  const incoming = mappedFixture({ season: 2, owner: 'legacy', at: 200 });
+  incoming.sourceSnapshot = { accountId: 'trakt:current-account', complete: false, stable: true,
+    incremental: true, reason: 'metadata_remap', snapshotAt: '2026-12-12T00:00:00.000Z' };
+  const result = mergeWatchImport(existing, incoming, 200);
+  const history = result.watchCheckins.flatMap(record => record.traktHistory || []);
+  assert.equal(history.length, 1);
+  assert.equal(history[0].sourceAccountId, 'legacy');
+  assert.equal(history[0].mappedSeason, 2);
+  assert.equal(history[0].mappedEpisode, 1);
+  assert.deepEqual(result.consultations[0].seasonProgress, { 2: [1] });
+});
+
+test('metadata remaps update watch status without changing Trakt rating ownership', async () => {
+  const { mergeWatchImport } = await import('../lib/watch-import.js');
+  const existing = mappedFixture({ owner: 'legacy' });
+  const title = existing.consultations[0];
+  title.traktSourceAccountId = 'account-a';
+  title.traktRating = { source: 'Trakt', rating: 8, sourceAccountId: 'account-a', sourceUpdatedAt: 100 };
+  title.traktRatingsByAccount = { 'account-a': { rating: { ...title.traktRating }, seasons: {}, episodes: {} } };
+  const record = existing.watchCheckins[0];
+  record.mode = 'trakt-unmapped';
+  record.season = '';
+  record.episodes = [];
+  record.traktHistory[0].episodeTmdbId = 101;
+  delete record.traktHistory[0].mappedSeason;
+  delete record.traktHistory[0].mappedEpisode;
+  existing.consultations[0].seasonProgress = {};
+  existing.consultations[0].traktSeasonProgress = {};
+  existing.consultations[0].status = '想看的剧';
+
+  const incoming = {
+    consultations: [structuredClone(title)],
+    watchCheckins: [{ ...structuredClone(record), traktHistory: [{ ...record.traktHistory[0], mappedSeason: 2, mappedEpisode: 1, mappingUpdatedAt: 200 }] }],
+    sourceSnapshot: { accountId: 'legacy', complete: false, stable: false, partial: true, reason: 'metadata_remap' },
+  };
+  const result = mergeWatchImport(existing, incoming, 200);
+
+  assert.equal(result.consultations[0].status, '正在看');
+  assert.deepEqual(result.consultations[0].seasonProgress, { 2: [1] });
+  assert.equal(result.consultations[0].traktSourceAccountId, 'account-a');
+  assert.equal(result.consultations[0].traktRating.sourceAccountId, 'account-a');
+  assert.deepEqual(Object.keys(result.consultations[0].traktRatingsByAccount), ['account-a']);
+  assert.equal(result.watchCheckins.flatMap(item => item.traktHistory)[0].sourceAccountId, 'legacy');
+});
+
 test('cloud copies with two confirmed mappings retain only the newest mapping globally', async () => {
   const { mergeTraktWatchHistory } = await import('../lib/watch-import.js');
   const old = mappedFixture().watchCheckins[0];

@@ -8955,7 +8955,7 @@ export default function Workbench() {
 
           {activePage === "settings" && <AccountPanel session={session} username={accountUsername} accountState={accountState} status={syncStatus} onLogin={login} onLogout={logout} onSync={() => syncAll()} onRetry={() => restoreAccount()} />}
           <div hidden={activePage !== "settings"}>
-            <TraktConnectionPanel session={session} androidApp={androidApp} onApply={applyTraktSync} onExport={exportTraktToTmdb} />
+            <TraktConnectionPanel session={session} androidApp={androidApp} consultations={consultations} watchCheckins={watchCheckins} onApply={applyTraktSync} onExport={exportTraktToTmdb} />
           </div>
           {activePage === "settings" && (
             <>

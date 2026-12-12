@@ -21,7 +21,32 @@ function syncTime(value) {
     : "尚未同步";
 }
 
-export default function TraktConnectionPanel({ session, androidApp, onApply, onExport }) {
+function canRetryEvent(event) {
+  return event?.id != null && Number.isSafeInteger(Number(event.episodeTmdbId)) && Number(event.episodeTmdbId) > 0
+    && !(Number(event.mappedSeason) > 0 && Number(event.mappedEpisode) > 0);
+}
+
+function canRetryMapping(record, consultations) {
+  const title = consultations.find(item => String(item.id) === String(record?.consultationId));
+  const tmdbId = Number(record?.tmdbId || title?.tmdbId);
+  const mediaType = record?.tmdbMediaType || title?.tmdbMediaType;
+  return record?.mode === "trakt-unmapped" && mediaType === "tv"
+    && Number.isSafeInteger(tmdbId) && tmdbId > 0 && (record.traktHistory || []).some(canRetryEvent);
+}
+
+function partialSyncMessage(mode, reason) {
+  const details = {
+    pagination_changed: "Trakt 在分页读取期间更新了记录",
+    source_changed: "Trakt 记录在同步期间发生了变化",
+    activity_check_unavailable: "暂时无法核对 Trakt 的最新状态",
+  };
+  const detail = details[reason] || "Trakt 尚未完成完整性核对";
+  return mode === "incremental"
+    ? `增量更新未完成：${detail}。已保存本次读到的记录；请稍后重试“增量更新”，重复记录会自动跳过。`
+    : `首次完整同步未完成：${detail}。已保存本次读到的记录；请稍后重试“首次完整同步”，重复记录会自动跳过。`;
+}
+
+export default function TraktConnectionPanel({ session, androidApp, onApply, onExport, consultations = [], watchCheckins = [] }) {
   const [connection, setConnection] = useState(null);
   const [busy, setBusy] = useState("");
   const [feedback, setFeedback] = useState("");
@@ -81,7 +106,7 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
         }));
       }
       const sourceMessage = result.unchanged ? "Trakt 记录已是最新。"
-        : result.partial ? "Trakt 仍在更新，本次读取到的观影记录已安全保存；稍后同步会继续补齐。"
+        : result.partial ? partialSyncMessage(result.sourceSnapshot?.mode, result.sourceSnapshot?.reason)
           : result.incremental ? "Trakt 变化已增量同步。"
             : "Trakt 观影记录与评分已保存。";
       const localCacheMessage = result.localCacheSaved === false
@@ -106,6 +131,38 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
       if (signal.aborted || current !== operation.current) return;
       setError(failure.message || "同步中断，请重试；重复记录会自动跳过。"); setFeedback("");
       if (failure.code === "needs_authorization") setConnection(previous => ({ ...previous, connected: false, needsAuthorization: true }));
+    } finally {
+      if (!signal.aborted && current === operation.current) { inFlight.current = false; setBusy(""); }
+    }
+  }
+
+  async function retryUnmapped() {
+    const signal = lifecycle.current.signal;
+    const current = ++operation.current;
+    const records = watchCheckins.filter(record => canRetryMapping(record, consultations));
+    const consultationIds = new Set(records.map(record => String(record.consultationId)));
+    const titles = consultations.filter(item => consultationIds.has(String(item.id)));
+    inFlight.current = true;
+    setBusy("remapping"); setError(""); setFeedback("正在重试尚未匹配的 Trakt 观看记录…"); setSummary(null);
+    try {
+      const result = await api("remap", { consultations: titles, watchCheckins: records }, signal);
+      if (!Array.isArray(result.payload?.consultations) || !Array.isArray(result.payload?.watchCheckins)) {
+        throw new Error("未能读取重试结果，请稍后再试。");
+      }
+      const applied = await apply.current(result.payload, signal);
+      if (signal.aborted || current !== operation.current) return;
+      const mapped = Number(result.summary?.mapped ?? result.payload.remapSummary?.mapped ?? result.payload.remapSummary?.remapped) || 0;
+      const unresolved = Number.isSafeInteger(applied?.unmapped)
+        ? applied.unmapped
+        : Number(result.summary?.unmapped ?? result.payload.remapSummary?.unmapped ?? result.payload.remapSummary?.unresolved) || 0;
+      const localCacheMessage = applied?.localCacheSaved === false
+        ? "云端已保存，但本机缓存写入失败；重新打开可从云端恢复。"
+        : "观看进度已重新核对。";
+      setFeedback(`重试完成：匹配 ${mapped} 次观看；当前仍有 ${unresolved} 条观看记录未匹配。${localCacheMessage}`);
+      setSummary({ remapped: mapped, unresolved, unmapped: unresolved });
+    } catch (failure) {
+      if (signal.aborted || current !== operation.current) return;
+      setError(failure.message || "重试未完成，请稍后再试。"); setFeedback("");
     } finally {
       if (!signal.aborted && current === operation.current) { inFlight.current = false; setBusy(""); }
     }
@@ -219,6 +276,11 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
   const needsInitialSync = connection?.needsInitialSync ?? !connection?.lastSyncedAt;
   const syncLabel = busy === "syncing" ? "更新中…" : "增量更新";
   const fullSyncLabel = busy === "full-syncing" ? "同步中…" : needsInitialSync ? "首次完整同步" : "完整同步";
+  const unmappedEvents = watchCheckins.filter(record => record?.mode === "trakt-unmapped")
+    .flatMap(record => record.traktHistory || []);
+  const unmappedCount = unmappedEvents.length;
+  const retryCount = watchCheckins.filter(record => canRetryMapping(record, consultations))
+    .reduce((total, record) => total + (record.traktHistory || []).filter(canRetryEvent).length, 0);
   return <section className={`panel ${styles.panel}`} aria-label="Trakt 观影同步" aria-busy={Boolean(busy)}>
     <div className="panel-head"><div><h2>Trakt 观影同步</h2><p>播放器里记一次，观影记录自动带回来</p></div><span className={`tag ${connected ? styles.connected : ""}`}>{connected ? "已连接" : pending ? "等待授权" : "未连接"}</span></div>
     <p className={styles.description}>每天北京时间早上 7 点左右自动增量更新，首次同步会完整导入观影记录。</p>
@@ -231,6 +293,7 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
           {connected ? <>
             <button className={`chip-button ${needsInitialSync ? "" : styles.primary}`} type="button" disabled={Boolean(busy) || needsInitialSync} title={needsInitialSync ? "请先完成首次完整同步，再使用增量更新。" : undefined} onClick={() => synchronize(lifecycle.current.signal, false)}>{syncLabel}</button>
             <button className={`chip-button ${needsInitialSync ? styles.primary : ""}`} type="button" disabled={Boolean(busy)} onClick={() => synchronize(lifecycle.current.signal, true)}>{fullSyncLabel}</button>
+            {unmappedCount > 0 && <button className="chip-button" type="button" disabled={Boolean(busy) || retryCount === 0} title={retryCount ? "只重试带有单集 TMDB ID 的记录；其余记录会保留待核对。" : "这些记录没有可验证的单集 TMDB ID，无法自动判断集数。"} onClick={retryUnmapped}>{busy === "remapping" ? "重试中…" : `重试可匹配（${retryCount}）`}</button>}
           </>
             : <button className={`chip-button ${styles.primary}`} type="button" disabled={Boolean(busy) || !connection?.configured} onClick={connect}>{busy === "connecting" ? "准备授权…" : busy === "checking" ? "检查连接…" : pending ? "等待 Trakt 授权…" : connection?.needsAuthorization ? "重新授权 Trakt" : "连接 Trakt"}</button>}
           {!pending && (connected || connection?.pending) && <button className="chip-button" type="button" disabled={Boolean(busy)} onClick={() => setConfirmDisconnect(true)}>断开连接</button>}
@@ -241,12 +304,17 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
         {confirmDisconnect && <div className={styles.confirm}><p>断开后停止同步，已经导入的记录会保留。</p><div className={styles.actions}><button className="chip-button" type="button" onClick={disconnect}>确认断开</button><button className="chip-button" type="button" onClick={() => setConfirmDisconnect(false)}>取消</button></div></div>}
         {feedback && <p className={styles.feedback} role="status">{feedback}</p>}
         {error && <p className={styles.error} role="alert">{error}</p>}
+        {unmappedCount > 0 && <p className={styles.feedback}>未匹配共 {unmappedCount} 条观看记录，其中 {retryCount} 条带有未映射的单集 TMDB ID、可自动重试；另有 {unmappedCount - retryCount} 条暂不具备自动重试条件。自动映射只依据可靠的单集 TMDB ID，不按季号和集号猜测。</p>}
         {summary?.summary && <dl className={styles.results}>
           <div><dt>新增作品</dt><dd>{summary.summary.addedTitles} 部</dd></div>
           <div><dt>新增观看</dt><dd>{summary.summary.addedHistory} 次</dd></div>
           <div><dt>重复观看记录</dt><dd>跳过 {summary.summary.matchedHistory} 次</dd></div>
         </dl>}
-        {summary?.unmapped > 0 && <p className={styles.feedback}>{summary.unmapped} 条观看记录暂未匹配到 TMDB，原始记录已保留。</p>}
+        {summary && !summary.summary && <dl className={styles.results}>
+          <div><dt>重新匹配</dt><dd>{summary.remapped} 次观看</dd></div>
+          <div><dt>当前未匹配</dt><dd>{summary.unresolved} 次观看</dd></div>
+        </dl>}
+        {summary?.unmapped > 0 && !unmappedCount && <p className={styles.feedback}>{summary.unmapped} 条观看记录暂未匹配到 TMDB，原始记录已保留。</p>}
       </>}
   </section>;
 }

@@ -9,7 +9,7 @@ const source = fs.readFileSync(path.join(__dirname, "../app/components/trakt-con
 const component = source
   .replace(/^import .*;\r?\n/gm, "")
   .replace("export default function", "function")
-  .replace("  return <section", "  return { connection, busy, feedback, error, refresh, synchronize, syncLabel, fullSyncLabel, tree: <section")
+  .replace("  return <section", "  return { connection, busy, feedback, error, summary, refresh, synchronize, syncLabel, fullSyncLabel, tree: <section")
   .replace("</section>;", "</section> };");
 const compiled = loadBindings().then(() => transform(component, {
   filename: "trakt-connection-panel.jsx",
@@ -24,7 +24,9 @@ function findButton(node, label) {
   return node.children?.map(child => findButton(child, label)).find(Boolean) || null;
 }
 
-async function harness({ statuses = [connected], owner = "personal-workbench", syncResult = { unchanged: true }, syncError } = {}) {
+async function harness({ statuses = [connected], owner = "personal-workbench", syncResult = { unchanged: true }, syncError,
+  remapResult = { payload: { consultations: [], watchCheckins: [] }, summary: { mapped: 0, unmapped: 0 } },
+  consultations = [], watchCheckins = [], applyResult = {}, onApply } = {}) {
   let cursor = 0, mounted = false, now = Date.parse("2026-12-06T00:00:00Z"), statusIndex = 0;
   const slots = [], effects = [], requests = [], syncs = [], listeners = new Map();
   const document = { visibilityState: "visible", addEventListener: (name, callback) => listeners.set(name, callback), removeEventListener: name => listeners.delete(name) };
@@ -47,7 +49,8 @@ async function harness({ statuses = [connected], owner = "personal-workbench", s
     async fetch(url, options) {
       requests.push({ url, options });
       const data = url.startsWith("/api/trakt/status")
-        ? statuses[Math.min(statusIndex++, statuses.length - 1)] : {};
+        ? statuses[Math.min(statusIndex++, statuses.length - 1)]
+        : url === "/api/trakt/remap" ? remapResult : {};
       if (data instanceof Error) throw data;
       return { ok: true, json: async () => data };
     },
@@ -61,7 +64,8 @@ async function harness({ statuses = [connected], owner = "personal-workbench", s
   vm.runInContext((await compiled).code, context);
   const render = () => {
     cursor = 0;
-    return context.TraktConnectionPanel({ session: { user: { id: owner } }, onApply() {}, onExport() {} });
+    return context.TraktConnectionPanel({ session: { user: { id: owner } }, consultations, watchCheckins,
+      onApply: async (...args) => { onApply?.(...args); return applyResult; }, onExport() {} });
   };
   render();
   mounted = true;
@@ -141,6 +145,35 @@ test("both actions stay visible while incremental updates wait for the first com
   previous.unmount();
 });
 
+test("unmapped history can be retried using only records with episode TMDB ids", async () => {
+  const title = { id: "trakt-tv-10", tmdbId: 10, tmdbMediaType: "tv", traktId: 70, source: "Trakt" };
+  const record = { id: "trakt-tv-10-trakt-unmapped", consultationId: title.id, tmdbId: 10, tmdbMediaType: "tv",
+    mode: "trakt-unmapped", traktHistory: [
+      { id: "event-with-id", season: 1, episode: 1, episodeTmdbId: 101 },
+      { id: "event-without-id", season: 1, episode: 2 },
+    ] };
+  const payload = { consultations: [title], watchCheckins: [{ ...record, mode: "season", season: "2",
+    traktHistory: [{ ...record.traktHistory[0], mappedSeason: 2, mappedEpisode: 62 }] }],
+    sourceSnapshot: { complete: false, incremental: true } };
+  const applied = [];
+  const h = await harness({ consultations: [title], watchCheckins: [record], remapResult: {
+    payload, summary: { mapped: 1, unmapped: 1 },
+  }, applyResult: { localCacheSaved: true, unmapped: 266 }, onApply: value => applied.push(value) });
+  assert.ok(h.button("重试可匹配（1）"));
+  await h.button("重试可匹配（1）").props.onClick();
+  const request = h.requests.find(item => item.url === "/api/trakt/remap");
+  assert.ok(request);
+  const body = JSON.parse(request.options.body);
+  assert.deepEqual(body.consultations.map(item => item.id), [title.id]);
+  assert.deepEqual(body.watchCheckins.map(item => item.id), [record.id]);
+  assert.equal(applied.length, 1);
+  assert.deepEqual(applied[0], payload);
+  assert.match(h.render().feedback, /匹配 1 次观看；当前仍有 266 条观看记录未匹配/);
+  assert.equal(h.render().summary.unresolved, 266);
+  assert.equal(h.render().error, "");
+  h.unmount();
+});
+
 test("manual complete synchronization explicitly forces a full import", async () => {
   const h = await harness();
   await h.button("完整同步").props.onClick();
@@ -217,15 +250,28 @@ test("a status refresh failure preserves saved results and enables incremental u
 test("a partial saved import keeps incremental updates disabled when the status refresh fails", async () => {
   const h = await harness({
     statuses: [{ ...connected, lastSyncedAt: "", needsInitialSync: true }, new Error("status unavailable")],
-    syncResult: { imported: true, partial: true, localCacheSaved: false },
+    syncResult: { imported: true, partial: true, sourceSnapshot: { reason: "pagination_changed" }, localCacheSaved: false },
   });
   await h.button("首次完整同步").props.onClick();
-  assert.match(h.render().feedback, /Trakt 仍在更新/);
+  assert.match(h.render().feedback, /首次完整同步未完成：Trakt 在分页读取期间更新了记录/);
+  assert.match(h.render().feedback, /稍后重试“首次完整同步”，重复记录会自动跳过/);
   assert.match(h.render().feedback, /云端保存已完成，但本机缓存写入失败/);
   assert.match(h.render().error, /连接状态暂时无法刷新/);
   assert.equal(h.render().connection.needsInitialSync, true);
   assert.equal(h.button("增量更新").props.disabled, true);
   assert.equal(h.button("首次完整同步").props.disabled, false);
+  h.unmount();
+});
+
+test("a partial incremental update recommends retrying the incremental update", async () => {
+  const h = await harness({
+    statuses: [connected, connected],
+    syncResult: { imported: true, partial: true, sourceSnapshot: { mode: "incremental", reason: "pagination_changed" } },
+  });
+  await h.button("增量更新").props.onClick();
+  assert.match(h.render().feedback, /增量更新未完成：Trakt 在分页读取期间更新了记录/);
+  assert.match(h.render().feedback, /稍后重试“增量更新”，重复记录会自动跳过/);
+  assert.doesNotMatch(h.render().feedback, /首次完整同步未完成/);
   h.unmount();
 });
 
