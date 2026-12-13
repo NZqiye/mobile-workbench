@@ -9,7 +9,7 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, "../lib/travel.js"), "utf8"
 const source = fs.readFileSync(path.join(__dirname, "../app/page.jsx"), "utf8");
 function iconContext() {
   const context = vm.createContext({});
-  const data = ["travel-icons.js", "travel-places.js"].map((file) => fs.readFileSync(path.join(__dirname, "../lib", file), "utf8").replace(/^import .*;\n/gm, "").replaceAll("export const", "const").replaceAll("export function", "function"));
+  const data = ["travel-icons.js", "travel-places.js"].map((file) => fs.readFileSync(path.join(__dirname, "../lib", file), "utf8").replace(/^import .*;\r?\n/gm, "").replaceAll("export const", "const").replaceAll("export function", "function"));
   vm.runInContext(`${data.join("\n")}\nthis.cities = travelCities; this.icons = travelIcons;`, context);
   return context;
 }

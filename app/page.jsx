@@ -7737,26 +7737,26 @@ export default function Workbench() {
     event.preventDefault();
     const title = String(new FormData(event.currentTarget).get("itemTitle") || "").trim();
     if (!title) return;
-    const next = lifeGoals.map((goal) => goal.id === goalId ? { ...goal, items: [...goal.items, { id: crypto.randomUUID(), title, completed: false }] } : goal);
+    const next = lifeGoals.map((goal) => goal.id === goalId ? stampItem({ ...goal, items: [...goal.items, { id: crypto.randomUUID(), title, completed: false }] }) : goal);
     setLifeGoals(next);
     persist("lifeGoals", next);
     event.currentTarget.reset();
   }
 
   function toggleLifeItem(goalId, itemId) {
-    const next = lifeGoals.map((goal) => goal.id === goalId ? { ...goal, items: goal.items.map((item) => item.id === itemId ? { ...item, completed: !item.completed } : item) } : goal);
+    const next = lifeGoals.map((goal) => goal.id === goalId ? stampItem({ ...goal, items: goal.items.map((item) => item.id === itemId ? { ...item, completed: !item.completed } : item) }) : goal);
     setLifeGoals(next);
     persist("lifeGoals", next);
   }
 
   function deleteLifeItem(goalId, itemId) {
-    const next = lifeGoals.map((goal) => goal.id === goalId ? { ...goal, items: goal.items.filter((item) => item.id !== itemId) } : goal);
+    const next = lifeGoals.map((goal) => goal.id === goalId ? stampItem({ ...goal, items: goal.items.filter((item) => item.id !== itemId) }) : goal);
     setLifeGoals(next);
     persist("lifeGoals", next);
   }
 
   function updateLifeItem(goalId, itemId, title) {
-    const next = lifeGoals.map((goal) => goal.id === goalId ? { ...goal, items: goal.items.map((item) => item.id === itemId ? { ...item, title } : item) } : goal);
+    const next = lifeGoals.map((goal) => goal.id === goalId ? stampItem({ ...goal, items: goal.items.map((item) => item.id === itemId ? { ...item, title } : item) }) : goal);
     setLifeGoals(next);
     persist("lifeGoals", next);
   }
@@ -7829,7 +7829,7 @@ export default function Workbench() {
   function togglePlan(id) {
     const target = plans.find((plan) => plan.id === id);
     const completed = target?.status !== "已完成";
-    const next = plans.map((plan) => plan.id === id ? { ...plan, status: plan.status === "已完成" ? "未完成" : "已完成" } : plan);
+    const next = plans.map((plan) => plan.id === id ? stampItem({ ...plan, status: plan.status === "已完成" ? "未完成" : "已完成" }) : plan);
     setPlans(next);
     persist("plans", next);
     if (completed) rewardPetOnce(`task:${id}`, "toy", 1, "完成一个任务，加油互动 +1。");

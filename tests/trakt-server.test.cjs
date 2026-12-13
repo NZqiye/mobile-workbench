@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const crypto = require("node:crypto");
+const { createWatchPageHarness } = require("./helpers/watch-page-harness.cjs");
 
 const root = path.resolve(__dirname, "..");
 const source = file => fs.readFileSync(path.join(root, file), "utf8").replace(/^import .*;\r?\n/gm, "").replace(/export /g, "");
@@ -800,12 +801,15 @@ test("a source change after a batch returns its pages as a safe partial snapshot
   } });
   await h.connected();
   const { syncId } = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
+  const batches = [];
   for (const page of [1, 4, 7, 10]) {
     const response = await h.context.traktSync(h.request("sync", {
       step: "batch", syncId, resource: "history", page, count: 3,
     }));
     assert.equal(response.status, 200);
-    assert.notEqual((await response.json()).partial, true);
+    const batch = await response.json();
+    assert.notEqual(batch.partial, true);
+    batches.push(batch.pages);
   }
   activity = "2026-12-06T00:00:00Z";
   const response = await h.context.traktSync(h.request("sync", {
@@ -818,6 +822,15 @@ test("a source change after a batch returns its pages as a safe partial snapshot
   assert.equal(body.sourceSnapshot.stable, false);
   assert.deepEqual(body.pages.map(page => page.page), [13, 14, 15]);
   assert.equal((await h.read()).document.activeSync.partial, true);
+  assert.equal((await h.read()).document.lastSyncedAt, "");
+  batches.push(body.pages);
+  for (const [index, batch] of batches.entries()) {
+    const pages = batch.map(({ page, records }) => ({ page, records }));
+    const converted = await h.context.traktSync(h.request("sync", { step: "convert", syncId, resource: "history", pages }));
+    assert.equal(converted.status, 200);
+    assert.equal((await converted.json()).conversionComplete, index === batches.length - 1);
+  }
+  assert.equal((await h.read()).document.activeSync, undefined);
   assert.equal((await h.read()).document.lastSyncedAt, "");
 });
 
@@ -936,7 +949,8 @@ test("activity changes before verify return a safe partial snapshot, while later
   assert.equal(partialBody.sourceSnapshot.complete, false);
   assert.equal(partialBody.sourceSnapshot.stable, false);
   assert.equal((await before.read()).document.lastSyncedAt, "");
-  assert.equal((await before.read()).document.activeSync.partial, true);
+  assert.equal(partialBody.conversionComplete, true);
+  assert.equal((await before.read()).document.activeSync, undefined);
 
   activity = "2026-12-05T00:00:00Z";
   const after = harness({ fetch: async url => url.includes("last_activities") ? result({ movies: { watched_at: activity } })
@@ -950,6 +964,70 @@ test("activity changes before verify return a safe partial snapshot, while later
   assert.ok((await after.read()).document.lastSyncedAt);
   const next = await (await after.context.traktSync(after.request("sync", { step: "start" }))).json();
   assert.ok(next.syncId);
+});
+
+test("overlapping history and rating page numbers survive a partial sync, a failed verification and a retry", async () => {
+  let activity = "2026-12-05T00:00:00Z";
+  let unavailable = false;
+  const movie = { title: "Changing film", ids: { trakt: 9, tmdb: 11 } };
+  const h = harness({ fetch: async url => {
+    if (url.includes("last_activities")) return unavailable ? result({}, 503) : result({ movies: { watched_at: activity } });
+    const records = url.includes("/sync/history") ? [{ id: 7, type: "movie", watched_at: activity, movie }]
+      : url.includes("/ratings/movies") ? [{ rating: 8, rated_at: activity, movie }] : [];
+    return result(records, 200, { "X-Pagination-Page-Count": "1", "X-Pagination-Item-Count": String(records.length) });
+  } });
+  vm.runInContext(source("lib/trakt-import.js"), h.context);
+  const { context, state } = createWatchPageHarness();
+  vm.runInContext(source("lib/trakt-client.js"), context);
+  await h.connected();
+  const snapshots = [];
+  const sync = () => context.runTraktSync({
+    request: async body => {
+      if (body.step === "batch" && body.resource === "movies") activity = "2026-12-06T00:00:00Z";
+      unavailable = body.step === "verify" && snapshots.length === 1;
+      const response = await h.context.traktSync(h.request("sync", body));
+      assert.equal(response.status, 200, body.step);
+      return response.json();
+    },
+    applyImport: async payload => {
+      snapshots.push(payload.sourceSnapshot.reason || "complete");
+      return context.applyTraktSync(payload);
+    },
+  });
+  const partial = await sync();
+  assert.deepEqual(snapshots, ["source_changed", "activity_check_unavailable"]);
+  assert.equal(partial.automaticRetries, 1);
+  assert.equal(partial.partial, true);
+  assert.equal((await h.read()).document.lastSyncedAt, "");
+  assert.equal((await h.read()).document.activeSync, undefined);
+  assert.equal(state.cloud.watchCheckins[0].traktHistory.length, 1);
+  assert.equal(state.cloud.consultations[0].traktRating.rating, 8);
+
+  const completed = await sync();
+  assert.equal(completed.imported, true);
+  assert.equal(snapshots.at(-1), "complete");
+  assert.ok((await h.read()).document.lastSyncedAt);
+  assert.equal(state.cloud.watchCheckins[0].traktHistory.length, 1);
+});
+
+test("final checks preserve a partial snapshot for incomplete data but expose authorization and account errors", async () => {
+  for (const [status, code] of [[200, null], [401, "needs_authorization"], [403, "permission_denied"], [420, "account_limit"]]) {
+    let verifying = false;
+    const h = harness({ fetch: async url => {
+      if (url.includes("last_activities")) return verifying ? result({}, status) : result({ movies: { watched_at: "2026-12-05T00:00:00Z" } });
+      return result([], 200, { "X-Pagination-Page-Count": "0", "X-Pagination-Item-Count": "0" });
+    } });
+    await h.connected();
+    const { syncId } = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
+    await readAllResources(h, syncId);
+    verifying = true;
+    const response = await h.context.traktSync(h.request("sync", { step: "verify", syncId }));
+    assert.equal(response.status, status);
+    const body = await response.json();
+    if (code) assert.equal(body.code, code);
+    else assert.equal(body.sourceSnapshot.reason, "activity_check_unavailable");
+    assert.equal((await h.read()).document.lastSyncedAt, "");
+  }
 });
 
 test("sync watermarks are scoped to the immutable Trakt account id", async () => {

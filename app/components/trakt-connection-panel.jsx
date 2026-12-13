@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { runTraktSync } from "../../lib/trakt-client";
 import styles from "./trakt-connection-panel.module.css";
 
@@ -26,15 +26,7 @@ function canRetryEvent(event) {
     && !(Number(event.mappedSeason) > 0 && Number(event.mappedEpisode) > 0);
 }
 
-function canRetryMapping(record, consultations) {
-  const title = consultations.find(item => String(item.id) === String(record?.consultationId));
-  const tmdbId = Number(record?.tmdbId || title?.tmdbId);
-  const mediaType = record?.tmdbMediaType || title?.tmdbMediaType;
-  return record?.mode === "trakt-unmapped" && mediaType === "tv"
-    && Number.isSafeInteger(tmdbId) && tmdbId > 0 && (record.traktHistory || []).some(canRetryEvent);
-}
-
-function partialSyncMessage(mode, reason, automaticRetries = 0) {
+function partialSyncMessage(action, reason, automaticRetries = 0) {
   const details = {
     pagination_changed: "Trakt 在分页读取期间更新了记录",
     source_changed: "Trakt 记录在同步期间发生了变化",
@@ -42,9 +34,7 @@ function partialSyncMessage(mode, reason, automaticRetries = 0) {
   };
   const detail = details[reason] || "Trakt 尚未完成完整性核对";
   const retryNote = automaticRetries > 0 ? `（已自动重试 ${automaticRetries} 次）` : "";
-  return mode === "incremental"
-    ? `增量更新未完成：${detail}${retryNote}。已保存本次读到的记录；请稍后重试“增量更新”，重复记录会自动跳过。`
-    : `首次完整同步未完成：${detail}${retryNote}。已保存本次读到的记录；请稍后重试“首次完整同步”，重复记录会自动跳过。`;
+  return `${action}未完成：${detail}${retryNote}。已保存本次读到的记录；请稍后重试“${action}”，重复记录会自动跳过。`;
 }
 
 export default function TraktConnectionPanel({ session, androidApp, onApply, onExport, consultations = [], watchCheckins = [] }) {
@@ -88,6 +78,7 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
     inFlight.current = true;
     lastCheck.current = Date.now();
     setBusy(force ? "full-syncing" : "syncing"); setError(""); setSummary(null); setConfirmDisconnect(false);
+    let partialSaved = false;
     try {
       const result = await runTraktSync({
         signal, force, request: body => api("sync", body, signal),
@@ -96,7 +87,15 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
           if (!signal.aborted && current === operation.current) setFeedback("Trakt 已保存，正在更新 TMDB 评分与片单…");
           return exportSource.current?.(details);
         },
-        onProgress: message => { if (!signal.aborted && current === operation.current) setFeedback(message); },
+        onProgress: message => {
+          if (!signal.aborted && current === operation.current) {
+            setFeedback(`${partialSaved ? "上一轮的部分 Trakt 记录已保存。" : ""}${message}`);
+          }
+        },
+        onPartialSaved: () => {
+          partialSaved = true;
+          if (!signal.aborted && current === operation.current) setFeedback("上一轮的部分 Trakt 记录已保存，正在自动重新同步…");
+        },
       });
       if (signal.aborted || current !== operation.current) return;
       setSummary(result);
@@ -106,8 +105,9 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
           lastSyncedAt: result.unchanged && previous?.lastSyncedAt ? previous.lastSyncedAt : new Date(Date.now()).toISOString(),
         }));
       }
+      const partialAction = result.sourceSnapshot?.mode === "incremental" ? "增量更新" : fullSyncAction;
       const sourceMessage = result.unchanged ? "Trakt 记录已是最新。"
-        : result.partial ? partialSyncMessage(result.sourceSnapshot?.mode, result.sourceSnapshot?.reason, result.automaticRetries)
+        : result.partial ? partialSyncMessage(partialAction, result.sourceSnapshot?.reason, result.automaticRetries)
           : result.incremental ? "Trakt 变化已增量同步。"
             : "Trakt 观影记录与评分已保存。";
       const localCacheMessage = result.localCacheSaved === false
@@ -130,7 +130,8 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
       }
     } catch (failure) {
       if (signal.aborted || current !== operation.current) return;
-      setError(failure.message || "同步中断，请重试；重复记录会自动跳过。"); setFeedback("");
+      setError(failure.message || "同步中断，请重试；重复记录会自动跳过。");
+      if (!partialSaved) setFeedback("");
       if (failure.code === "needs_authorization") setConnection(previous => ({ ...previous, connected: false, needsAuthorization: true }));
     } finally {
       if (!signal.aborted && current === operation.current) { inFlight.current = false; setBusy(""); }
@@ -140,13 +141,11 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
   async function retryUnmapped() {
     const signal = lifecycle.current.signal;
     const current = ++operation.current;
-    const records = watchCheckins.filter(record => canRetryMapping(record, consultations));
-    const consultationIds = new Set(records.map(record => String(record.consultationId)));
-    const titles = consultations.filter(item => consultationIds.has(String(item.id)));
+    const titles = consultations.filter(item => retryTitles.has(item));
     inFlight.current = true;
     setBusy("remapping"); setError(""); setFeedback("正在重试尚未匹配的 Trakt 观看记录…"); setSummary(null);
     try {
-      const result = await api("remap", { consultations: titles, watchCheckins: records }, signal);
+      const result = await api("remap", { consultations: titles, watchCheckins: retryRecords }, signal);
       if (!Array.isArray(result.payload?.consultations) || !Array.isArray(result.payload?.watchCheckins)) {
         throw new Error("未能读取重试结果，请稍后再试。");
       }
@@ -279,12 +278,34 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
   const pending = busy === "authorizing";
   const needsInitialSync = connection?.needsInitialSync ?? !connection?.lastSyncedAt;
   const syncLabel = busy === "syncing" ? "更新中…" : "增量更新";
-  const fullSyncLabel = busy === "full-syncing" ? "同步中…" : needsInitialSync ? "首次完整同步" : "完整同步";
-  const unmappedEvents = watchCheckins.filter(record => record?.mode === "trakt-unmapped")
-    .flatMap(record => record.traktHistory || []);
-  const unmappedCount = unmappedEvents.length;
-  const retryCount = watchCheckins.filter(record => canRetryMapping(record, consultations))
-    .reduce((total, record) => total + (record.traktHistory || []).filter(canRetryEvent).length, 0);
+  const fullSyncAction = needsInitialSync ? "首次完整同步" : "完整同步";
+  const fullSyncLabel = busy === "full-syncing" ? "同步中…" : fullSyncAction;
+  const { unmappedCount, retryCount, retryRecords, retryTitles } = useMemo(() => {
+    const consultationsById = new Map();
+    for (const item of consultations) {
+      const id = String(item.id);
+      if (!consultationsById.has(id)) consultationsById.set(id, item);
+    }
+    const retryRecords = [];
+    const retryTitles = new Set();
+    let unmappedCount = 0;
+    let retryCount = 0;
+    for (const record of watchCheckins) {
+      if (record?.mode !== "trakt-unmapped") continue;
+      const events = record.traktHistory || [];
+      unmappedCount += events.length;
+      const title = consultationsById.get(String(record.consultationId));
+      const tmdbId = Number(record.tmdbId || title?.tmdbId);
+      const mediaType = record.tmdbMediaType || title?.tmdbMediaType;
+      if (mediaType !== "tv" || !Number.isSafeInteger(tmdbId) || tmdbId <= 0) continue;
+      const eligibleCount = events.filter(canRetryEvent).length;
+      if (eligibleCount === 0) continue;
+      retryCount += eligibleCount;
+      retryRecords.push(record);
+      if (title) retryTitles.add(title);
+    }
+    return { unmappedCount, retryCount, retryRecords, retryTitles };
+  }, [consultations, watchCheckins]);
   return <section className={`panel ${styles.panel}`} aria-label="Trakt 观影同步" aria-busy={Boolean(busy)}>
     <div className="panel-head"><div><h2>Trakt 观影同步</h2><p>播放器里记一次，观影记录自动带回来</p></div><span className={`tag ${connected ? styles.connected : ""}`}>{connected ? "已连接" : pending ? "等待授权" : "未连接"}</span></div>
     <p className={styles.description}>每天北京时间早上 7 点左右自动增量更新，首次同步会完整导入观影记录。</p>
@@ -314,7 +335,7 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
           <div><dt>新增观看</dt><dd>{summary.summary.addedHistory} 次</dd></div>
           <div><dt>重复观看记录</dt><dd>跳过 {summary.summary.matchedHistory} 次</dd></div>
         </dl>}
-        {summary && !summary.summary && <dl className={styles.results}>
+        {Number.isSafeInteger(summary?.remapped) && !summary.summary && <dl className={styles.results}>
           <div><dt>重新匹配</dt><dd>{summary.remapped} 次观看</dd></div>
           <div><dt>当前未匹配</dt><dd>{summary.unresolved} 次观看</dd></div>
         </dl>}

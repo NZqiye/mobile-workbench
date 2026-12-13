@@ -328,6 +328,27 @@ test("a pagination change saves its pages and retries the full sync from a fresh
   assert.equal(calls.filter(call => call.step === "complete").length, 1);
 });
 
+test("a failed automatic retry preserves the original error and reports the earlier save", async () => {
+  const failure = Object.assign(new Error("Trakt 请求过于频繁，请稍后重试。"), { code: "rate_limit" });
+  const events = [];
+  await assert.rejects(harness().runTraktSync({
+    request: async body => {
+      if (body.step === "start") {
+        if (events.length) throw failure;
+        return startReply;
+      }
+      if (body.step === "batch") return batchAt([pageAt(1)], {
+        partial: true,
+        sourceSnapshot: { ...verification().sourceSnapshot, complete: false, stable: false, reason: "source_changed" },
+      });
+      assert.fail(body.step);
+    },
+    applyImport: async () => { events.push("saved"); },
+    onPartialSaved: () => events.push("reported"),
+  }), error => error === failure);
+  assert.deepEqual(events, ["saved", "reported"]);
+});
+
 test("repeated pagination changes stop after two automatic retries without acknowledging completion", async () => {
   const calls = [];
   let starts = 0;

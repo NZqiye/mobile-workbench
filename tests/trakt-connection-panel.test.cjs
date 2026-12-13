@@ -29,7 +29,7 @@ function textContent(node) {
   return node?.children?.map(textContent).join("") || "";
 }
 
-async function harness({ statuses = [connected], owner = "personal-workbench", syncResult = { unchanged: true }, syncError,
+async function harness({ statuses = [connected], owner = "personal-workbench", syncResult = { unchanged: true }, syncError, partialSaved = false,
   remapResult = { payload: { consultations: [], watchCheckins: [] }, summary: { mapped: 0, unmapped: 0 } },
   consultations = [], watchCheckins = [], applyResult = {}, onApply } = {}) {
   let cursor = 0, mounted = false, now = Date.parse("2026-12-06T00:00:00Z"), statusIndex = 0;
@@ -46,6 +46,14 @@ async function harness({ statuses = [connected], owner = "personal-workbench", s
       return [slots[index], value => { slots[index] = typeof value === "function" ? value(slots[index]) : value; }];
     },
     useRef(initial) { const index = cursor++; return slots[index] ?? (slots[index] = { current: initial }); },
+    useMemo(callback, dependencies) {
+      const index = cursor++;
+      const previous = slots[index];
+      if (!previous || dependencies.some((dependency, item) => dependency !== previous.dependencies[item])) {
+        slots[index] = { dependencies, value: callback() };
+      }
+      return slots[index].value;
+    },
     useEffect(callback) { if (!mounted) effects.push(callback); },
     window: { addEventListener: (name, callback) => listeners.set(name, callback), removeEventListener: name => listeners.delete(name) },
     document,
@@ -62,6 +70,7 @@ async function harness({ statuses = [connected], owner = "personal-workbench", s
     async runTraktSync(options) {
       syncs.push(options);
       await options.request({ step: "start", force: options.force });
+      if (partialSaved) options.onPartialSaved?.();
       if (syncError) throw syncError;
       return syncResult;
     },
@@ -128,6 +137,8 @@ test("manual incremental update does not force a full import", async () => {
   assert.deepEqual(h.requests.filter(request => request.url === "/api/trakt/sync").map(request => JSON.parse(request.options.body).force), [false]);
   assert.equal(h.render().busy, "");
   assert.equal(h.render().error, "");
+  assert.match(h.render().feedback, /Trakt 记录已是最新/);
+  assert.doesNotMatch(textContent(h.render().tree), /新增作品|新增观看|重复观看记录|重新匹配|当前未匹配/);
   h.unmount();
 });
 
@@ -152,7 +163,8 @@ test("both actions stay visible while incremental updates wait for the first com
 
 test("unmapped history can be retried using only records with episode TMDB ids", async () => {
   const title = { id: "trakt-tv-10", tmdbId: 10, tmdbMediaType: "tv", traktId: 70, source: "Trakt" };
-  const record = { id: "trakt-tv-10-trakt-unmapped", consultationId: title.id, tmdbId: 10, tmdbMediaType: "tv",
+  const duplicateTitle = { ...title, tmdbMediaType: "movie" };
+  const record = { id: "trakt-tv-10-trakt-unmapped", consultationId: title.id,
     mode: "trakt-unmapped", traktHistory: [
       { id: "event-with-id", season: 1, episode: 1, episodeTmdbId: 101 },
       { id: "event-without-id", season: 1, episode: 2 },
@@ -161,21 +173,23 @@ test("unmapped history can be retried using only records with episode TMDB ids",
     traktHistory: [{ ...record.traktHistory[0], mappedSeason: 2, mappedEpisode: 62 }] }],
     sourceSnapshot: { complete: false, incremental: true } };
   const applied = [];
-  const h = await harness({ consultations: [title], watchCheckins: [record], remapResult: {
+  const alreadyMapped = { ...record, id: "already-mapped", traktHistory: payload.watchCheckins[0].traktHistory };
+  const h = await harness({ consultations: [title, duplicateTitle], watchCheckins: [record, alreadyMapped], remapResult: {
     payload, summary: { mapped: 1, unmapped: 1 },
   }, applyResult: { localCacheSaved: true, unmapped: 266 }, onApply: value => applied.push(value) });
-  assert.ok(h.button("尝试映射（1）"));
+  assert.equal(h.button("尝试映射（1）").props.disabled, false);
   assert.match(textContent(h.render().tree), /其中 1 条带有未映射的单集 TMDB ID，是可尝试映射的候选/);
   await h.button("尝试映射（1）").props.onClick();
   const request = h.requests.find(item => item.url === "/api/trakt/remap");
   assert.ok(request);
   const body = JSON.parse(request.options.body);
-  assert.deepEqual(body.consultations.map(item => item.id), [title.id]);
-  assert.deepEqual(body.watchCheckins.map(item => item.id), [record.id]);
+  assert.deepEqual(body.consultations, [title]);
+  assert.deepEqual(body.watchCheckins, [record]);
   assert.equal(applied.length, 1);
   assert.deepEqual(applied[0], payload);
   assert.match(h.render().feedback, /匹配 1 次观看；当前仍有 266 条观看记录未匹配/);
   assert.equal(h.render().summary.unresolved, 266);
+  assert.match(textContent(h.render().tree), /重新匹配1 次观看当前未匹配266 次观看/);
   assert.equal(h.render().error, "");
   h.unmount();
 });
@@ -196,11 +210,15 @@ test("zero confirmed mappings keep all 266 unmatched Trakt history records and e
   h.unmount();
 });
 
-test("manual complete synchronization explicitly forces a full import", async () => {
-  const h = await harness();
+test("a manual full sync forces a full import and uses its button label in partial feedback", async () => {
+  const h = await harness({
+    syncResult: { imported: true, partial: true, sourceSnapshot: { mode: "full", reason: "activity_check_unavailable" } },
+  });
   await h.button("完整同步").props.onClick();
   assert.deepEqual(h.syncs.map(options => options.force), [true]);
   assert.deepEqual(h.requests.filter(request => request.url === "/api/trakt/sync").map(request => JSON.parse(request.options.body).force), [true]);
+  assert.match(h.render().feedback, /^完整同步未完成：暂时无法核对 Trakt 的最新状态/);
+  assert.match(h.render().feedback, /稍后重试“完整同步”/);
   assert.equal(h.render().busy, "");
   assert.equal(h.render().error, "");
   h.unmount();
@@ -293,7 +311,7 @@ test("a partial saved import keeps incremental updates disabled when the status 
     syncResult: { imported: true, partial: true, sourceSnapshot: { reason: "pagination_changed" }, localCacheSaved: false },
   });
   await h.button("首次完整同步").props.onClick();
-  assert.match(h.render().feedback, /首次完整同步未完成：Trakt 在分页读取期间更新了记录/);
+  assert.match(h.render().feedback, /^首次完整同步未完成：Trakt 在分页读取期间更新了记录/);
   assert.match(h.render().feedback, /稍后重试“首次完整同步”，重复记录会自动跳过/);
   assert.match(h.render().feedback, /云端保存已完成，但本机缓存写入失败/);
   assert.match(h.render().error, /连接状态暂时无法刷新/);
@@ -311,7 +329,18 @@ test("a partial incremental update recommends retrying the incremental update", 
   await h.button("增量更新").props.onClick();
   assert.match(h.render().feedback, /增量更新未完成：Trakt 在分页读取期间更新了记录/);
   assert.match(h.render().feedback, /稍后重试“增量更新”，重复记录会自动跳过/);
-  assert.doesNotMatch(h.render().feedback, /首次完整同步未完成/);
+  assert.doesNotMatch(h.render().feedback, /完整同步未完成/);
+  h.unmount();
+});
+
+test("a failed retry displays the saved partial result alongside the original error", async () => {
+  const syncError = Object.assign(new Error("Trakt 授权已失效，请重新连接。"), { code: "needs_authorization" });
+  const h = await harness({ syncError, partialSaved: true });
+  await h.button("完整同步").props.onClick();
+  assert.match(h.render().feedback, /上一轮.*已保存/);
+  assert.equal(h.render().error, syncError.message);
+  assert.equal(h.render().connection.needsAuthorization, true);
+  assert.equal(h.render().connection.lastSyncedAt, connected.lastSyncedAt);
   h.unmount();
 });
 
