@@ -83,7 +83,7 @@ function harness(items = {}, options = {}) {
     process: { env }, tmdbToken: options.token === undefined ? "private-token" : options.token, fetchTmdb: remote,
     createClient: () => ({ from: table => { assert.equal(table, "workbench_records"); return new Query(); } }),
   });
-  for (const file of ["lib/access-auth.js", "lib/watch-sync-codec.js", "lib/sync-server.js", "lib/novel-studio.js", "app/api/sync/route.js", "lib/trakt-tmdb-export.js"]) vm.runInContext(code(file), context);
+  for (const file of ["lib/access-auth.js", "lib/watch-sync-codec.js", "lib/sync-server.js", "app/api/sync/route.js", "lib/trakt-tmdb-export.js"]) vm.runInContext(code(file), context);
   const cloudRead = context.GET;
   vm.runInContext(code("app/api/tmdb/trakt-export/route.js"), context);
   function setHead(nextItems) {

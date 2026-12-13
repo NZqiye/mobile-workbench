@@ -331,7 +331,7 @@ test("startup rebuilds holidays and restores the signed account when the origin 
     },
     syncFromCloud: async session => { cloudRestores.push(session); },
   });
-  for (const name of ["ActivePage", "Plans", "Notes", "Consultations", "DietRecords", "ExerciseRecords", "WeightRecords", "WatchCheckins", "AssetItems", "AssetOrder", "SubscriptionRecords", "TravelRecords", "Anniversaries", "LifeGoals", "BookShelf", "NovelDocuments", "WaterTarget", "Habits", "Done", "PetSupplies", "StorageLoaded", "AndroidApp", "DisplayMode", "ConsultationView", "NativeConnection", "PonyTheme", "Clock", "AccountState", "AccountUsername", "Session", "SyncStatus"]) {
+  for (const name of ["ActivePage", "Plans", "Notes", "Consultations", "DietRecords", "ExerciseRecords", "WeightRecords", "WatchCheckins", "AssetItems", "AssetOrder", "SubscriptionRecords", "TravelRecords", "Anniversaries", "LifeGoals", "BookShelf", "WaterTarget", "Habits", "Done", "PetSupplies", "StorageLoaded", "AndroidApp", "DisplayMode", "ConsultationView", "NativeConnection", "PonyTheme", "Clock", "AccountState", "AccountUsername", "Session", "SyncStatus"]) {
     context[`set${name}`] = value => { state[name] = value; };
   }
   Object.assign(context.window, {

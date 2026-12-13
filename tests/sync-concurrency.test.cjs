@@ -2,74 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
-const crypto = require("node:crypto");
-const fflate = require("fflate");
-
-const source = file => fs.readFileSync(path.join(__dirname, "..", file), "utf8").replace(/^import .*;\r?\n/gm, "").replace(/export /g, "");
-const clone = value => JSON.parse(JSON.stringify(value));
-
-function harness(initial = [], options = {}) {
-  const rows = clone(initial);
-  const queries = [];
-  let sequence = 0;
-  class Query {
-    constructor() { this.operation = "select"; this.filters = []; this.orders = []; }
-    select() { return this; }
-    eq(key, value) { this.filters.push([key, value]); return this; }
-    like(key, value) { this.prefix = [key, value.slice(0, -1)]; return this; }
-    order(key, value) { this.orders.push([key, value.ascending]); return this; }
-    range(start, end) { this.bounds = [start, end]; return this; }
-    limit(value) { this.count = value; return this; }
-    insert(value) { this.operation = "insert"; this.value = value; return this; }
-    update(value) { this.operation = "update"; this.value = value; return this; }
-    delete() { throw new Error("snapshot deletion must never run"); }
-    async then(resolve, reject) {
-      try {
-        queries.push({ operation: this.operation, filters: clone(this.filters), value: this.value && clone(this.value), bounds: this.bounds });
-        if (options.beforeQuery) await options.beforeQuery(this);
-        const error = options.failure?.(this);
-        if (error) return resolve({ error });
-        let matches = rows.filter(row => this.filters.every(([key, value]) => row[key] === value)
-          && (!this.prefix || String(row[this.prefix[0]]).startsWith(this.prefix[1])));
-        if (this.operation === "insert") {
-          if (this.value.id && rows.some(row => row.id === this.value.id)) return resolve({ error: { code: "23505", message: "unique key" } });
-          const row = { id: crypto.randomUUID(), created_at: new Date(1800000000000 + sequence++).toISOString(), ...clone(this.value) };
-          rows.push(row);
-          return resolve({ data: [{ id: row.id }] });
-        }
-        if (this.operation === "update") {
-          for (const row of matches) Object.assign(row, clone(this.value));
-          return resolve({ data: matches.map(row => ({ id: row.id })) });
-        }
-        matches.sort((left, right) => {
-          for (const [key, ascending] of this.orders) {
-            const result = String(left[key]).localeCompare(String(right[key]));
-            if (result) return ascending ? result : -result;
-          }
-          return 0;
-        });
-        if (this.bounds) matches = matches.slice(this.bounds[0], this.bounds[1] + 1);
-        if (this.count != null) matches = matches.slice(0, this.count);
-        return resolve({ data: clone(matches) });
-      } catch (error) { return reject(error); }
-    }
-  }
-  const context = vm.createContext({ ...fflate, ...crypto, crypto, Buffer, Response, URL, process: { env: {
-    WORKBENCH_SESSION_SECRET: "s".repeat(32), NEXT_PUBLIC_SUPABASE_URL: "https://database.invalid", SUPABASE_SERVICE_ROLE_KEY: "synthetic",
-  } }, createClient: () => ({ from: table => { assert.equal(table, "workbench_records"); return new Query(); } }) });
-  for (const file of ["lib/access-auth.js", "lib/watch-sync-codec.js", "lib/sync-server.js", "lib/novel-studio.js", "app/api/sync/route.js"]) vm.runInContext(source(file), context);
-  const headers = owner => ({ Cookie: `workbench_session=${context.createSession(owner)}`, "Content-Type": "application/json", "X-Workbench-Account": owner });
-  return {
-    rows, queries, context,
-    read: (owner = "personal-workbench") => context.GET(new Request("https://workbench.test/api/sync", { headers: headers(owner) })),
-    write: (body, owner = "personal-workbench") => context.POST(new Request("https://workbench.test/api/sync", { method: "POST", headers: headers(owner), body: JSON.stringify(body) })),
-  };
-}
-
-function legacy(name, value, index = 0, owner = "personal-workbench") {
-  return { id: crypto.randomUUID(), page: "app_state", title: `${owner}:${name}`, meta: "old display time", note: JSON.stringify(value), created_at: new Date(1700000000000 + index).toISOString() };
-}
+const { harness, legacy } = require("./helpers/sync-harness.cjs");
 
 const bundle = (id, expectedRevision = null, extra = {}) => ({ expectedRevision, items: {
   consultations: [{ id: `work-${id}` }], watchCheckins: [{ id: `event-${id}` }], ...extra,
@@ -135,7 +68,7 @@ test("a failed database commit leaves the previous pair and all deletion markers
   const api = harness([], { failure: query => fail && query.operation === "update" ? { message: "private database token" } : null });
   const markers = { "deletedIds:consultations": ["removed-work"], "deletedIds:watchCheckins": ["removed-event"], deletedTmdbWatchlist: [{ tmdbId: 7, mediaType: "movie" }] };
   const { revision } = await (await api.write(bundle("base", null, markers))).json();
-  const before = clone(api.rows);
+  const before = structuredClone(api.rows);
   fail = true;
   const failed = await api.write(bundle("next", revision, { "deletedIds:consultations": ["new-marker"] }));
   assert.equal(failed.status, 500);
@@ -161,7 +94,7 @@ test("old snapshots migrate, optional deletion markers persist and stale legacy 
   const migrated = await (await api.read()).json();
   assert.deepEqual(migrated.items.watchCheckins, [{ id: "history" }]);
   for (const [name, value] of Object.entries(markers)) assert.deepEqual(migrated.items[name], value);
-  const before = clone(api.rows);
+  const before = structuredClone(api.rows);
   assert.equal((await api.write({ name: "watchCheckins", value: [] })).status, 409);
   assert.equal((await api.write({ name: "watchCheckins", value: [], expectedRevision: null })).status, 409);
   assert.deepEqual(api.rows, before);
@@ -170,41 +103,197 @@ test("old snapshots migrate, optional deletion markers persist and stale legacy 
   for (const [name, value] of Object.entries(markers)) assert.deepEqual(after.items[name], value);
 });
 
-test("ordinary collection concurrent saves retain both snapshots for recovery", async () => {
-  const api = harness([legacy("notes", [{ id: "old" }])]);
-  const results = await Promise.all([api.write({ name: "notes", value: [{ id: "left" }] }), api.write({ name: "notes", value: [{ id: "right" }] })]);
-  assert.deepEqual(results.map(result => result.status), [200, 200]);
-  assert.equal(api.rows.length, 3);
-  assert.deepEqual(api.rows.map(row => JSON.parse(row.note)[0].id).sort(), ["left", "old", "right"]);
-  assert.deepEqual((await (await api.read()).json()).items.notes, [{ id: "right" }]);
+test("first ordinary commits compete for one row and each later revision admits one writer", async () => {
+  const api = harness();
+  const save = (id, expectedOrdinaryRevision) => api.write({ changes: { notes: [{ id }], plans: [{ id }] }, expectedOrdinaryRevision });
+  let version = null;
+  for (const pair of [["left", "right"], ["first", "second"]]) {
+    const results = await Promise.all(pair.map(id => save(id, version)));
+    assert.deepEqual(results.map(result => result.status).sort(), [200, 409]);
+    const winner = results.findIndex(result => result.status === 200);
+    const saved = await results[winner].json();
+    assert.equal(saved.ok, true);
+    assert.match(saved.ordinaryRevision, /^[0-9a-f-]{36}$/);
+    assert.notEqual(saved.ordinaryRevision, version);
+    assert.equal((await results[1 - winner].json()).code, "SYNC_CONFLICT");
+    const current = await (await api.read()).json();
+    assert.equal(current.ordinaryRevision, saved.ordinaryRevision);
+    assert.deepEqual(current.items.notes, [{ id: pair[winner] }]);
+    assert.deepEqual(current.items.plans, current.items.notes);
+    assert.equal(api.rows.length, 1);
+    version = current.ordinaryRevision;
+  }
+  const updates = api.queries.filter(query => query.operation === "update");
+  assert.ok(updates.length);
+  for (const write of updates) assert.ok(write.filters.some(([key]) => key === "meta"));
 });
 
-test("read paginates beyond 1000 snapshots and still finds older collections and manuscripts", async () => {
-  const oldManuscript = { id: "novel", kind: "chapter", content: "original", revision: "r1", updatedAt: 1 };
-  const newManuscript = { id: "novel", kind: "chapter", content: "edited", revision: "r2", ancestors: ["r1"], updatedAt: 2 };
-  const api = harness([
-    legacy("plans", [{ id: "old-plan" }]), legacy("novelDocuments", [oldManuscript], 1), legacy("novelDocuments", [newManuscript], 2),
-    ...Array.from({ length: 1101 }, (_, index) => legacy("notes", [{ id: index }], index + 10)),
-  ]);
+test("ordinary retries preserve unrelated fields, support explicit clears and leave watch revisions independent", async () => {
+  const api = harness();
+  const watch = await (await api.write(bundle("watch"))).json();
+  const changes = { notes: [{ id: "existing" }], plans: [{ id: "old" }], "deletedIds:notes": ["removed"], waterTarget: 2000 };
+  const first = await (await api.write({ changes, expectedOrdinaryRevision: null })).json();
+  const edit = { name: "plans", value: [] };
+  assert.equal((await api.write({ ...edit, expectedOrdinaryRevision: null })).status, 409);
+  const current = await (await api.read()).json();
+  assert.equal(current.ordinaryRevision, first.ordinaryRevision);
+  const retry = await api.write({ ...edit, expectedOrdinaryRevision: current.ordinaryRevision });
+  assert.equal(retry.status, 200);
+  const after = await (await api.read()).json();
+  assert.equal(after.ordinaryRevision, (await retry.json()).ordinaryRevision);
+  assert.notEqual(after.ordinaryRevision, current.ordinaryRevision);
+  assert.equal(after.revision, watch.revision);
+  assert.equal(after.items.consultations[0].id, "work-watch");
+  assert.deepEqual(after.items.plans, []);
+  for (const key of ["notes", "deletedIds:notes", "waterTarget"]) assert.deepEqual(after.items[key], changes[key]);
+  assert.equal(api.rows.length, 2);
+});
+
+test("ordinary writes require a version, reject invalid and watch fields, and isolate accounts", async () => {
+  const api = harness();
+  assert.equal((await api.write({ name: "notes", value: [] })).status, 409);
+  assert.equal((await api.write({ changes: { notes: [] } })).status, 409);
+  for (const key of ["unknown", "__proto__", "consultations", "watchCheckins", "deletedIds:watchCheckins",
+    "deletedTmdbWatchlist", "novelDocuments", "deletedIds:novelDocuments"]) {
+    assert.equal((await api.write({ changes: { notes: [], [key]: [] }, expectedOrdinaryRevision: null })).status, 400);
+  }
+  assert.equal((await api.write({ compressedChanges: "invalid", expectedOrdinaryRevision: null })).status, 400);
+  assert.equal(api.rows.length, 0);
+  for (const owner of ["personal-workbench", "test-workbench"]) {
+    const response = await api.write({ changes: { notes: [{ id: owner }] }, expectedOrdinaryRevision: null, owner: "personal-workbench" }, owner);
+    assert.equal(response.status, 200);
+  }
+  assert.equal(api.rows.length, 2);
+  for (const owner of ["personal-workbench", "test-workbench"]) {
+    assert.deepEqual((await (await api.read(owner)).json()).items.notes, [{ id: owner }]);
+  }
+});
+
+test("failed ordinary updates retain the previous revision and can be retried", async () => {
+  let fail = true;
+  const api = harness([], { failure: query => fail && query.operation === "update" ? { message: "private details" } : null });
+  const { ordinaryRevision } = await (await api.write({ changes: { notes: [{ id: "saved" }] }, expectedOrdinaryRevision: null })).json();
+  const before = structuredClone(api.rows);
+  const patch = { changes: { plans: [{ id: "retry" }] }, expectedOrdinaryRevision: ordinaryRevision };
+  const failed = await api.write(patch);
+  assert.equal(failed.status, 500);
+  assert.ok(!(await failed.text()).includes("private details"));
+  assert.deepEqual(api.rows, before);
+  fail = false;
+  assert.equal((await api.write(patch)).status, 200);
+  const saved = await (await api.read()).json();
+  assert.deepEqual(saved.items.notes, [{ id: "saved" }]);
+  assert.deepEqual(saved.items.plans, [{ id: "retry" }]);
+});
+
+test("legacy migration scans metadata past 10000 snapshots, filters manuscripts and cleans primary history", async () => {
+  const records = [
+    legacy("plans", [{ id: "old-plan" }]),
+    legacy("novelDocuments", [{ id: "chapter", content: "old" }], 1),
+    legacy("deletedIds:novelDocuments", ["chapter"], 2),
+    ...Array.from({ length: 10001 }, (_, index) => legacy("notes", [{ id: index }], index + 10)),
+    { ...legacy("novelDocuments", [{ id: "other-owner" }], 20020, "test-workbench") },
+    { ...legacy("novelDocuments", [{ id: "other-page" }], 20021), page: "other_page" },
+  ];
+  const api = harness(records);
   const response = await api.read();
   assert.equal(response.status, 200);
   const payload = await response.json();
+  assert.equal(payload.ordinaryRevision, null);
   assert.deepEqual(payload.items.plans, [{ id: "old-plan" }]);
-  assert.equal(payload.items.notes[0].id, 1100);
-  assert.equal(payload.items.novelDocuments[0].content, "edited");
-  assert.equal(api.queries.filter(query => query.bounds).length, 5);
+  assert.equal(payload.items.notes[0].id, 10000);
+  assert.equal(Object.hasOwn(payload.items, "novelDocuments"), false);
+  assert.equal(Object.hasOwn(payload.items, "deletedIds:novelDocuments"), false);
+  const pages = api.queries.filter(query => query.bounds);
+  assert.ok(pages.length > 1);
+  for (const page of pages) assert.deepEqual(page.fields.slice().sort(), ["created_at", "id", "title"]);
+  const requestedIds = api.queries.filter(query => query.allowed?.[0] === "id").flatMap(query => [...query.allowed[1]]);
+  assert.deepEqual(requestedIds.sort(), [records[0].id, records.at(-3).id].sort());
+  const deleted = api.queries.filter(query => query.operation === "delete");
+  assert.equal(deleted.length, 1);
+  assert.deepEqual(deleted[0].filters, [["page", "app_state"]]);
+  assert.deepEqual([...deleted[0].allowed[1]].sort(), ["personal-workbench:novelDocuments", "personal-workbench:deletedIds:novelDocuments"].sort());
+  assert.equal(api.rows.some(row => row.page === "app_state" && row.title === "personal-workbench:novelDocuments"), false);
+  assert.equal(api.rows.some(row => row.page === "app_state" && row.title === "personal-workbench:deletedIds:novelDocuments"), false);
+  assert.equal(api.rows.some(row => row.title === "test-workbench:novelDocuments"), true);
+  assert.equal(api.rows.some(row => row.page === "other_page"), true);
+  const saved = await api.write({ changes: { waterTarget: 1500 }, expectedOrdinaryRevision: null });
+  assert.equal(saved.status, 200);
+  api.queries.length = 0;
+  const migrated = await (await api.read()).json();
+  assert.equal(migrated.ordinaryRevision, (await saved.json()).ordinaryRevision);
+  assert.deepEqual(migrated.items, { ...payload.items, waterTarget: 1500 });
+  assert.ok(api.queries.some(query => query.operation === "delete"));
 });
 
-test("history limit and later-page failures never return a silently partial sync", async () => {
-  const records = Array.from({ length: 10000 }, (_, index) => legacy("notes", [], index));
-  const capped = harness(records);
-  const response = await capped.read();
-  assert.equal(response.status, 503);
-  assert.equal((await response.json()).code, "SYNC_HISTORY_LIMIT");
-  const failed = harness(records.slice(0, 251), { failure: query => query.bounds?.[0] === 250 ? { message: "secret" } : null });
-  const error = await failed.read();
-  assert.equal(error.status, 500);
-  assert.ok(!(await error.text()).includes("secret"));
+test("primary manuscript cleanup retries without blocking other sync data or touching other accounts", async () => {
+  let fail = true;
+  const primary = [
+    legacy("plans", [{ id: "kept" }]), legacy("novelDocuments", [{ id: "primary" }], 1),
+    legacy("deletedIds:novelDocuments", ["primary"], 2),
+  ];
+  const other = [legacy("novelDocuments", [{ id: "other" }], 3, "test-workbench")];
+  const api = harness([...primary, ...other], { failure: query => fail && query.operation === "delete" ? { message: "private" } : null });
+  const firstRead = await api.read();
+  assert.equal(firstRead.status, 200);
+  assert.deepEqual((await firstRead.json()).items.plans, [{ id: "kept" }]);
+  assert.deepEqual(api.rows, [...primary, ...other]);
+  const firstWrite = await api.write({ changes: { notes: [{ id: "saved" }] }, expectedOrdinaryRevision: null });
+  assert.equal(firstWrite.status, 200);
+  assert.equal((await (await api.read()).json()).items.plans[0].id, "kept");
+  fail = false;
+  const retried = await api.read();
+  assert.equal(retried.status, 200);
+  assert.equal(api.rows.some(row => row.title === "personal-workbench:novelDocuments"), false);
+  assert.equal(api.rows.some(row => row.title === "personal-workbench:deletedIds:novelDocuments"), false);
+  assert.equal(api.rows.some(row => row.title === "test-workbench:novelDocuments"), true);
+  const retained = await retried.json();
+  assert.deepEqual(retained.items.notes, [{ id: "saved" }]);
+  assert.deepEqual(retained.items.plans, [{ id: "kept" }]);
+});
+
+test("unpublished manuscript fields in an ordinary head are filtered on read and write", async () => {
+  const api = harness();
+  const saved = await api.write({ changes: { notes: [{ id: "note" }] }, expectedOrdinaryRevision: null });
+  assert.equal(saved.status, 200);
+  const head = api.rows.find(row => row.title === "personal-workbench:__ordinary_sync_v1");
+  const document = JSON.parse(head.note);
+  document.items.novelDocuments = [{ id: "private-manuscript" }];
+  document.items["deletedIds:novelDocuments"] = ["private-manuscript"];
+  head.note = JSON.stringify(document);
+  const payload = await (await api.read()).json();
+  assert.equal(Object.hasOwn(payload.items, "novelDocuments"), false);
+  assert.equal(Object.hasOwn(payload.items, "deletedIds:novelDocuments"), false);
+  assert.equal((await api.write({ changes: { plans: [] }, expectedOrdinaryRevision: payload.ordinaryRevision })).status, 200);
+  const stored = JSON.parse(head.note);
+  assert.equal(Object.hasOwn(stored.items, "novelDocuments"), false);
+  assert.equal(Object.hasOwn(stored.items, "deletedIds:novelDocuments"), false);
+});
+
+test("migration aborts on a failed metadata page or a failed payload batch", async () => {
+  const records = Array.from({ length: 1100 }, (_, index) => legacy("notes", [], index));
+  for (const fails of [query => query.bounds?.[0] > 0, query => query.allowed?.[0] === "id"]) {
+    const api = harness(records, { failure: query => fails(query) ? { message: "secret" } : null });
+    const response = await api.read();
+    assert.equal(response.status, 500);
+    assert.ok(!(await response.text()).includes("secret"));
+    assert.equal((await api.write({ changes: { plans: [] }, expectedOrdinaryRevision: null })).status, 500);
+    assert.deepEqual(api.rows, records);
+  }
+});
+
+test("large ordinary batches round-trip compressed with a separate ordinary revision", async () => {
+  const api = harness();
+  const changes = { notes: [{ id: "large", body: "x".repeat(4 * 1024 * 1024) }], plans: [{ id: "plan" }] };
+  const compressedChanges = api.context.encodeSyncPayload(changes);
+  const response = await api.write({ compressedChanges, expectedOrdinaryRevision: null });
+  assert.equal(response.status, 200);
+  const payload = await (await api.read()).json();
+  assert.equal(payload.ordinaryRevision, (await response.json()).ordinaryRevision);
+  assert.equal(payload.revision, null);
+  const items = api.context.decodeSyncPayload(payload.compressedItems).items;
+  assert.equal(items.notes[0].body.length, changes.notes[0].body.length);
+  assert.equal(items.plans[0].id, "plan");
 });
 
 test("watch heads are isolated by the signed owner and hostile batch keys cannot escape the allowlist", async () => {

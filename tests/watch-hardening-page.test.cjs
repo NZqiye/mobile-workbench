@@ -40,7 +40,7 @@ test("a shared TMDB identity retains watch history when devices assigned differe
   assert.equal(result.watchCheckins[0].traktHistory.length, 1);
 });
 
-test("watch saves serialize their reads and commit the whole watch state with increasing revisions", async () => {
+test("watch saves serialize their reads, commit the whole state and skip an unchanged queued save", async () => {
   let release;
   const { context, state } = createWatchPageHarness({ consultations: [movie], watchCheckins: [] }, {
     onRead: current => current.reads === 1 ? new Promise(resolve => { release = resolve; }) : undefined,
@@ -52,7 +52,8 @@ test("watch saves serialize their reads and commit the whole watch state with in
   state.local.consultations.push({ ...movie, id: "new-title", tmdbId: 21, updatedAt: 2 });
   release();
   await Promise.all([first, second]);
-  assert.deepEqual(state.writes.map(write => write.expectedRevision), [0, 1]);
+  assert.equal(state.reads, 2);
+  assert.deepEqual(state.writes.map(write => write.expectedRevision), [0]);
   assert.ok(state.writes.every(write => Array.isArray(write.items.consultations) && Array.isArray(write.items.watchCheckins)));
   assert.equal(state.cloud.consultations.length, 2);
 });

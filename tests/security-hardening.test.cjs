@@ -5,6 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const crypto = require('node:crypto');
 const fflate = require('fflate');
+const { harness, legacy } = require('./helpers/sync-harness.cjs');
 
 function load(files, extras = {}) {
   const context = vm.createContext({ ...fflate, ...crypto, Buffer, Response, URL, process: { env: {
@@ -139,54 +140,62 @@ test('push accepts real browser key formats and only HTTPS official provider hos
 
 test('cron skips unsafe subscriptions already stored in the database and still sends valid reminders', async () => {
   let sent = 0;
+  let state = { items: { plans: [{ id: 'due', title: '测试提醒', reminderAt: '2020-01-01' }] }, revision: crypto.randomUUID() };
   const context = load(['lib/push-server.js', 'app/api/push/cron/route.js'], {
+    syncPage: 'app_state',
+    readOrdinaryState: async config => {
+      assert.equal(config.userId, 'personal-workbench');
+      assert.equal(config.page, 'app_state');
+      return structuredClone(state);
+    },
+    writeOrdinaryState: async (config, current, patch) => {
+      assert.equal(config.userId, 'personal-workbench');
+      assert.equal(current.revision, state.revision);
+      state = { items: { ...state.items, ...patch }, revision: crypto.randomUUID() };
+      return { revision: state.revision };
+    },
     process: { env: { CRON_SECRET: 'cron-test-secret' } },
     webpush: { sendNotification: async (sub) => { assert.equal(new URL(sub.endpoint).hostname, 'fcm.googleapis.com'); sent++; } },
   });
   context.pushConfig = () => ({ supabase: { from(table) {
-    if (table === 'push_subscriptions') return { select: async () => ({ data: [
+    assert.equal(table, 'push_subscriptions');
+    return { select: async () => ({ data: [
       { user_id: 'personal-workbench', subscription: subscription('https://127.0.0.1/internal') },
       { user_id: 'personal-workbench', subscription: subscription() },
     ] }) };
-    return {
-      select: () => ({ eq: () => ({ like: async () => ({ data: [{ id: 1, title: 'personal-workbench:plans',
-        note: JSON.stringify([{ title: '测试提醒', reminderAt: '2020-01-01' }]) }] }) }) }),
-      update: () => ({ eq: async () => ({}) }),
-    };
   } } });
   assert.equal((await context.GET(new Request('https://workbench.test/api/push/cron'))).status, 401);
-  const result = await context.GET(new Request('https://workbench.test/api/push/cron', { headers: { Authorization: 'Bearer cron-test-secret' } }));
+  const run = () => context.GET(new Request('https://workbench.test/api/push/cron', { headers: { Authorization: 'Bearer cron-test-secret' } }));
+  const result = await run();
   assert.equal(result.status, 200);
-  assert.equal(sent, 1);
   assert.equal((await result.json()).sent, 1);
+  assert.ok(state.items.plans[0].reminderSentAt);
+  assert.equal((await (await run()).json()).sent, 0);
+  assert.equal(sent, 1);
 });
 
 test('cloud sync accepts all current client collections, settings, deletion markers and checkin dates', () => {
   const context = load(['lib/sync-server.js']);
   const page = fs.readFileSync(path.join(__dirname, '../app/page.jsx'), 'utf8');
-  const names = [...page.matchAll(/saveCloudItem\([^,]+, "([^"]+)"/g)].map(match => match[1]);
-  assert.ok(names.length > 20);
-  for (const name of [...names, 'bookShelf', 'deletedIds:notes', 'deletedIds:travelRecords', 'deletedIds:bookShelf', 'done:2026-11-08']) {
+  const collections = JSON.parse(page.match(/const syncedCollections = (\[[^;]+\]);/)[1]);
+  assert.equal(collections.includes('novelDocuments'), false);
+  const settings = ['waterTarget', 'deletedHabitIds', 'assets', 'watchAssets', 'fundCodes', 'assetOrder',
+    'petSupplies', 'petSuppliesUpdatedAt', 'petRewardHistory', 'deletedTmdbWatchlist'];
+  const deletionMarkers = collections.map(name => 'deletedIds:' + name);
+  for (const name of [...collections, ...settings, ...deletionMarkers, 'done:2026-11-08']) {
     assert.equal(context.validSyncName(name), true, name);
   }
-  for (const name of ['__proto__', 'constructor', 'prototype', 'other-owner:notes', 'deletedIds:__proto__', 'arbitrary', 'done:bad-date', null]) {
+  for (const name of ['__proto__', 'constructor', 'prototype', 'other-owner:notes', 'deletedIds:__proto__',
+    'novelDocuments', 'deletedIds:novelDocuments', 'arbitrary', 'done:bad-date', null]) {
     assert.equal(context.validSyncName(name), false);
   }
 });
 
 test('cloud sync never returns reserved keys or exposes database failure details', async () => {
-  const context = load(['lib/access-auth.js', 'lib/sync-server.js', 'app/api/sync/route.js']);
-  let databaseError = false;
-  context.syncConfig = () => ({ page: 'app_state', userId: 'personal-workbench', supabase: { from: () => ({
-    select() { return this; }, eq() { return this; }, like() { return this; }, order() { return this; }, range: async () => databaseError
-      ? { error: { message: 'private database schema secret' } }
-      : { data: [{ title: 'personal-workbench:notes', note: '[{"title":"test"}]' },
-        { title: 'personal-workbench:__proto__', note: '{"polluted":true}' }] },
-  }) } });
-  const request = () => new Request('https://workbench.test/api/sync', { headers: { Cookie: `workbench_session=${context.createSession()}` } });
-  assert.deepEqual((await (await context.GET(request())).json()).items, { notes: [{ title: 'test' }] });
-  databaseError = true;
-  const response = await context.GET(request());
+  const api = harness([legacy('notes', [{ title: 'test' }]), legacy('__proto__', { polluted: true })]);
+  assert.deepEqual((await (await api.read()).json()).items, { notes: [{ title: 'test' }] });
+  const failed = harness([], { failure: () => ({ message: 'private database schema secret' }) });
+  const response = await failed.read();
   assert.equal(response.status, 500);
   assert.ok(!(await response.text()).includes('private database schema secret'));
 });

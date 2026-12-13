@@ -1,11 +1,7 @@
 import { isAuthorized, isSameOrigin, readJson, unauthorizedResponse } from "../../../lib/access-auth";
-import { decodeWatchSyncHead, encodeWatchSyncHead, nowText, readWatchSyncHead, syncBodyLimit, syncConfig, validSyncName, watchSyncHeadId, watchSyncHeadName, watchSyncNames } from "../../../lib/sync-server";
+import { encodeWatchSyncHead, readOrdinaryState, readWatchSyncHead, syncBodyLimit, syncConfig, validOrdinaryName, validSyncName, watchSyncHeadId, watchSyncHeadName, watchSyncNames, writeOrdinaryState } from "../../../lib/sync-server";
 import { decodeSyncPayload, encodeSyncPayload } from "../../../lib/watch-sync-codec";
-import { mergeNovelDocuments } from "../../../lib/novel-studio";
 import { randomUUID } from "node:crypto";
-
-const syncReadPageSize = 250;
-const syncReadPageLimit = 40;
 
 function unconfigured() {
   return Response.json({ error: "云同步尚未配置服务端密钥" }, { status: 503 });
@@ -16,20 +12,21 @@ function syncFailure() {
 }
 
 function syncConflict() {
-  return Response.json({ error: "云端观影记录已更新，请重新读取后合并保存；旧版本客户端请刷新升级", code: "SYNC_CONFLICT" }, { status: 409 });
+  return Response.json({ error: "云端记录已有更新，请刷新到最新版后重新同步", code: "SYNC_CONFLICT" }, { status: 409 });
 }
 
-async function readLegacyWatchItems(config) {
+async function readLegacyWatchItems(config, fillMissing = true) {
   const entries = await Promise.all(watchSyncNames.map(async name => {
     const { data, error } = await config.supabase.from("workbench_records").select("note")
       .eq("page", config.page).eq("title", `${config.userId}:${name}`)
       .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(1);
     if (error) throw new Error("Legacy watch snapshot read failed");
+    if (!data?.[0] && !fillMissing) return null;
     const value = data?.[0] ? JSON.parse(data[0].note) : [];
     if (!Array.isArray(value)) throw new Error("Invalid legacy watch snapshot");
     return [name, value];
   }));
-  return Object.fromEntries(entries);
+  return Object.fromEntries(entries.filter(Boolean));
 }
 
 async function saveWatchItems(config, body, patch) {
@@ -59,42 +56,37 @@ export async function GET(request) {
   const config = syncConfig(request);
   if (!config) return unconfigured();
 
-  const latest = new Map();
-  let watchHead = null;
   try {
-    for (let page = 0; page < syncReadPageLimit; page++) {
-      const { data, error } = await config.supabase.from("workbench_records")
-        .select("id,title,meta,note,created_at").eq("page", config.page)
-        .like("title", `${config.userId}:%`).order("created_at", { ascending: false })
-        .order("id", { ascending: false }).range(page * syncReadPageSize, (page + 1) * syncReadPageSize - 1);
-      if (error) return syncFailure();
-      for (const row of data || []) {
-        const name = String(row.title).slice(config.userId.length + 1);
-        if (name === watchSyncHeadName) watchHead = decodeWatchSyncHead(row, config);
-        else if (name === "novelDocuments") {
-          try { latest.set(name, JSON.stringify(mergeNovelDocuments(JSON.parse(latest.get(name) || "[]"), JSON.parse(row.note)))); } catch {}
-        } else if (validSyncName(name) && !latest.has(name)) latest.set(name, row.note);
-      }
-      if ((data?.length || 0) < syncReadPageSize) break;
-      if (page === syncReadPageLimit - 1) return Response.json({ error: "云端历史记录过多，需要整理后再同步", code: "SYNC_HISTORY_LIMIT" }, { status: 503 });
+    const [ordinary, watch] = await Promise.all([readOrdinaryState(config), readWatchSyncHead(config)]);
+    const items = { ...ordinary.items, ...(watch?.items || await readLegacyWatchItems(config, false)) };
+    const meta = { userId: config.userId, revision: watch?.revision ?? null, ordinaryRevision: ordinary.revision };
+    const payload = { items, ...meta };
+    const headers = { "Cache-Control": "private, no-store" };
+    if (Buffer.byteLength(JSON.stringify(payload), "utf8") > syncBodyLimit) {
+      return Response.json({ compressedItems: encodeSyncPayload({ items }), ...meta }, { headers });
     }
+    return Response.json(payload, { headers });
   } catch {
     return syncFailure();
   }
-  const items = {};
-  for (const [name, note] of latest) {
-    try {
-      items[name] = JSON.parse(note);
-    } catch {
-      items[name] = note;
-    }
+}
+
+async function saveOrdinaryItems(config, body, changes) {
+  if (!changes || typeof changes !== "object" || Array.isArray(changes) || !Object.keys(changes).length
+    || !Object.keys(changes).every(validOrdinaryName)) {
+    return Response.json({ error: "同步数据项无效" }, { status: 400 });
   }
-  if (watchHead) Object.assign(items, watchHead.items);
-  const plain = JSON.stringify({ items, userId: config.userId, revision: watchHead?.revision ?? null });
-  if (Buffer.byteLength(plain, "utf8") > syncBodyLimit) {
-    return Response.json({ compressedItems: encodeSyncPayload({ items }), userId: config.userId, revision: watchHead?.revision ?? null }, { headers: { "Cache-Control": "private, no-store" } });
+  if (!Object.hasOwn(body, "expectedOrdinaryRevision")) return syncConflict();
+  try {
+    const current = await readOrdinaryState(config);
+    if (current.revision !== body.expectedOrdinaryRevision) return syncConflict();
+    const saved = await writeOrdinaryState(config, current, changes);
+    if (!saved) return syncConflict();
+    return Response.json({ ok: true, ordinaryRevision: saved.revision });
+  } catch (error) {
+    if (error.code === "sync_too_large") return Response.json({ error: error.message }, { status: 413 });
+    return syncFailure();
   }
-  return Response.json({ items, userId: config.userId, revision: watchHead?.revision ?? null }, { headers: { "Cache-Control": "private, no-store" } });
 }
 
 export async function POST(request) {
@@ -109,6 +101,16 @@ export async function POST(request) {
   } catch (error) {
     return Response.json({ error: error.message === "请求体过大" ? error.message : "请求格式无效" }, { status: error.message === "请求体过大" ? 413 : 400 });
   }
+  if (!body || typeof body !== "object" || Array.isArray(body)
+    || ["name", "items", "watchItems", "changes", "compressedChanges"].filter(key => Object.hasOwn(body, key)).length !== 1) {
+    return Response.json({ error: "同步请求格式无效" }, { status: 400 });
+  }
+  if (Object.hasOwn(body, "compressedChanges")) {
+    try { body.changes = decodeSyncPayload(body.compressedChanges); } catch {
+      return Response.json({ error: "同步压缩数据无效" }, { status: 400 });
+    }
+  }
+  if (Object.hasOwn(body, "changes")) return saveOrdinaryItems(config, body, body.changes);
   if (body?.watchEncoding === "gzip-base64" && typeof body.watchItems === "string") {
     try {
       body = { items: decodeSyncPayload(body.watchItems), expectedRevision: body.expectedRevision };
@@ -137,13 +139,5 @@ export async function POST(request) {
     try { return await saveWatchItems(config, body, { [name]: body.value }); } catch { return syncFailure(); }
   }
 
-  const title = `${config.userId}:${name}`;
-  const { error } = await config.supabase
-    .from("workbench_records")
-    .insert({ page: config.page, title, meta: nowText(), note: JSON.stringify(body?.value ?? null) })
-    .select("id");
-  if (error) return Response.json({ error: "云端记录保存失败，请稍后重试" }, { status: 500 });
-
-  // Retain earlier snapshots: deleting every other id can erase a concurrent writer's save.
-  return Response.json({ ok: true });
+  return saveOrdinaryItems(config, body, { [name]: body.value ?? null });
 }

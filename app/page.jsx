@@ -1,5 +1,4 @@
 "use client";
-import { mergeNovelDocuments } from "../lib/novel-studio";
 
 import { upcomingSubscriptions, phoneFeeProjection } from "../lib/subscriptions";
 
@@ -312,7 +311,7 @@ const marketSymbolNames = {
   sh603629: "利通电子",
   sh688507: "索辰科技",
 };
-const syncedCollections = ["notes", "plans", "consultations", "dietRecords", "anniversaries", "habits", "fundPortfolio", "indexTrackerItems", "watchCheckins", "assetRecords", "subscriptionRecords", "travelRecords", "exerciseRecords", "weightRecords", "lifeGoals", "bookShelf", "novelDocuments"];
+const syncedCollections = ["notes", "plans", "consultations", "dietRecords", "anniversaries", "habits", "fundPortfolio", "indexTrackerItems", "watchCheckins", "assetRecords", "subscriptionRecords", "travelRecords", "exerciseRecords", "weightRecords", "lifeGoals", "bookShelf"];
 const marketCacheVersion = 5;
 const fundCacheVersion = 2;
 const indexTrackerCacheVersion = 2;
@@ -1049,7 +1048,6 @@ function mergeDeletedIds(name, cloud) {
 }
 
 function mergeSyncedItems(name, localItems, cloudItems, cloud) {
-  if (name === "novelDocuments") return mergeNovelDocuments(localItems, cloudItems);
   if (name === "consultations") return mergeConsultations(localItems, cloudItems, cloud);
   const deletedIds = new Set(mergeDeletedIds(name, cloud));
   if (name === "watchCheckins") {
@@ -1151,7 +1149,6 @@ function mergeCloudWithLocal(cloud) {
       : withDefaultChineseHolidays(mergedAnniversaries, mergeDeletedIds("anniversaries", cloud)),
     lifeGoals: mergeSyncedItems("lifeGoals", readStorage("lifeGoals", []), cloud.lifeGoals, cloud),
     bookShelf: mergeSyncedItems("bookShelf", readStorage("bookShelf", []), cloud.bookShelf, cloud),
-    novelDocuments: mergeNovelDocuments(readStorage("novelDocuments", []), cloud.novelDocuments),
     waterTarget: cloud.waterTarget != null && Number.isFinite(Number(cloud.waterTarget))
       ? Number(cloud.waterTarget)
       : Number(readStorage("waterTarget", defaultWaterTarget)) || defaultWaterTarget,
@@ -1267,9 +1264,10 @@ async function loadCloudItems(session, options = {}) {
   if (!response.ok) throw new Error(payload.error || "云同步读取失败");
   if (payload.userId && payload.userId !== session.user.id) throw new Error("账号已切换，请刷新页面");
   const items = payload.compressedItems
-    ? decodeSyncPayload(payload.compressedItems).items || {}
+    ? decodeSyncPayload(payload.compressedItems, watchSyncDecodedLimit * 2).items || {}
     : payload.items || {};
   Object.defineProperty(items, "__watchRevision", { value: payload.revision ?? null, enumerable: false });
+  Object.defineProperty(items, "__ordinaryRevision", { value: payload.ordinaryRevision ?? null, enumerable: false });
   return items;
 }
 
@@ -1295,9 +1293,11 @@ async function saveWatchCloudState(session, prepare = cloud => ({ items: mergedW
   const task = cloudWriteQueue.then(async () => {
     for (let attempt = 0; attempt < 3; attempt++) {
       if (activeAccountId() !== session.user.id) throw new Error("账号已切换，本次保存已停止");
-      const cloud = await loadCloudItems(session);
+      const cloud = await loadCloudItems(session, { fresh: true });
       if (activeAccountId() !== session.user.id) throw new Error("账号已切换，本次保存已停止");
       const prepared = prepare(cloud);
+      const changed = Object.entries(prepared.items).some(([name, value]) => JSON.stringify(cloud[name]) !== JSON.stringify(value));
+      if (!changed) return { ...prepared, revision: cloud.__watchRevision ?? null };
       const request = { items: prepared.items, expectedRevision: cloud.__watchRevision ?? null };
       const plain = JSON.stringify(request);
       const body = new Blob([plain]).size > 2.5 * 1024 * 1024
@@ -1320,22 +1320,55 @@ async function saveWatchCloudState(session, prepare = cloud => ({ items: mergedW
   return task;
 }
 
-async function saveCloudItem(session, name, value) {
+async function saveCloudItem(session, name, value, previousValue = []) {
   if (!session) return;
   if (watchCloudNames.includes(name)) {
     const result = await saveWatchCloudState(session, cloud => ({ items: mergedWatchState(cloud, { [name]: value }) }));
     return result.items[name];
   }
-  const task = cloudWriteQueue.then(async () => {
-    const response = await fetch("/api/sync", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Workbench-Account": session.user.id },
-      body: JSON.stringify({ name, value }),
-    });
-    if (!response.ok) {
-      const payload = await response.json().catch(() => ({}));
-      throw new Error(payload.error || "云同步写入失败");
+  return saveOrdinaryCloudChanges(session, cloud => {
+    let nextValue = value;
+    if (name.startsWith("deletedIds:")) {
+      const localIds = new Set(uniqueIds(value));
+      const removedIds = new Set(uniqueIds(previousValue).filter(id => !localIds.has(id)));
+      nextValue = uniqueIds([...(Array.isArray(cloud[name]) ? cloud[name] : []), ...localIds])
+        .filter(id => !removedIds.has(id));
+    } else if (syncedCollections.includes(name)) {
+      nextValue = mergeSyncedItems(name, value, cloud[name], cloud);
     }
+    return { [name]: nextValue };
+  });
+}
+
+async function saveOrdinaryCloudChanges(session, prepare = cloud => mergeCloudWithLocal(cloud)) {
+  if (!session) return;
+  const task = cloudWriteQueue.then(async () => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (activeAccountId() !== session.user.id) throw new Error("账号已切换，本次保存已停止");
+      const cloud = await loadCloudItems(session, { fresh: true });
+      if (activeAccountId() !== session.user.id) throw new Error("账号已切换，本次保存已停止");
+      const target = prepare(cloud);
+      const changes = Object.fromEntries(Object.entries(target).filter(([name, value]) => (
+        !watchCloudNames.includes(name) && JSON.stringify(cloud[name]) !== JSON.stringify(value)
+      )));
+      if (!Object.keys(changes).length) return { ordinaryRevision: cloud.__ordinaryRevision ?? null, changed: false, items: target };
+      const request = { changes, expectedOrdinaryRevision: cloud.__ordinaryRevision ?? null };
+      const plain = JSON.stringify(request);
+      const body = new Blob([plain]).size > 2.5 * 1024 * 1024
+        ? JSON.stringify({ compressedChanges: encodeSyncPayload(changes), expectedOrdinaryRevision: request.expectedOrdinaryRevision })
+        : plain;
+      const response = await fetch("/api/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Workbench-Account": session.user.id },
+        body,
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (activeAccountId() !== session.user.id) throw new Error("账号已切换，本次保存已停止");
+      if (response.status === 409 && payload.code === "SYNC_CONFLICT") continue;
+      if (!response.ok) throw new Error(payload.error || "云同步写入失败");
+      return { ...payload, items: target };
+    }
+    throw new Error("其他设备正在更新云端记录，请稍后重试；本机修改已保留");
   });
   cloudWriteQueue = task.catch(() => {});
   return task;
@@ -6533,10 +6566,6 @@ export default function Workbench() {
   const [anniversaries, setAnniversaries] = useState([]);
   const [lifeGoals, setLifeGoals] = useState([]);
   const [bookShelf, setBookShelf] = useState([]);
-  const [novelDocuments, setNovelDocuments] = useState([]);
-  const [novelSyncStatus, setNovelSyncStatus] = useState("未登录时仅保存在本机");
-  const novelSyncTimer = useRef(null);
-  const novelSyncGeneration = useRef(0);
   const [waterTarget, setWaterTarget] = useState(defaultWaterTarget);
   const [habits, setHabits] = useState([]);
   const [done, setDone] = useState({});
@@ -6614,11 +6643,12 @@ export default function Workbench() {
   }
 
   function persistDeletedIds(name, ids) {
+    const previous = readDeletedIds(name);
     const next = uniqueIds(ids);
     writeDeletedIds(name, next);
     const cloudSession = session;
     if (cloudSession) {
-      saveCloudItem(cloudSession, syncDeletedKey(name), next)
+      saveCloudItem(cloudSession, syncDeletedKey(name), next, previous)
         .then(() => setSyncStatus(`已删除 · ${nowText()}`))
         .catch((error) => setSyncStatus(`同步失败：${error.message}`));
     }
@@ -6738,11 +6768,6 @@ export default function Workbench() {
       setLifeGoals(cloud.lifeGoals);
       writeCached("lifeGoals", cloud.lifeGoals);
     }
-    if (Array.isArray(cloud.novelDocuments)) {
-      const next = mergeNovelDocuments(readStorage("novelDocuments", []), cloud.novelDocuments);
-      cacheWrite(() => localStorage.setItem(key("novelDocuments"), JSON.stringify(next)));
-      setNovelDocuments(next);
-    }
     if (Array.isArray(cloud.bookShelf)) {
       setBookShelf(cloud.bookShelf);
       writeCached("bookShelf", cloud.bookShelf);
@@ -6773,7 +6798,7 @@ export default function Workbench() {
       writeCached("petSupplies", nextPetSupplies);
     }
     if (cloud.petSuppliesUpdatedAt != null) {
-      writeCached("petSuppliesUpdatedAt", Number(cloud.petSuppliesUpdatedAt) || Date.now());
+      writeCached("petSuppliesUpdatedAt", Number(cloud.petSuppliesUpdatedAt) || 0);
     }
     if (cloud.petRewardHistory && typeof cloud.petRewardHistory === "object") {
       writeCached("petRewardHistory", cloud.petRewardHistory);
@@ -6812,86 +6837,23 @@ export default function Workbench() {
   }
 
   async function syncFromCloud(nextSession = session) {
-    if (!nextSession) return;
-    setSyncStatus("正在从云端同步...");
-    try {
-      const cloud = await loadCloudItems(nextSession);
-      if (activeAccountId() !== nextSession.user.id) return;
-      const merged = mergeCloudWithLocal(cloud);
-      const localCacheSaved = applyCloud(merged);
-      await Promise.all([
-        saveCloudItem(nextSession, "notes", merged.notes),
-        saveCloudItem(nextSession, "plans", merged.plans),
-        saveWatchCloudState(nextSession),
-        saveCloudItem(nextSession, "dietRecords", merged.dietRecords),
-        saveCloudItem(nextSession, "exerciseRecords", merged.exerciseRecords),
-        saveCloudItem(nextSession, "weightRecords", merged.weightRecords),
-        saveCloudItem(nextSession, "anniversaries", merged.anniversaries),
-        saveCloudItem(nextSession, "lifeGoals", merged.lifeGoals),
-        saveCloudItem(nextSession, "bookShelf", merged.bookShelf),
-        saveCloudItem(nextSession, "novelDocuments", merged.novelDocuments),
-        saveCloudItem(nextSession, "waterTarget", merged.waterTarget),
-        saveCloudItem(nextSession, "habits", merged.habits),
-        saveCloudItem(nextSession, "deletedHabitIds", merged.deletedHabitIds),
-        saveCloudItem(nextSession, `done:${todayKey()}`, merged[`done:${todayKey()}`]),
-        saveCloudItem(nextSession, "assetRecords", merged.assetRecords),
-        saveCloudItem(nextSession, "assetOrder", merged.assetOrder),
-        saveCloudItem(nextSession, "subscriptionRecords", merged.subscriptionRecords),
-        saveCloudItem(nextSession, "travelRecords", merged.travelRecords),
-        saveCloudItem(nextSession, "assets", merged.assets),
-        saveCloudItem(nextSession, "watchAssets", merged.watchAssets),
-        saveCloudItem(nextSession, "fundPortfolio", merged.fundPortfolio),
-        saveCloudItem(nextSession, "fundCodes", merged.fundCodes),
-        saveCloudItem(nextSession, "indexTrackerItems", merged.indexTrackerItems),
-        saveCloudItem(nextSession, "petSupplies", merged.petSupplies),
-        saveCloudItem(nextSession, "petSuppliesUpdatedAt", merged.petSuppliesUpdatedAt),
-        saveCloudItem(nextSession, "petRewardHistory", merged.petRewardHistory),
-      ]);
-      if (activeAccountId() === nextSession.user.id) setSyncStatus(localCacheSaved
-        ? `云同步已连接 · ${nowText()}`
-        : `云端已连接；部分本机缓存写入失败，重新打开可从云端恢复 · ${nowText()}`);
-    } catch (error) {
-      if (activeAccountId() === nextSession.user.id) setSyncStatus(`同步失败：${error.message || "请稍后再试"}`);
-    }
+    return syncAll(nextSession);
   }
 
   async function syncAll(nextSession = session) {
     if (!nextSession) return;
     setSyncStatus("正在同步（合并云端与本机）...");
     try {
-      const cloud = await loadCloudItems(nextSession);
+      const cloud = await loadCloudItems(nextSession, { fresh: true });
       if (activeAccountId() !== nextSession.user.id) return;
-      const merged = mergeCloudWithLocal(cloud);
-      const localCacheSaved = applyCloud(merged);
-      await Promise.all([
-        saveCloudItem(nextSession, "notes", merged.notes),
-        saveCloudItem(nextSession, "plans", merged.plans),
-        saveWatchCloudState(nextSession),
-        saveCloudItem(nextSession, "dietRecords", merged.dietRecords),
-        saveCloudItem(nextSession, "exerciseRecords", merged.exerciseRecords),
-        saveCloudItem(nextSession, "weightRecords", merged.weightRecords),
-        saveCloudItem(nextSession, "anniversaries", merged.anniversaries),
-        saveCloudItem(nextSession, "lifeGoals", merged.lifeGoals),
-        saveCloudItem(nextSession, "bookShelf", merged.bookShelf),
-        saveCloudItem(nextSession, "novelDocuments", merged.novelDocuments),
-        saveCloudItem(nextSession, "waterTarget", merged.waterTarget),
-        saveCloudItem(nextSession, "habits", merged.habits),
-        saveCloudItem(nextSession, "deletedHabitIds", merged.deletedHabitIds),
-        saveCloudItem(nextSession, `done:${todayKey()}`, merged[`done:${todayKey()}`]),
-        saveCloudItem(nextSession, "assetRecords", merged.assetRecords),
-        saveCloudItem(nextSession, "assetOrder", merged.assetOrder),
-        saveCloudItem(nextSession, "subscriptionRecords", merged.subscriptionRecords),
-        saveCloudItem(nextSession, "travelRecords", merged.travelRecords),
-        saveCloudItem(nextSession, "assets", merged.assets),
-        saveCloudItem(nextSession, "watchAssets", merged.watchAssets),
-        saveCloudItem(nextSession, "fundPortfolio", merged.fundPortfolio),
-        saveCloudItem(nextSession, "fundCodes", merged.fundCodes),
-        saveCloudItem(nextSession, "indexTrackerItems", merged.indexTrackerItems),
-        saveCloudItem(nextSession, "petSupplies", merged.petSupplies),
-        saveCloudItem(nextSession, "petSuppliesUpdatedAt", merged.petSuppliesUpdatedAt),
-        saveCloudItem(nextSession, "petRewardHistory", merged.petRewardHistory),
-      ]);
-      if (activeAccountId() === nextSession.user.id) setSyncStatus(localCacheSaved
+      const localCacheSaved = applyCloud(mergeCloudWithLocal(cloud));
+      const ordinary = await saveOrdinaryCloudChanges(nextSession);
+      if (activeAccountId() !== nextSession.user.id) return;
+      const ordinaryCacheSaved = applyCloud(mergeCloudWithLocal(ordinary.items));
+      const watch = await saveWatchCloudState(nextSession);
+      if (activeAccountId() !== nextSession.user.id) return;
+      const watchCacheSaved = applyCloud(mergedWatchState(watch.items));
+      setSyncStatus(localCacheSaved && ordinaryCacheSaved && watchCacheSaved
         ? `同步完成 · ${nowText()}`
         : `云端同步完成；部分本机缓存写入失败，重新打开可从云端恢复 · ${nowText()}`);
     } catch (error) {
@@ -6926,6 +6888,10 @@ export default function Workbench() {
 
   useEffect(() => {
     const accountController = new AbortController();
+    try {
+      localStorage.removeItem(key("novelDocuments"));
+      localStorage.removeItem(key("deletedIds:novelDocuments"));
+    } catch {}
     migrateLegacyData();
     const savedPage = localStorage.getItem(key("activePage"));
     const nextPage = pages.some((page) => page.id === savedPage) ? savedPage : "today";
@@ -6956,7 +6922,6 @@ export default function Workbench() {
     setAnniversaries(nextAnniversaries);
     setLifeGoals(readStorage("lifeGoals", []));
     setBookShelf(readStorage("bookShelf", []));
-    setNovelDocuments(readStorage("novelDocuments", []));
     setWaterTarget(readStorage("waterTarget", defaultWaterTarget));
     setHabits(readStorage("habits", readStorage("checkins", [])));
     setDone(readStorage(`done:${todayKey()}`, {}));
@@ -7842,38 +7807,6 @@ export default function Workbench() {
     persist("plans", next);
   }
 
-  function saveNovelDocument(doc) {
-    const next = mergeNovelDocuments(readStorage("novelDocuments", []), [doc]);
-    const json = JSON.stringify(next);
-    localStorage.setItem(key("novelDocuments"), json);
-    setNovelDocuments(next);
-    const generation = ++novelSyncGeneration.current;
-    clearTimeout(novelSyncTimer.current);
-    const account = activeAccountId();
-    if (!session) { setNovelSyncStatus("未登录，原稿仅保存在本机"); return; }
-    setNovelSyncStatus("等待同步到云端…");
-    novelSyncTimer.current = setTimeout(async () => {
-      try {
-        const latestCloud = await loadCloudItems(session);
-        if (activeAccountId() !== account) return;
-        const merged = mergeNovelDocuments(readStorage("novelDocuments", []), latestCloud.novelDocuments);
-        localStorage.setItem(key("novelDocuments"), JSON.stringify(merged));
-        setNovelDocuments(merged);
-        if (new Blob([JSON.stringify({ name: "novelDocuments", value: merged })]).size > 3900000) throw new Error("原稿已超过本次云同步容量，请导出完整备份；本机编辑仍可继续");
-        await saveCloudItem(session, "novelDocuments", merged);
-        if (activeAccountId() === account && generation === novelSyncGeneration.current) setNovelSyncStatus("已同步到云端");
-      } catch (error) { if (activeAccountId() === account && generation === novelSyncGeneration.current) setNovelSyncStatus(`云同步失败，原稿仍在本机：${error.message}`); }
-    }, 1500);
-  }
-
-  useEffect(() => {
-    function receiveNovelChanges(event) {
-      if (event.key === key("novelDocuments")) setNovelDocuments(readStorage("novelDocuments", []));
-    }
-    window.addEventListener("storage", receiveNovelChanges);
-    return () => { window.removeEventListener("storage", receiveNovelChanges); clearTimeout(novelSyncTimer.current); };
-  }, []);
-
   function saveBookShelf(next) {
     setBookShelf(next);
     persist("bookShelf", next);
@@ -8316,7 +8249,6 @@ export default function Workbench() {
       anniversaries,
       lifeGoals,
       bookShelf,
-      novelDocuments: readStorage("novelDocuments", novelDocuments),
       waterTarget,
       habits,
       deletedHabitIds: readStorage("deletedHabitIds", []),
@@ -8511,12 +8443,6 @@ export default function Workbench() {
         persist("lifeGoals", payload.lifeGoals);
       }
       if (Array.isArray(payload.bookShelf)) saveBookShelf(payload.bookShelf);
-      if (Array.isArray(payload.novelDocuments)) {
-        const next = mergeNovelDocuments(readStorage("novelDocuments", []), payload.novelDocuments);
-        localStorage.setItem(key("novelDocuments"), JSON.stringify(next));
-        setNovelDocuments(next);
-        if (session) saveCloudItem(session, "novelDocuments", next).catch(error => setNovelSyncStatus(`云同步失败：${error.message}`));
-      }
       if (Number(payload.waterTarget)) {
         setWaterTarget(Number(payload.waterTarget));
         persist("waterTarget", Number(payload.waterTarget));
@@ -8866,7 +8792,7 @@ export default function Workbench() {
             </>
           )}
 
-          {activePage === "bookShelf" && <BookShelf items={bookShelf} onSave={saveBookShelf} onDelete={deleteBookFromShelf} accountKey={activeAccountId()} novelDocuments={novelDocuments} onSaveNovel={saveNovelDocument} novelSyncStatus={novelSyncStatus} />}
+          {activePage === "bookShelf" && <BookShelf items={bookShelf} onSave={saveBookShelf} onDelete={deleteBookFromShelf} accountKey={activeAccountId()} />}
 
           {activePage === "plans" && (
             <DailyArrangement

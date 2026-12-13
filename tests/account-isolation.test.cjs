@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const fflate = require('fflate');
+const { harness } = require('./helpers/sync-harness.cjs');
 const crypto = require('node:crypto');
 const root = path.resolve(__dirname, '..');
 const source = fs.readFileSync(path.join(root, 'app/page.jsx'), 'utf8');
@@ -47,21 +47,29 @@ test('test account does not seed primary stock lists, fund positions, index obse
 });
 
 test('cloud read and write owners come exclusively from signed server sessions', async () => {
-  const requests = [];
-  const context = vm.createContext({ ...fflate, ...crypto, Buffer, Response, URL, process: { env: { WORKBENCH_SESSION_SECRET: 's'.repeat(32), NEXT_PUBLIC_SUPABASE_URL: 'https://database.invalid', SUPABASE_SERVICE_ROLE_KEY: 'server-key' } }, createClient: () => ({ from: () => ({ select() { return this; }, eq() { return this; }, like(name, value) { requests.push(value); return this; }, order() { return this; }, range: async () => ({ data: [] }), insert: value => { requests.push(value.title); return { select: async () => ({ data: [] }) }; } }) }) });
-  for (const file of ['lib/access-auth.js', 'lib/watch-sync-codec.js', 'lib/sync-server.js', 'app/api/sync/route.js']) vm.runInContext(code(file), context);
-  for (const owner of ['personal-workbench', 'test-workbench']) {
-    const cookie = `workbench_session=${context.createSession(owner)}`;
-    const headers = { Cookie: cookie, 'Content-Type': 'application/json', 'X-Workbench-Account': owner };
-    const read = await context.GET(new Request('https://workbench.test/api/sync?owner=personal-workbench', { headers }));
-    assert.deepEqual(await read.json(), { items: {}, userId: owner, revision: null });
-    const write = await context.POST(new Request('https://workbench.test/api/sync', { method: 'POST', headers, body: JSON.stringify({ name: 'notes', value: [], owner: 'personal-workbench' }) }));
-    assert.equal(write.status, 200);
-    assert.deepEqual(requests.splice(0), [`${owner}:%`, `${owner}:notes`]);
+  const { context, rows, queries, write, read } = harness();
+  const owners = ['personal-workbench', 'test-workbench'];
+  for (const owner of owners) {
+    const headers = { Cookie: 'workbench_session=' + context.createSession(owner), 'X-Workbench-Account': owner };
+    const initial = await context.GET(new Request('https://workbench.test/api/sync?owner=personal-workbench', { headers }));
+    assert.deepEqual(await initial.json(), { items: {}, userId: owner, revision: null, ordinaryRevision: null });
+    const patch = { name: 'notes', value: [{ id: owner }], owner: 'personal-workbench' };
+    assert.equal((await write(patch, owner)).status, 409);
+    assert.equal((await write({ ...patch, expectedOrdinaryRevision: null }, owner)).status, 200);
   }
-  const mismatch = await context.GET(new Request('https://workbench.test/api/sync', { headers: { Cookie: `workbench_session=${context.createSession('test-workbench')}`, 'X-Workbench-Account': 'personal-workbench' } }));
+  assert.deepEqual(rows.map(row => row.title).sort(), owners.map(owner => owner + ':__ordinary_sync_v1').sort());
+  for (const owner of owners) {
+    const saved = await (await read(owner)).json();
+    assert.equal(saved.userId, owner);
+    assert.deepEqual(saved.items.notes, [{ id: owner }]);
+    assert.match(saved.ordinaryRevision, /^[0-9a-f-]{36}$/i);
+  }
+  const beforeMismatch = queries.length;
+  const mismatch = await context.GET(new Request('https://workbench.test/api/sync', { headers: {
+    Cookie: 'workbench_session=' + context.createSession('test-workbench'), 'X-Workbench-Account': 'personal-workbench',
+  } }));
   assert.equal(mismatch.status, 401);
-  assert.equal(requests.length, 0);
+  assert.equal(queries.length, beforeMismatch);
 });
 
 test('test account cannot read, mutate or rate the primary external film account', async () => {

@@ -171,7 +171,8 @@ test("travel mutations persist timestamps and deleted records stay deleted after
 test("travel is included in startup, both cloud sync flows, backup restore, and export", () => {
   assert.match(source, /travelRecords: mergeSyncedItems\("travelRecords"/);
   assert.match(source, /setTravelRecords\(readStorage\("travelRecords", \[\]\)\)/);
-  assert.equal((source.match(/saveCloudItem\(nextSession, "travelRecords", merged.travelRecords\)/g) || []).length, 2);
+  assert.match(functionSource("syncFromCloud"), /syncAll\(nextSession\)/);
+  assert.match(functionSource("syncAll"), /saveOrdinaryCloudChanges\(nextSession\)/);
   assert.match(functionSource("applyCloud"), /setTravelRecords\(cloud.travelRecords\)/);
   assert.match(functionSource("exportMarkdown"), /\n\s+travelRecords,/);
   assert.match(functionSource("importBackup"), /persist\("travelRecords", payload.travelRecords\)/);
