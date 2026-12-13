@@ -1,7 +1,7 @@
 {
-  "version": "1.1.30",
-  "versionCode": 32,
-  "url": "https://github.com/NZqiye/mobile-workbench/releases/download/android-v1.1.30/qiyeonline-1.1.30.apk",
-  "sha256": "619a2dd3ba03d6ceb027f3efc2bd67aea1e388715479f55363d322a409edfd28",
-  "notes": "修复 Trakt 首次完整同步长期停留在更新中、手机存储写入失败和最近追更状态未更新；区分首次完整同步与增量更新，支持TMDB未匹配记录安全重试。保留已有提醒与个人记录，可直接覆盖安装。"
+  "version": "1.2.0",
+  "versionCode": 33,
+  "url": "https://github.com/NZqiye/mobile-workbench/releases/download/android-v1.2.0/qiyeonline-1.2.0.apk",
+  "sha256": "2be30a67663bafe0642e22c7ebaeb7e91be797f2d76e95dc027aea79debf5526",
+  "notes": "修复 Trakt 首次完整同步长期停留在更新中、手机存储写入失败和最近追更状态未更新；提供首次完整同步与增量更新入口，支持 TMDB 未匹配记录安全重试；观影记录的电视剧推荐默认纵向显示前 20 部，更多条目可展开。保留已有提醒与个人记录，可直接覆盖安装。"
 }

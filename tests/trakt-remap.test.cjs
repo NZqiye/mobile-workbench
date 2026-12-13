@@ -28,7 +28,7 @@ test('remap matches by episode TMDB id, preserves the full source record, and re
     },
   }, 999);
   assert.deepEqual(calls, [1, 2]);
-  assert.deepEqual(result.summary, { mapped: 1, unmapped: 1 });
+  assert.deepEqual(result.summary, { mapped: 1, unmapped: 1, tmdbLookupFailures: 0, episodeIdNotFound: 0 });
   assert.equal(result.payload.sourceSnapshot.complete, false);
   assert.equal(result.payload.sourceSnapshot.stable, false);
   assert.equal(result.payload.sourceSnapshot.partial, true);
@@ -59,7 +59,7 @@ test('season and episode numbers never substitute for a missing episode TMDB id'
     resolveSeason: async () => { called = true; return { episodes: [] }; },
   });
   assert.equal(called, false);
-  assert.deepEqual(result.summary, { mapped: 0, unmapped: 1 });
+  assert.deepEqual(result.summary, { mapped: 0, unmapped: 1, tmdbLookupFailures: 0, episodeIdNotFound: 0 });
   assert.deepEqual(result.payload.watchCheckins, []);
 });
 
@@ -105,5 +105,32 @@ test('default metadata cache is scoped to one remap request while injected cache
   const cachedRequest = await buildTraktRemapPayload({ ...options, resolveSeason: injectedResolveSeason, cache: injectedCache });
   assert.equal(injectedSeasonCalls, 1);
   assert.equal(cachedRequest.payload.watchCheckins[0].traktHistory[0].mappedEpisode, 1);
+});
+
+test('remap summary separates failed TMDB lookups from exact episode IDs absent in complete results', async () => {
+  const { buildTraktRemapPayload } = await import('../lib/trakt-remap.js');
+  const secondSource = { ...source, id: 'local-series-2', tmdbId: 11, traktId: 71 };
+  const result = await buildTraktRemapPayload({
+    consultations: [source, secondSource],
+    watchCheckins: [
+      { ...unmapped, traktHistory: [{ id: 'failed-event', watchedAt: '2026-12-10T00:00:00Z',
+        season: 1, episode: 1, episodeTmdbId: 101, sourceAccountId: 'account-1' }] },
+      { ...unmapped, id: 'trakt-tv-11-unmapped', consultationId: secondSource.id, tmdbId: 11, traktId: 71,
+        traktHistory: [{ id: 'missing-event', watchedAt: '2026-12-10T00:00:00Z',
+          season: 1, episode: 1, episodeTmdbId: 111, sourceAccountId: 'account-2' }] },
+      { ...unmapped, id: 'trakt-tv-10-account-3', traktHistory: [{ id: 'failed-event-2', watchedAt: '2026-12-10T00:00:00Z',
+        season: 1, episode: 2, episodeTmdbId: 102, sourceAccountId: 'account-3' }] },
+    ],
+    resolveDetails: async ({ tmdbId }) => {
+      if (tmdbId === 10) throw new Error('Synthetic TMDB failure');
+      return { seasons: [{ seasonNumber: 1, episodeCount: 1 }] };
+    },
+    resolveSeason: async ({ tmdbId }) => {
+      if (tmdbId === 10) throw new Error('Synthetic TMDB failure');
+      return { episodes: [] };
+    },
+  });
+
+  assert.deepEqual(result.summary, { mapped: 0, unmapped: 3, tmdbLookupFailures: 2, episodeIdNotFound: 1 });
 });
 

@@ -5144,7 +5144,6 @@ function WatchSchedule({ items = [], compact = false, activeView = "today", tmdb
   const selectedRecommendationItems = personalItems;
   const selectedRecommendationCount = selectedRecommendationItems.length;
   const visibleRecommendationItems = recommendationExpanded ? selectedRecommendationItems : selectedRecommendationItems.slice(0, 20);
-  const recommendationRow = activeView === "tv" && recommendationMode === "personal";
   const selectedRecommendationIcon = activeView === "anime" ? "spark" : activeView === "variety" ? "screen" : selectedRecommendationSection?.id?.startsWith("movie") ? "movie" : "tv";
   useEffect(() => {
     setRecommendationExpanded(false);
@@ -5383,11 +5382,11 @@ function WatchSchedule({ items = [], compact = false, activeView = "today", tmdb
             {recommendationMode === "rising" && " · 放送排期不代表播放平台已更新"}
           </p>}
           <div className="tmdb-section">
-            <div className={`tmdb-feed${recommendationRow ? " tmdb-feed-row" : ""}`} key={`${activeView}-${recommendationMode}-${selectedRecommendationId}`}>
+            <div className="tmdb-feed" key={`${activeView}-${recommendationMode}-${selectedRecommendationId}`}>
               {(Array.isArray(selectedRecommendationSection.items) ? selectedRecommendationSection.items : []).length === 0 && <p className="empty">{activeView === "anime" && recommendationMode === "rising" && !animeRecommendationInfo?.loading && !animeRecommendationInfo?.error && !animeRecommendationInfo?.warnings?.length ? "今日暂无放送排期。" : "暂无片单，稍后点刷新片单重试。"}</p>}
               {visibleRecommendationItems.map((item) => (
                 <div className="media-feed-card" role="button" tabIndex={0} key={`${selectedRecommendationSection.id}-${item.tmdbId || item.id || item.title}`} onClick={() => onImportTmdb(item)} onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); onImportTmdb(item); } }}>
-                  <MediaGallery item={item} posterOnly={recommendationRow || compact} />
+                  <MediaGallery item={item} posterOnly={compact || (activeView === "tv" && recommendationMode === "personal")} />
                   <div className="media-feed-copy">
                   <strong className="media-feed-title">{mediaTitle(item)}</strong>
                   <span className="media-air">{mediaAirText(item)}</span>

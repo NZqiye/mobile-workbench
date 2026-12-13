@@ -11,6 +11,35 @@ function harness() {
   const context = vm.createContext({ Blob, Date, Map, Set });
   vm.runInContext(source("lib/watch-import.js"), context);
   vm.runInContext(source("lib/trakt-client.js"), context);
+  const runTraktSync = context.runTraktSync;
+  context.runTraktSync = options => {
+    const sourcePages = new Map();
+    const convertedPages = new Set();
+    return runTraktSync({ ...options, request: async body => {
+      options.requestObserver?.(body);
+      if (body.step === "convert") {
+        const pages = body.pages.map(({ page, records }) => {
+          const key = `${body.syncId}:${body.resource}:${page}`;
+          convertedPages.add(key);
+          return { page, recordCount: records.length,
+            payload: sourcePages.get(key) || { consultations: [], watchCheckins: [] } };
+        });
+        const remaining = [...sourcePages.keys()].some(key => !convertedPages.has(key));
+        return { pages, recordCount: body.pages.reduce((count, page) => count + page.records.length, 0),
+          conversionComplete: !remaining };
+      }
+      const result = await options.request(body);
+      if (body.step === "batch" && Array.isArray(result.pages)) {
+        return { ...result, pages: result.pages.map(item => {
+          const key = `${body.syncId}:${body.resource}:${item.page}`;
+          sourcePages.set(key, item.payload);
+          const records = Array.from({ length: item.recordCount }, () => ({}));
+          return { ...item, records, payload: undefined };
+        }) };
+      }
+      return result;
+    } });
+  };
   return context;
 }
 
@@ -45,7 +74,9 @@ test("Trakt sync follows server pagination, deduplicates events, and acknowledge
     ]);
     return batchAt([pageAt(1)]);
   };
-  const result = await context.runTraktSync({ request, applyImport: async payload => {
+  const result = await context.runTraktSync({ request, requestObserver: body => {
+    if (body.step === "convert") calls.push(body);
+  }, applyImport: async payload => {
     assert.equal(payload.consultations.length, 1);
     assert.equal(payload.watchCheckins.length, 1);
     assert.equal(payload.watchCheckins[0].traktHistory.length, 1);
@@ -56,9 +87,58 @@ test("Trakt sync follows server pagination, deduplicates events, and acknowledge
     return { stored: true };
   } });
   assert.equal(result.stored, true);
-  assert.deepEqual(calls.filter(call => call.resource === "history").map(call => call.page), [1]);
+  assert.deepEqual(calls.filter(call => call.step === "batch" && call.resource === "history").map(call => call.page), [1]);
   assert.deepEqual(calls.filter(call => call.step === "batch").map(call => call.resource), ["history", "movies", "shows", "seasons", "episodes"]);
+  const lastBatch = calls.reduce((last, call, index) => call.step === "batch" ? index : last, -1);
+  const verify = calls.findIndex(call => call.step === "verify");
+  const firstConvert = calls.findIndex(call => call.step === "convert");
+  const lastConvert = calls.reduce((last, call, index) => call.step === "convert" ? index : last, -1);
+  assert.ok(lastBatch < firstConvert && lastConvert < verify);
+  assert.ok(calls.filter(call => call.step === "convert").every(call => call.pages.length <= 3));
   assert.equal(calls.at(-1).step, "complete");
+});
+
+test("a source change during conversion saves a partial snapshot and retries before completion", async () => {
+  const calls = [];
+  const savedSnapshots = [];
+  let starts = 0;
+  let sourceChangedDuringConversion = false;
+  let sourceChangeObserved = false;
+  const result = await harness().runTraktSync({
+    requestObserver: body => {
+      calls.push(body);
+      if (body.step === "convert" && starts === 1) {
+        sourceChangedDuringConversion = true;
+        sourceChangeObserved = true;
+      }
+    },
+    request: async body => {
+      if (body.step === "start") { starts++; return { ...startReply, syncId: `sync-${starts}` }; }
+      if (body.step === "verify" && sourceChangedDuringConversion) {
+        sourceChangedDuringConversion = false;
+        return { sourceSnapshot: { ...verification().sourceSnapshot, complete: false, stable: false,
+          partial: true, reason: "source_changed" } };
+      }
+      if (body.step === "verify") return verification();
+      if (body.step === "complete") return { completed: true };
+      return batchAt([pageAt(body.page)]);
+    },
+    applyImport: async payload => {
+      savedSnapshots.push(payload.sourceSnapshot.complete);
+      return { stored: true };
+    },
+  });
+  const firstVerify = calls.findIndex(call => call.step === "verify");
+  const secondStart = calls.findIndex((call, index) => index > 0 && call.step === "start");
+  assert.equal(sourceChangeObserved, true);
+  assert.ok(calls.findIndex(call => call.step === "convert") < firstVerify);
+  assert.ok(firstVerify < secondStart);
+  assert.equal(calls.slice(0, secondStart).some(call => call.step === "complete"), false);
+  assert.deepEqual(savedSnapshots, [false, true]);
+  assert.equal(calls.filter(call => call.step === "complete").length, 1);
+  assert.equal(starts, 2);
+  assert.equal(result.partial, undefined);
+  assert.equal(result.automaticRetries, 1);
 });
 
 test("an 80-page history is read in three-page batches without changing its complete manifest", async () => {
@@ -214,6 +294,62 @@ test("changing pagination totals aborts before apply, verification and completio
     ]);
     return batchAt([pageAt(body.page)]);
   }, applyImport: () => assert.fail("changing source must not apply") }), /分页读取期间发生变化/);
+  assert.equal(calls.some(call => ["verify", "complete"].includes(call.step)), false);
+});
+
+test("a pagination change saves its pages and retries the full sync from a fresh snapshot", async () => {
+  const calls = [];
+  const appliedSnapshots = [];
+  let starts = 0;
+  const result = await harness().runTraktSync({ request: async body => {
+    calls.push(body);
+    if (body.step === "start") { starts++; return { ...startReply, syncId: `sync-${starts}` }; }
+    if (body.step === "batch" && body.resource === "history" && starts === 1) return {
+      ...batchAt([pageAt(1, { pageCount: 2, itemCount: 2, recordCount: 1 })]),
+      partial: true,
+      sourceSnapshot: {
+        version: 1, accountId: startReply.accountId, activitiesHash: startReply.activitiesHash,
+        snapshotAt: "2026-12-06T00:00:00Z", mode: "full", complete: false, stable: false,
+        partial: true, reason: "pagination_changed",
+      },
+    };
+    if (body.step === "verify") return verification();
+    if (body.step === "complete") return { completed: true };
+    return batchAt([pageAt(body.page)]);
+  }, applyImport: async payload => {
+    appliedSnapshots.push(payload.sourceSnapshot.complete);
+    return { stored: true };
+  } });
+  assert.equal(starts, 2);
+  assert.deepEqual(appliedSnapshots, [false, true]);
+  assert.equal(result.imported, true);
+  assert.equal(result.partial, undefined);
+  assert.equal(result.automaticRetries, 1);
+  assert.equal(calls.filter(call => call.step === "complete").length, 1);
+});
+
+test("repeated pagination changes stop after two automatic retries without acknowledging completion", async () => {
+  const calls = [];
+  let starts = 0;
+  let saves = 0;
+  const result = await harness().runTraktSync({ request: async body => {
+    calls.push(body);
+    if (body.step === "start") { starts++; return { ...startReply, syncId: `sync-${starts}` }; }
+    if (body.step === "batch" && body.resource === "history") return {
+      ...batchAt([pageAt(1, { pageCount: 2, itemCount: 2, recordCount: 1 })]),
+      partial: true,
+      sourceSnapshot: {
+        version: 1, accountId: startReply.accountId, activitiesHash: startReply.activitiesHash,
+        snapshotAt: "2026-12-06T00:00:00Z", mode: "full", complete: false, stable: false,
+        partial: true, reason: "pagination_changed",
+      },
+    };
+    return batchAt([pageAt(body.page)]);
+  }, applyImport: async () => { saves++; return { stored: true }; } });
+  assert.equal(starts, 3);
+  assert.equal(saves, 3);
+  assert.equal(result.partial, true);
+  assert.equal(result.automaticRetries, 2);
   assert.equal(calls.some(call => ["verify", "complete"].includes(call.step)), false);
 });
 

@@ -83,7 +83,7 @@ function harness(overrides = {}) {
   }
   async function begin(options) {
     const response = await context.traktConnect(request("connect", {}, options));
-    assert.equal(response.status, 200);
+    assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
     return response.json();
   }
   function callback(authorization, query = "code=official-code") {
@@ -93,15 +93,39 @@ function harness(overrides = {}) {
   return { context, state, rows, calls, queries, warnings, request, read, insert, connected, begin, callback, config, primary };
 }
 
-async function readAllResources(h, syncId) {
-  for (const resource of ["history", "movies", "shows", "seasons", "episodes"]) {
-    let pageCount = 1;
-    for (let page = 1; page <= pageCount; page++) {
+async function readAllResources(h, syncId, initial = {}, resources = ["history", "movies", "shows", "seasons", "episodes"], convert = true) {
+  const collected = { ...initial };
+  for (const resource of resources) {
+    collected[resource] ||= [];
+    let pageCount = collected[resource][0]?.pageCount || 1;
+    let page = collected[resource].reduce((max, item) => Math.max(max, item.page), 0) + 1;
+    for (; page <= pageCount; page++) {
       const response = await h.context.traktSync(h.request("sync", { step: "page", syncId, resource, page }));
       assert.equal(response.status, 200);
-      pageCount = (await response.json()).pageCount;
+      const body = await response.json();
+      pageCount = body.pageCount;
+      collected[resource].push(body);
     }
   }
+  if (convert) for (const [resource, pages] of Object.entries(collected)) {
+    if (pages.length) await convertPages(h, syncId, resource, pages.map(({ page, records }) => ({ page, records })));
+  }
+  return collected;
+}
+
+async function convertPages(h, syncId, resource, pages) {
+  for (let offset = 0; offset < pages.length; offset += 3) {
+    const response = await h.context.traktSync(h.request("sync", { step: "convert", syncId, resource, pages: pages.slice(offset, offset + 3) }));
+    assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
+  }
+}
+
+async function readAndConvertPage(h, syncId, resource, page) {
+  const response = await h.context.traktSync(h.request("sync", { step: "page", syncId, resource, page }));
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  await convertPages(h, syncId, resource, [{ page, records: body.records }]);
+  return body;
 }
 
 test("Trakt endpoints enforce signed primary sessions and same-origin writes before storage or fetch", async () => {
@@ -573,15 +597,19 @@ test("sync reads authoritative pagination, preserves backfilled old history and 
   const page = await pageResponse.json();
   assert.equal(page.pageCount, 3);
   assert.equal(page.itemCount, 41);
-  assert.equal(page.payload.raw[0].watched_at, "2001-01-02T00:00:00Z");
+  assert.equal(page.records[0].watched_at, "2001-01-02T00:00:00Z");
   const url = new URL(h.calls.find(call => call.url.includes("/sync/history")).url);
   assert.equal(url.searchParams.get("limit"), "100");
   assert.equal(url.searchParams.has("start_at"), false);
   assert.equal((await h.read()).document.lastSyncedAt, "");
   assert.equal((await h.context.traktSync(h.request("sync", { step: "complete", syncId: start.syncId }))).status, 409);
-  for (const [resource, pages] of [["history", [2, 3]], ...["movies", "shows", "seasons", "episodes"].map(resource => [resource, [1]])]) {
-    for (const page of pages) assert.equal((await h.context.traktSync(h.request("sync", { step: "page", syncId: start.syncId, resource, page }))).status, 200);
+  const remainingHistoryPages = [];
+  for (const pageNumber of [2, 3]) {
+    const response = await h.context.traktSync(h.request("sync", { step: "page", syncId: start.syncId, resource: "history", page: pageNumber }));
+    assert.equal(response.status, 200);
+    remainingHistoryPages.push(await response.json());
   }
+  await readAllResources(h, start.syncId, { history: [page, ...remainingHistoryPages] });
   const verified = await h.context.traktSync(h.request("sync", { step: "verify", syncId: start.syncId }));
   assert.equal(verified.status, 200);
   const { sourceSnapshot } = await verified.json();
@@ -595,6 +623,31 @@ test("sync reads authoritative pagination, preserves backfilled old history and 
   const next = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
   assert.equal(next.unchanged, true);
   assert.equal((await h.context.traktSync(h.request("sync", { step: "complete", syncId: start.syncId }))).status, 409);
+});
+
+test("sync conversion accepts three full history pages above the generic JSON body limit", async () => {
+  const events = Array.from({ length: 300 }, (_, index) => ({
+    id: index + 1,
+    type: "movie",
+    watched_at: "2026-12-05T00:00:00Z",
+    movie: { title: `Film ${index + 1}`, ids: { tmdb: index + 1, trakt: index + 1 } },
+    extra: "x".repeat(300),
+  }));
+  const h = harness({ fetch: async url => url.includes("last_activities")
+    ? result({ movies: { watched_at: "2026-12-05T00:00:00Z" } })
+    : url.includes("/sync/history")
+      ? result(events.slice((Number(new URL(url).searchParams.get("page")) - 1) * 100, Number(new URL(url).searchParams.get("page")) * 100), 200,
+        { "X-Pagination-Page-Count": "3", "X-Pagination-Item-Count": "300" })
+      : result([], 200, { "X-Pagination-Page-Count": "0", "X-Pagination-Item-Count": "0" }) });
+  await h.connected();
+  const { syncId } = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
+  const collected = await readAllResources(h, syncId, {}, undefined, false);
+  const pages = collected.history.map(({ page, records }) => ({ page, records }));
+  assert.ok(Buffer.byteLength(JSON.stringify({ step: "convert", syncId, resource: "history", pages })) > 64 * 1024);
+
+  await convertPages(h, syncId, "history", pages);
+  const active = (await h.read()).document.activeSync;
+  assert.equal(Object.keys(active.convertedPages.history).length, 3);
 });
 
 test("later activity changes read only the affected resource and history uses a bounded incremental cutoff", async () => {
@@ -623,7 +676,7 @@ test("later activity changes read only the affected resource and history uses a 
   assert.equal(ratingChange.mode, "incremental");
   assert.deepEqual(ratingChange.resourcesToRead, ["movies"]);
   assert.equal(ratingChange.historyStartAt, "");
-  assert.equal((await h.context.traktSync(h.request("sync", { step: "page", syncId: ratingChange.syncId, resource: "movies", page: 1 }))).status, 200);
+  await readAllResources(h, ratingChange.syncId, {}, ["movies"]);
   const ratingVerified = await (await h.context.traktSync(h.request("sync", { step: "verify", syncId: ratingChange.syncId }))).json();
   assert.equal(ratingVerified.sourceSnapshot.complete, false);
   assert.equal(ratingVerified.sourceSnapshot.stable, true);
@@ -636,7 +689,7 @@ test("later activity changes read only the affected resource and history uses a 
   assert.equal(historyChange.mode, "incremental");
   assert.deepEqual(historyChange.resourcesToRead, ["history"]);
   assert.ok(historyChange.historyStartAt);
-  assert.equal((await h.context.traktSync(h.request("sync", { step: "page", syncId: historyChange.syncId, resource: "history", page: 1 }))).status, 200);
+  await readAllResources(h, historyChange.syncId, {}, ["history"]);
   const historyUrl = new URL(h.calls.filter(call => call.url.includes("/sync/history")).at(-1).url);
   assert.equal(historyUrl.searchParams.get("start_at"), historyChange.historyStartAt);
 });
@@ -683,7 +736,7 @@ test("activity after thirty days still uses an additive incremental snapshot unl
   assert.equal(start.mode, "incremental");
   assert.deepEqual(start.resourcesToRead, ["history"]);
   assert.equal(start.historyStartAt, new Date(Date.parse(lastSyncedAt) - 10 * 60 * 1000).toISOString());
-  assert.equal((await h.context.traktSync(h.request("sync", { step: "page", syncId: start.syncId, resource: "history", page: 1 }))).status, 200);
+  await readAllResources(h, start.syncId, {}, ["history"]);
   const verified = await (await h.context.traktSync(h.request("sync", { step: "verify", syncId: start.syncId }))).json();
   assert.equal(verified.sourceSnapshot.complete, false);
   assert.equal(verified.sourceSnapshot.incremental, true);
@@ -764,7 +817,7 @@ test("a source change after a batch returns its pages as a safe partial snapshot
   assert.equal(body.sourceSnapshot.complete, false);
   assert.equal(body.sourceSnapshot.stable, false);
   assert.deepEqual(body.pages.map(page => page.page), [13, 14, 15]);
-  assert.equal((await h.read()).document.activeSync, undefined);
+  assert.equal((await h.read()).document.activeSync.partial, true);
   assert.equal((await h.read()).document.lastSyncedAt, "");
 });
 
@@ -806,9 +859,13 @@ test("metadata caches are scoped to one sync generation and cannot hide newer ep
     build: async ({ cache }) => { cached.push(cache.has("details:1")); cache.set("details:1", "stored"); return { consultations: [], watchCheckins: [], importSummary: { sourceHistory: 0 } }; } });
   await h.connected();
   const first = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
-  for (let read = 1; read <= 2; read++) assert.equal((await h.context.traktSync(h.request("sync", { step: "page", syncId: first.syncId, resource: "history", page: 1 }))).status, 200);
+  const firstPages = await readAllResources(h, first.syncId, {}, undefined, false);
+  const historyPages = firstPages.history.map(({ page, records }) => ({ page, records }));
+  await convertPages(h, first.syncId, "history", historyPages);
+  await convertPages(h, first.syncId, "history", historyPages);
   const next = await (await h.context.traktSync(h.request("sync", { step: "start", force: true }))).json();
-  assert.equal((await h.context.traktSync(h.request("sync", { step: "page", syncId: next.syncId, resource: "history", page: 1 }))).status, 200);
+  const nextPages = await readAllResources(h, next.syncId, {}, undefined, false);
+  await convertPages(h, next.syncId, "history", nextPages.history.map(({ page, records }) => ({ page, records })));
   assert.deepEqual(cached, [false, true, false]);
 });
 
@@ -823,10 +880,12 @@ test("source pagination shrinking from 41 to 40 invalidates the server read and 
   const { syncId } = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
   assert.equal((await h.context.traktSync(h.request("sync", { step: "page", syncId, resource: "history", page: 1 }))).status, 200);
   const changed = await h.context.traktSync(h.request("sync", { step: "page", syncId, resource: "history", page: 2 }));
-  assert.equal(changed.status, 409);
-  assert.equal((await changed.json()).code, "source_changed");
+  assert.equal(changed.status, 200);
+  const partial = await changed.json();
+  assert.equal(partial.partial, true);
+  assert.equal(partial.sourceSnapshot.reason, "pagination_changed");
   assert.equal((await h.read()).document.lastSyncedAt, "");
-  assert.equal((await h.read()).document.activeSync, undefined);
+  assert.equal((await h.read()).document.activeSync.partial, true);
   assert.equal((await h.context.traktSync(h.request("sync", { step: "complete", syncId }))).status, 409);
 });
 
@@ -837,7 +896,7 @@ test("verify requires all resource pages and exact source totals rather than tru
   await h.connected();
   const { syncId } = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
   assert.equal((await h.context.traktSync(h.request("sync", { step: "complete", syncId }))).status, 409);
-  await readAllResources(h, syncId);
+  await readAllResources(h, syncId, {}, undefined, false);
   const verified = await h.context.traktSync(h.request("sync", { step: "verify", syncId, complete: true }));
   assert.equal(verified.status, 409);
   assert.equal((await verified.json()).code, "sync_incomplete");
@@ -852,9 +911,13 @@ test("a source record rejected by the converter cannot be recorded as a complete
   vm.runInContext(source("lib/trakt-import.js"), h.context);
   await h.connected();
   const { syncId } = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
-  const page = await h.context.traktSync(h.request("sync", { step: "page", syncId, resource: "history", page: 1 }));
-  assert.equal(page.status, 502);
-  assert.equal((await h.context.traktSync(h.request("sync", { step: "verify", syncId }))).status, 409);
+  const pages = await readAllResources(h, syncId, {}, undefined, false);
+  const page = pages.history[0];
+  const converted = await h.context.traktSync(h.request("sync", { step: "convert", syncId, resource: "history",
+    pages: [{ page: page.page, records: page.records }] }));
+  assert.equal(converted.status, 502);
+  assert.equal((await h.context.traktSync(h.request("sync", { step: "verify", syncId }))).status, 200);
+  assert.equal((await h.context.traktSync(h.request("sync", { step: "complete", syncId }))).status, 409);
   assert.equal((await h.read()).document.lastSyncedAt, "");
 });
 
@@ -873,7 +936,7 @@ test("activity changes before verify return a safe partial snapshot, while later
   assert.equal(partialBody.sourceSnapshot.complete, false);
   assert.equal(partialBody.sourceSnapshot.stable, false);
   assert.equal((await before.read()).document.lastSyncedAt, "");
-  assert.equal((await before.read()).document.activeSync, undefined);
+  assert.equal((await before.read()).document.activeSync.partial, true);
 
   activity = "2026-12-05T00:00:00Z";
   const after = harness({ fetch: async url => url.includes("last_activities") ? result({ movies: { watched_at: activity } })

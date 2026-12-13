@@ -34,16 +34,17 @@ function canRetryMapping(record, consultations) {
     && Number.isSafeInteger(tmdbId) && tmdbId > 0 && (record.traktHistory || []).some(canRetryEvent);
 }
 
-function partialSyncMessage(mode, reason) {
+function partialSyncMessage(mode, reason, automaticRetries = 0) {
   const details = {
     pagination_changed: "Trakt 在分页读取期间更新了记录",
     source_changed: "Trakt 记录在同步期间发生了变化",
     activity_check_unavailable: "暂时无法核对 Trakt 的最新状态",
   };
   const detail = details[reason] || "Trakt 尚未完成完整性核对";
+  const retryNote = automaticRetries > 0 ? `（已自动重试 ${automaticRetries} 次）` : "";
   return mode === "incremental"
-    ? `增量更新未完成：${detail}。已保存本次读到的记录；请稍后重试“增量更新”，重复记录会自动跳过。`
-    : `首次完整同步未完成：${detail}。已保存本次读到的记录；请稍后重试“首次完整同步”，重复记录会自动跳过。`;
+    ? `增量更新未完成：${detail}${retryNote}。已保存本次读到的记录；请稍后重试“增量更新”，重复记录会自动跳过。`
+    : `首次完整同步未完成：${detail}${retryNote}。已保存本次读到的记录；请稍后重试“首次完整同步”，重复记录会自动跳过。`;
 }
 
 export default function TraktConnectionPanel({ session, androidApp, onApply, onExport, consultations = [], watchCheckins = [] }) {
@@ -106,7 +107,7 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
         }));
       }
       const sourceMessage = result.unchanged ? "Trakt 记录已是最新。"
-        : result.partial ? partialSyncMessage(result.sourceSnapshot?.mode, result.sourceSnapshot?.reason)
+        : result.partial ? partialSyncMessage(result.sourceSnapshot?.mode, result.sourceSnapshot?.reason, result.automaticRetries)
           : result.incremental ? "Trakt 变化已增量同步。"
             : "Trakt 观影记录与评分已保存。";
       const localCacheMessage = result.localCacheSaved === false
@@ -157,8 +158,11 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
         : Number(result.summary?.unmapped ?? result.payload.remapSummary?.unmapped ?? result.payload.remapSummary?.unresolved) || 0;
       const localCacheMessage = applied?.localCacheSaved === false
         ? "云端已保存，但本机缓存写入失败；重新打开可从云端恢复。"
-        : "观看进度已重新核对。";
-      setFeedback(`重试完成：匹配 ${mapped} 次观看；当前仍有 ${unresolved} 条观看记录未匹配。${localCacheMessage}`);
+        : mapped ? "观看进度已重新核对。" : "";
+      const mappingMessage = mapped
+        ? `本次尝试匹配 ${mapped} 次观看；当前仍有 ${unresolved} 条观看记录未匹配。`
+        : `本次尝试未找到可确认的对应集数，仍有 ${unresolved} 条观看记录未匹配；原始记录已保留。`;
+      setFeedback(`${mappingMessage}${localCacheMessage}`);
       setSummary({ remapped: mapped, unresolved, unmapped: unresolved });
     } catch (failure) {
       if (signal.aborted || current !== operation.current) return;
@@ -293,7 +297,7 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
           {connected ? <>
             <button className={`chip-button ${needsInitialSync ? "" : styles.primary}`} type="button" disabled={Boolean(busy) || needsInitialSync} title={needsInitialSync ? "请先完成首次完整同步，再使用增量更新。" : undefined} onClick={() => synchronize(lifecycle.current.signal, false)}>{syncLabel}</button>
             <button className={`chip-button ${needsInitialSync ? styles.primary : ""}`} type="button" disabled={Boolean(busy)} onClick={() => synchronize(lifecycle.current.signal, true)}>{fullSyncLabel}</button>
-            {unmappedCount > 0 && <button className="chip-button" type="button" disabled={Boolean(busy) || retryCount === 0} title={retryCount ? "只重试带有单集 TMDB ID 的记录；其余记录会保留待核对。" : "这些记录没有可验证的单集 TMDB ID，无法自动判断集数。"} onClick={retryUnmapped}>{busy === "remapping" ? "重试中…" : `重试可匹配（${retryCount}）`}</button>}
+            {unmappedCount > 0 && <button className="chip-button" type="button" disabled={Boolean(busy) || retryCount === 0} title={retryCount ? "仅尝试带有单集 TMDB ID 的记录；匹配取决于 TMDB 是否能在对应剧集下找到相同单集 ID。" : "这些记录没有可用于精确映射的单集 TMDB ID。"} onClick={retryUnmapped}>{busy === "remapping" ? "映射中…" : `尝试映射（${retryCount}）`}</button>}
           </>
             : <button className={`chip-button ${styles.primary}`} type="button" disabled={Boolean(busy) || !connection?.configured} onClick={connect}>{busy === "connecting" ? "准备授权…" : busy === "checking" ? "检查连接…" : pending ? "等待 Trakt 授权…" : connection?.needsAuthorization ? "重新授权 Trakt" : "连接 Trakt"}</button>}
           {!pending && (connected || connection?.pending) && <button className="chip-button" type="button" disabled={Boolean(busy)} onClick={() => setConfirmDisconnect(true)}>断开连接</button>}
@@ -304,7 +308,7 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
         {confirmDisconnect && <div className={styles.confirm}><p>断开后停止同步，已经导入的记录会保留。</p><div className={styles.actions}><button className="chip-button" type="button" onClick={disconnect}>确认断开</button><button className="chip-button" type="button" onClick={() => setConfirmDisconnect(false)}>取消</button></div></div>}
         {feedback && <p className={styles.feedback} role="status">{feedback}</p>}
         {error && <p className={styles.error} role="alert">{error}</p>}
-        {unmappedCount > 0 && <p className={styles.feedback}>未匹配共 {unmappedCount} 条观看记录，其中 {retryCount} 条带有未映射的单集 TMDB ID、可自动重试；另有 {unmappedCount - retryCount} 条暂不具备自动重试条件。自动映射只依据可靠的单集 TMDB ID，不按季号和集号猜测。</p>}
+        {unmappedCount > 0 && <p className={styles.feedback}>未匹配共 {unmappedCount} 条观看记录；其中 {retryCount} 条带有未映射的单集 TMDB ID，是可尝试映射的候选。匹配需要 TMDB 在对应剧集下找到相同单集 ID。其余 {unmappedCount - retryCount} 条缺少精确匹配条件；不会按季号和集号猜测。</p>}
         {summary?.summary && <dl className={styles.results}>
           <div><dt>新增作品</dt><dd>{summary.summary.addedTitles} 部</dd></div>
           <div><dt>新增观看</dt><dd>{summary.summary.addedHistory} 次</dd></div>

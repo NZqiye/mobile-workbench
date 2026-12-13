@@ -60,7 +60,7 @@ fs.copyFileSync(builtApk, apk);
 const checksum = crypto.createHash('sha256').update(fs.readFileSync(apk)).digest('hex');
 fs.writeFileSync(path.join(output, 'SHA256SUMS.txt'), `${checksum}  ${path.basename(apk)}\n`);
 const versionCode = Number(fs.readFileSync(path.join(root, 'android', 'AndroidManifest.xml'), 'utf8').match(/android:versionCode="(\d+)"/)[1]);
-const updateManifest = JSON.stringify({ version, versionCode, url: `https://github.com/NZqiye/mobile-workbench/releases/download/android-v${version}/${path.basename(apk)}`, sha256: checksum, notes: '修复 Trakt 首次完整同步长期停留在更新中、手机存储写入失败和最近追更状态未更新；区分首次完整同步与增量更新，支持TMDB未匹配记录安全重试。保留已有提醒与个人记录，可直接覆盖安装。' }, null, 2) + '\n';
+const updateManifest = JSON.stringify({ version, versionCode, url: `https://github.com/NZqiye/mobile-workbench/releases/download/android-v${version}/${path.basename(apk)}`, sha256: checksum, notes: '修复 Trakt 首次完整同步长期停留在更新中、手机存储写入失败和最近追更状态未更新；提供首次完整同步与增量更新入口，支持 TMDB 未匹配记录安全重试；观影记录的电视剧推荐默认纵向显示前 20 部，更多条目可展开。保留已有提醒与个人记录，可直接覆盖安装。' }, null, 2) + '\n';
 fs.writeFileSync(path.join(output, 'app-update.json'), updateManifest);
 fs.writeFileSync(path.join(root, 'public', 'app-update.json'), updateManifest);
 console.log(`APK: ${apk}\nSHA-256: ${checksum}`);

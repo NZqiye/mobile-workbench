@@ -131,6 +131,8 @@ test('page helper aborts timed out metadata, preserves history, and allows a lat
   assert.equal(signal.aborted, true);
   assert.equal(result.watchCheckins[0].mode, 'trakt-unmapped');
   assert.equal(result.watchCheckins[0].traktHistory[0].watchedAt, watched(1).watched_at);
+  assert.equal(result.tmdbLookupFailures, 2);
+  assert.equal(result.episodeIdNotFound, 0);
   assert.equal(cache.size, 0);
   const retried = await buildTraktImportPage({
     history: [watched(1)], cache,
@@ -138,6 +140,40 @@ test('page helper aborts timed out metadata, preserves history, and allows a lat
     resolveSeason: async () => ({ episodes: [{ id: 101, seasonNumber: 1, episodeNumber: 1 }] }),
   }, 123);
   assert.equal(retried.watchCheckins[0].mode, 'season');
+  assert.equal(retried.tmdbLookupFailures, 0);
+  assert.equal(retried.episodeIdNotFound, 0);
+});
+
+test('page helper counts a missing exact episode ID only after all relevant TMDB lookups succeed', async () => {
+  const { buildTraktImportPage } = await import('../lib/trakt-import.js');
+  const result = await buildTraktImportPage({
+    history: [watched(1, 999)],
+    resolveDetails: async () => ({ seasons: [{ seasonNumber: 1, episodeCount: 1 }] }),
+    resolveSeason: async () => ({ episodes: [] }),
+  }, 123);
+
+  assert.equal(result.tmdbLookupFailures, 0);
+  assert.equal(result.episodeIdNotFound, 1);
+  assert.equal(result.watchCheckins[0].traktHistory[0].episodeTmdbId, 999);
+});
+
+test('page helper does not treat a longer TMDB ID lookup as an incomplete lookup for a shorter ID', async () => {
+  const { buildTraktImportPage } = await import('../lib/trakt-import.js');
+  const history = [
+    { ...watched(1, 999, 1, 1), show: { ...show, ids: { trakt: 70, tmdb: 12 } } },
+    { ...watched(2, 998, 1, 1), show: { ...show, ids: { trakt: 71, tmdb: 123 } } },
+  ];
+  const result = await buildTraktImportPage({
+    history,
+    resolveDetails: async ({ tmdbId }) => {
+      if (tmdbId === 123) throw new Error('Synthetic metadata failure');
+      return { seasons: [{ seasonNumber: 1, episodeCount: 1 }] };
+    },
+    resolveSeason: async () => ({ episodes: [] }),
+  }, 123);
+
+  assert.equal(result.tmdbLookupFailures, 1);
+  assert.equal(result.episodeIdNotFound, 1);
 });
 
 test('page helper checks the source season first and only expands to other seasons when episode IDs require it', async () => {

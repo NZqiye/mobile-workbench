@@ -24,6 +24,11 @@ function findButton(node, label) {
   return node.children?.map(child => findButton(child, label)).find(Boolean) || null;
 }
 
+function textContent(node) {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  return node?.children?.map(textContent).join("") || "";
+}
+
 async function harness({ statuses = [connected], owner = "personal-workbench", syncResult = { unchanged: true }, syncError,
   remapResult = { payload: { consultations: [], watchCheckins: [] }, summary: { mapped: 0, unmapped: 0 } },
   consultations = [], watchCheckins = [], applyResult = {}, onApply } = {}) {
@@ -159,8 +164,9 @@ test("unmapped history can be retried using only records with episode TMDB ids",
   const h = await harness({ consultations: [title], watchCheckins: [record], remapResult: {
     payload, summary: { mapped: 1, unmapped: 1 },
   }, applyResult: { localCacheSaved: true, unmapped: 266 }, onApply: value => applied.push(value) });
-  assert.ok(h.button("重试可匹配（1）"));
-  await h.button("重试可匹配（1）").props.onClick();
+  assert.ok(h.button("尝试映射（1）"));
+  assert.match(textContent(h.render().tree), /其中 1 条带有未映射的单集 TMDB ID，是可尝试映射的候选/);
+  await h.button("尝试映射（1）").props.onClick();
   const request = h.requests.find(item => item.url === "/api/trakt/remap");
   assert.ok(request);
   const body = JSON.parse(request.options.body);
@@ -174,6 +180,22 @@ test("unmapped history can be retried using only records with episode TMDB ids",
   h.unmount();
 });
 
+test("zero confirmed mappings keep all 266 unmatched Trakt history records and explain the candidate count", async () => {
+  const title = { id: "trakt-tv-10", tmdbId: 10, tmdbMediaType: "tv", traktId: 70, source: "Trakt" };
+  const record = { id: "trakt-tv-10-trakt-unmapped", consultationId: title.id, tmdbId: 10, tmdbMediaType: "tv",
+    mode: "trakt-unmapped", traktHistory: [{ id: "event-1", season: 1, episode: 1, episodeTmdbId: 101 }] };
+  const h = await harness({ consultations: [title], watchCheckins: [record], remapResult: {
+    payload: { consultations: [title], watchCheckins: [record] }, summary: { mapped: 0, unmapped: 266 },
+  }, applyResult: { localCacheSaved: true, unmapped: 266 } });
+  assert.match(textContent(h.render().tree), /其中 1 条带有未映射的单集 TMDB ID，是可尝试映射的候选/);
+  await h.button("尝试映射（1）").props.onClick();
+  assert.match(h.render().feedback, /本次尝试未找到可确认的对应集数，仍有 266 条观看记录未匹配；原始记录已保留/);
+  assert.equal(h.render().summary.remapped, 0);
+  assert.equal(h.render().summary.unresolved, 266);
+  assert.equal(h.render().error, "");
+  h.unmount();
+});
+
 test("manual complete synchronization explicitly forces a full import", async () => {
   const h = await harness();
   await h.button("完整同步").props.onClick();
@@ -181,6 +203,24 @@ test("manual complete synchronization explicitly forces a full import", async ()
   assert.deepEqual(h.requests.filter(request => request.url === "/api/trakt/sync").map(request => JSON.parse(request.options.body).force), [true]);
   assert.equal(h.render().busy, "");
   assert.equal(h.render().error, "");
+  h.unmount();
+});
+
+test("an incomplete full sync reports how many automatic retries were attempted", async () => {
+  const initial = { ...connected, lastSyncedAt: "", needsInitialSync: true };
+  const h = await harness({
+    statuses: [initial],
+    syncResult: {
+      partial: true,
+      automaticRetries: 2,
+      sourceSnapshot: { mode: "full", reason: "pagination_changed" },
+    },
+  });
+
+  await h.button("首次完整同步").props.onClick();
+
+  assert.match(h.render().feedback, /首次完整同步未完成：Trakt 在分页读取期间更新了记录（已自动重试 2 次）/);
+  assert.equal(h.render().connection.needsInitialSync, true);
   h.unmount();
 });
 
