@@ -7,6 +7,7 @@ const sectionMeta = [
   ["tvHot", "\u7535\u89c6\u5267", "\u70ed\u95e8\u699c", "tv", "https://api.themoviedb.org/3/tv/popular"],
   ["tvUpcoming", "\u7535\u89c6\u5267", "\u4e0a\u5347\u699c", "tv", "https://api.themoviedb.org/3/tv/on_the_air"],
   ["tvHistory", "\u7535\u89c6\u5267", "\u9ad8\u5206\u699c", "tv", "https://api.themoviedb.org/3/tv/top_rated"],
+  ["tvPersonal", "\u7535\u89c6\u5267", "\u4e3a\u4f60\u63a8\u8350", "tv", "https://api.themoviedb.org/3/discover/tv", "", "popularity.desc", [4, 5, 6, 7, 8, 9, 10, 11, 12]],
   ["varietyHot", "\u7efc\u827a", "\u70ed\u95e8\u699c", "tv", "https://api.themoviedb.org/3/discover/tv", "10764|10767", "popularity.desc"],
   ["varietyUpcoming", "\u7efc\u827a", "\u4e0a\u5347\u699c", "tv", "https://api.themoviedb.org/3/discover/tv", "10764|10767", "first_air_date.desc"],
   ["varietyHistory", "\u7efc\u827a", "\u9ad8\u5206\u699c", "tv", "https://api.themoviedb.org/3/discover/tv", "10764|10767", "vote_average.desc"],
@@ -37,9 +38,9 @@ async function readPage(source, page, genres = "", sortBy = "") {
   return data;
 }
 
-async function loadSection([id, type, category, mediaType, source, genres, sortBy]) {
+async function loadSection([id, type, category, mediaType, source, genres, sortBy, pageNumbers = [1, 2, 3]]) {
   if (!source) return null;
-  const settled = await Promise.allSettled([1, 2, 3].map((page) => readPage(source, page, genres, sortBy)));
+  const settled = await Promise.allSettled(pageNumbers.map((page) => readPage(source, page, genres, sortBy)));
   const pages = settled
     .filter((result) => result.status === "fulfilled")
     .map((result) => result.value);
@@ -57,7 +58,7 @@ async function loadSection([id, type, category, mediaType, source, genres, sortB
       return true;
     })
     .filter((item, index, list) => item.id && list.findIndex((candidate) => candidate.id === item.id) === index)
-    .slice(0, 60);
+    .slice(0, id === "tvPersonal" ? 180 : 60);
   return {
     id,
     title: category,

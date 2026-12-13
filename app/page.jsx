@@ -5128,8 +5128,11 @@ function WatchSchedule({ items = [], compact = false, activeView = "today", tmdb
     ? selectedSourceSection
     : activeRecommendationOptions.find((section) => section.id === recommendationModeSectionId[recommendationMode]) || selectedSourceSection;
   const modeItems = Array.isArray(modeSourceSection?.items) ? modeSourceSection.items : [];
+  const personalRecommendationSections = activeView === "tv"
+    ? [...activeRecommendationOptions, ...visibleRecommendationSections.filter((section) => section.id === "tvPersonal")]
+    : activeRecommendationOptions;
   const personalItems = recommendationMode === "personal" && activeView !== "anime"
-    ? [...modeItems, ...activeRecommendationOptions.flatMap((section) => Array.isArray(section.items) ? section.items : [])]
+    ? [...modeItems, ...personalRecommendationSections.flatMap((section) => Array.isArray(section.items) ? section.items : [])]
       .filter((item, index, list) => {
         const key = recommendationItemKey(item);
         return key && list.findIndex((candidate) => recommendationItemKey(candidate) === key) === index;
