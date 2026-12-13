@@ -9,7 +9,7 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '../lib/markdown-backup.js'
 
 function payload() {
   const result = {version:1,exportedAt:'2026-11-07T00:00:00Z',assets:'sh603629',watchAssets:'sh600519',fundCodes:'000001',waterTarget:1800,done:{reading:true},petSupplies:{food:3},petSuppliesUpdatedAt:123,petRewardHistory:{reading:'2026-11-07'},weatherCache:{current:14},marketCache:{quotes:[]}};
-  for(const field of ['plans','notes','consultations','watchCheckins','assetRecords','subscriptionRecords','travelRecords','dietRecords','exerciseRecords','weightRecords','anniversaries','lifeGoals','habits','fundPortfolio','indexTrackerItems','bookShelf']) result[field] = [{id:field,title:'中文记录',extra:{preserved:true}}];
+  for(const field of ['plans','notes','consultations','watchCheckins','cinemaTickets','assetRecords','subscriptionRecords','travelRecords','dietRecords','exerciseRecords','weightRecords','anniversaries','lifeGoals','habits','fundPortfolio','indexTrackerItems','bookShelf']) result[field] = [{id:field,title:'中文记录',extra:{preserved:true}}];
   result.deletedHabitIds = ['deleted'];
   result.notes[0].content = '# 日记\n```json\n{"version":999}\n```\n<!-- qiyeworkbench-backup:v1 -->';
   result.petSupplies = { bone: 2, water: 3, toy: 4, stick: 5, gift: 6, cat: 7, happiness: 42 };
@@ -30,6 +30,21 @@ test('legacy version 1 JSON backups remain importable', () => {
   const legacy = payload(); delete legacy.bookShelf;
   assert.deepEqual(JSON.parse(JSON.stringify(backup.decodeMarkdownBackup(JSON.stringify(legacy)))), legacy);
   assert.deepEqual(JSON.parse(JSON.stringify(backup.decodeMarkdownBackup(backup.encodeMarkdownBackup('# 七夜online', legacy)))), legacy);
+});
+
+test('cinema tickets round-trip and remain optional in older backups', () => {
+  const original = { ...payload(), cinemaTickets: [{
+    id: 'ticket-1', title: '中文电影', date: '2026-12-14', time: '19:15', cinema: '影院',
+    language: '普通话', format: 'IMAX 3D', hall: '3 号厅', row: '8 排', seat: '12 座',
+    price: 71.2, rating: 9, tmdbId: 123, posterUrl: 'https://image.tmdb.org/t/p/w342/poster.jpg',
+    extra: { preserved: true },
+  }] };
+  assert.deepEqual(JSON.parse(JSON.stringify(backup.decodeMarkdownBackup(backup.encodeMarkdownBackup('# Export', original)))), original);
+  const legacy = { ...original };
+  delete legacy.cinemaTickets;
+  assert.deepEqual(JSON.parse(JSON.stringify(backup.decodeMarkdownBackup(JSON.stringify(legacy)))), legacy);
+  assert.deepEqual(JSON.parse(JSON.stringify(backup.decodeMarkdownBackup(backup.encodeMarkdownBackup('# Legacy', legacy)))), legacy);
+  assert.throws(() => backup.decodeMarkdownBackup(backup.encodeMarkdownBackup('# Export', { ...original, cinemaTickets: [null] })), /记录格式/);
 });
 
 test('unrelated Markdown, corrupt data, unknown versions and missing collections fail before restoration', () => {

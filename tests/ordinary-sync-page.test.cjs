@@ -26,7 +26,10 @@ function device(api, initial, options = {}) {
   vm.runInContext([
     "normalizePetSupplies", "mergePetSupplies", "mergePetRewardHistory", "normalizeSavedAssets", "normalizeStockSymbol",
     "readAssetRecords", "cloudAssetRecords", "writeDeletedIds", "mergeCloudWithLocal", "applyCloud", "syncFromCloud", "syncAll", "persistDeletedIds",
+    "persist", "saveCinemaTicket", "restoreCinemaTickets", "deleteCinemaTicket",
   ].map(functionSource).join("\n"), context);
+  context.cinemaTickets = state.local.cinemaTickets || [];
+  context.setCinemaTickets = tickets => { context.cinemaTickets = structuredClone(tickets); };
   context.fetch = async (url, request) => {
     assert.equal(url, "/api/sync");
     const owner = request.headers["X-Workbench-Account"];
@@ -70,6 +73,95 @@ for (const action of ["syncFromCloud", "syncAll"]) {
     assert.deepEqual(state.writes, []);
   });
 }
+
+test("two devices keep separate tickets for one film and delete only the chosen screening", async () => {
+  const api = harness();
+  const first = device(api, {});
+  const second = device(api, {});
+  const film = { title: "电影", tmdbId: 157336, date: "2026-12-13" };
+  first.context.saveCinemaTicket({ ...film, id: "early", time: "12:30", updatedAt: 1 });
+  second.context.saveCinemaTicket({ ...film, id: "late", time: "20:00", updatedAt: 2 });
+  await Promise.all([first, second].map(device => vm.runInContext("cloudWriteQueue", device.context)));
+  await first.context.syncAll();
+  assert.deepEqual(ids(first.context.cinemaTickets), ["early", "late"]);
+  first.context.saveCinemaTicket({ ...film, id: "late", time: "20:00", format: "IMAX 3D", updatedAt: 3 });
+  first.context.deleteCinemaTicket("early");
+  await vm.runInContext("cloudWriteQueue", first.context);
+  await second.context.syncAll();
+  for (const cache of [first.state.local, second.state.local, (await (await api.read()).json()).items]) {
+    assert.deepEqual(ids(cache.cinemaTickets.filter(item => !item.deleted)), ["late"]);
+    assert.equal(cache.cinemaTickets.find(item => item.id === "late").format, "IMAX 3D");
+    assert.deepEqual(Object.keys(cache.cinemaTickets.find(item => item.deleted)).sort(), ["deleted", "id", "updatedAt"]);
+  }
+});
+
+test("a second device syncing old deletions keeps a restored ticket and other deletions", async () => {
+  const api = harness();
+  const film = { title: "电影", tmdbId: 157336, date: "2026-12-13", updatedAt: 1 };
+  const backup = [{ ...film, id: "early" }, { ...film, id: "late" }];
+  const first = device(api, { cinemaTickets: backup });
+  const second = device(api, {});
+  await first.context.syncAll();
+  await second.context.syncAll();
+  first.context.deleteCinemaTicket("early");
+  await vm.runInContext("cloudWriteQueue", first.context);
+  await second.context.syncAll();
+  assert.deepEqual(ids(second.context.cinemaTickets.filter(item => !item.deleted)), ["late"]);
+  first.context.restoreCinemaTickets(backup);
+  await vm.runInContext("cloudWriteQueue", first.context);
+  assert.deepEqual(ids((await (await api.read()).json()).items.cinemaTickets.filter(item => !item.deleted)), ["early", "late"]);
+  second.context.deleteCinemaTicket("late");
+  await vm.runInContext("cloudWriteQueue", second.context);
+  await second.context.syncAll();
+  await first.context.syncAll();
+  for (const cache of [first.state.local, second.state.local, (await (await api.read()).json()).items]) {
+    assert.deepEqual(ids(cache.cinemaTickets.filter(item => !item.deleted)), ["early"]);
+    assert.deepEqual(ids(cache.cinemaTickets.filter(item => item.deleted)), ["late"]);
+  }
+});
+
+test("retrying offline ticket changes and importing a backup twice keeps newer seats and other screenings", async () => {
+  const api = harness();
+  const ticket = { id: "saved", title: "电影", seat: "8", updatedAt: 1 };
+  let offline = false;
+  const { context, state } = device(api, { cinemaTickets: [ticket] }, {
+    beforeWrite: () => offline && Response.json({ error: "offline" }, { status: 500 }),
+  });
+  await context.syncAll();
+  offline = true;
+  context.deleteCinemaTicket(ticket.id);
+  await vm.runInContext("cloudWriteQueue", context);
+  assert.equal(state.writes.at(-1).status, 500);
+  assert.equal(state.local.cinemaTickets[0].deleted, true);
+  offline = false;
+  await context.syncAll();
+  assert.equal((await (await api.read()).json()).items.cinemaTickets[0].deleted, true);
+  offline = true;
+  context.restoreCinemaTickets([ticket]);
+  context.saveCinemaTicket({ ...ticket, seat: "10" });
+  context.saveCinemaTicket({ ...ticket, id: "other" });
+  context.restoreCinemaTickets([ticket]);
+  await vm.runInContext("cloudWriteQueue", context);
+  offline = false;
+  await context.syncAll();
+  for (const cache of [state.local, (await (await api.read()).json()).items]) {
+    assert.deepEqual(ids(cache.cinemaTickets), ["other", "saved"]);
+    assert.equal(cache.cinemaTickets.find(item => item.id === ticket.id).seat, "10");
+  }
+});
+
+test("a failed local ticket save or removal must leave the collection and cloud unchanged", async () => {
+  const ticket = { id: "saved", title: "电影", updatedAt: 1 };
+  const { context, state } = device(harness(), { cinemaTickets: [ticket] });
+  context.writeStorage = () => { throw new Error("quota"); };
+  assert.throws(() => context.saveCinemaTicket({ id: "new" }), /quota/);
+  assert.throws(() => context.deleteCinemaTicket("saved"), /quota/);
+  assert.throws(() => context.restoreCinemaTickets([{ id: "new" }]), /quota/);
+  assert.deepEqual(context.cinemaTickets, [ticket]);
+  assert.deepEqual(state.local.cinemaTickets, [ticket]);
+  await vm.runInContext("cloudWriteQueue", context);
+  assert.deepEqual(state.writes, []);
+});
 
 test("a racing device gets 409, rereads and retains notes and plans from both devices", async () => {
   const api = harness();

@@ -208,7 +208,19 @@ test("watch cache storage failure is reported without throwing after compressed 
   assert.equal(values.has("qiyeworkbench:watchCheckins"), false);
 });
 
-for (const name of ["consultations", "watchCheckins"]) {
+test("a large ticket collection compresses and restores all showtimes and seats", () => {
+  const { context, values } = storageHarness();
+  const tickets = Array.from({ length: 3000 }, (_, index) => ({
+    id: `ticket-${index}`, title: "星际穿越", originalTitle: "Interstellar", tmdbId: 157336,
+    cinema: "城南电影艺术中心", date: "2026-11-28", time: "19:15", format: "IMAX 3D",
+    language: "英语", hall: "3", row: "8", seat: String(index % 20 + 1), rating: 9.5,
+  }));
+  context.writeStorage("cinemaTickets", tickets);
+  assert.equal(JSON.parse(values.get("qiyeworkbench:cinemaTickets")).storageEncoding, "gzip-base64");
+  assert.deepEqual(JSON.parse(JSON.stringify(context.readStorage("cinemaTickets", []))), tickets);
+});
+
+for (const name of ["consultations", "watchCheckins", "cinemaTickets"]) {
   test(`failed plain and compressed ${name} writes retain the existing readable cache`, () => {
     const maxBytes = 2048;
     const { context, values, attempts, localStorage } = storageHarness(maxBytes);
@@ -300,6 +312,7 @@ test("legacy migration survives a full origin quota and retains every original r
 test("startup rebuilds holidays and restores the signed account when the origin quota is full", async () => {
   const { context, values, attempts, fillQuota } = storageHarness(8192);
   for (const name of ["notes", "plans", "consultations", "watchCheckins"]) context.writeStorage(name, []);
+  context.writeStorage("cinemaTickets", [{ id: "ticket-1" }]);
   fillQuota();
   const state = {};
   const listeners = new Map();
@@ -331,7 +344,7 @@ test("startup rebuilds holidays and restores the signed account when the origin 
     },
     syncFromCloud: async session => { cloudRestores.push(session); },
   });
-  for (const name of ["ActivePage", "Plans", "Notes", "Consultations", "DietRecords", "ExerciseRecords", "WeightRecords", "WatchCheckins", "AssetItems", "AssetOrder", "SubscriptionRecords", "TravelRecords", "Anniversaries", "LifeGoals", "BookShelf", "WaterTarget", "Habits", "Done", "PetSupplies", "StorageLoaded", "AndroidApp", "DisplayMode", "ConsultationView", "NativeConnection", "PonyTheme", "Clock", "AccountState", "AccountUsername", "Session", "SyncStatus"]) {
+  for (const name of ["ActivePage", "Plans", "Notes", "Consultations", "DietRecords", "ExerciseRecords", "WeightRecords", "WatchCheckins", "CinemaTickets", "AssetItems", "AssetOrder", "SubscriptionRecords", "TravelRecords", "Anniversaries", "LifeGoals", "BookShelf", "WaterTarget", "Habits", "Done", "PetSupplies", "StorageLoaded", "AndroidApp", "DisplayMode", "ConsultationView", "NativeConnection", "PonyTheme", "Clock", "AccountState", "AccountUsername", "Session", "SyncStatus"]) {
     context[`set${name}`] = value => { state[name] = value; };
   }
   Object.assign(context.window, {
@@ -351,6 +364,8 @@ test("startup rebuilds holidays and restores the signed account when the origin 
   await new Promise(resolve => setImmediate(resolve));
 
   assert.equal(state.StorageLoaded, true);
+  assert.equal(state.CinemaTickets[0].id, "ticket-1");
+  assert.equal(state.AndroidApp, true);
   assert.ok(state.Anniversaries.some(item => item.id === "holiday-2027-new-year"));
   assert.equal(values.has("qiyeworkbench:anniversaries"), false, "The rebuilt holiday list must remain usable without a new cache entry");
   assert.equal(state.Session.user.id, "personal-workbench");

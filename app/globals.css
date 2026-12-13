@@ -5083,10 +5083,21 @@ textarea::placeholder {
   margin-top: 12px;
 }
 
-.phone-shell.mobile-shell .module-tabs.consultation-tabs {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+.phone-shell.page-consultations .module-tabs.consultation-tabs {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: 6px;
 }
+
+.phone-shell .module-tabs.consultation-tabs button { grid-column: span 3; }
+.phone-shell .module-tabs.consultation-tabs button:nth-child(-n+3) { grid-column: span 4; }
+
+.mobile-shell .cinema-view .day-line,
+.mobile-shell .cinema-view .module-head p { display: none; }
+.phone-shell.ios18-shell.mobile-shell.page-consultations .cinema-view .module-head { margin-top: 6px; padding: 6px 8px 8px; }
+.mobile-shell .cinema-view .module-title-row { padding-inline: 6px; }
+.phone-shell.mobile-shell .cinema-view .module-tabs.consultation-tabs { margin-top: 6px; }
+.phone-shell.mobile-shell.page-consultations .cinema-view .module-tabs.consultation-tabs button { min-height: 44px; }
 
 .phone-shell.mobile-shell .module-tabs button {
   min-height: 34px;
@@ -5096,6 +5107,7 @@ textarea::placeholder {
 
 .phone-shell.mobile-shell .module-tabs.consultation-tabs button {
   min-height: 44px;
+  padding-inline: 2px;
   font-size: 13px;
   white-space: nowrap;
 }
@@ -5265,8 +5277,9 @@ textarea::placeholder {
 
 @media (min-width: 960px) {
   .desktop-shell.page-consultations .module-tabs.consultation-tabs {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(7, minmax(0, 1fr));
   }
+  .desktop-shell.page-consultations .module-tabs.consultation-tabs button:nth-child(n) { grid-column: auto; }
 }
 
 @media (max-width: 520px) {

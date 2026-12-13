@@ -169,6 +169,26 @@ test("ordinary writes require a version, reject invalid and watch fields, and is
   }
 });
 
+test("cinema ticket archives persist in ordinary snapshots with deletion markers", async () => {
+  const api = harness();
+  const ticket = { id: "ticket-1", title: "电影", date: "2026-12-14", format: "IMAX 3D", seat: "12 座" };
+  const saved = await api.write({
+    changes: { cinemaTickets: [ticket] },
+    expectedOrdinaryRevision: null,
+  });
+  assert.equal(saved.status, 200);
+  const snapshot = await (await api.read()).json();
+  assert.deepEqual(snapshot.items.cinemaTickets, [ticket]);
+  const marker = { id: ticket.id, deleted: true, updatedAt: 2 };
+  const deleted = await api.write({
+    changes: { cinemaTickets: [marker] },
+    expectedOrdinaryRevision: snapshot.ordinaryRevision,
+  });
+  assert.equal(deleted.status, 200);
+  const afterDelete = await (await api.read()).json();
+  assert.deepEqual(afterDelete.items.cinemaTickets, [marker]);
+});
+
 test("failed ordinary updates retain the previous revision and can be retried", async () => {
   let fail = true;
   const api = harness([], { failure: query => fail && query.operation === "update" ? { message: "private details" } : null });

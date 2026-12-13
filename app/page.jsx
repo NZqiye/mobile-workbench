@@ -13,6 +13,7 @@ import AccountPanel from "./components/account-panel";
 import TraktConnectionPanel from "./components/trakt-connection-panel";
 import MediaPoster from "./components/media-poster";
 import RecentWatch from "./components/recent-watch";
+import CinemaTicketHall from "./components/cinema-ticket-hall";
 import AppUpdatePanel from "./components/app-update-panel";
 import WatchEpisodeList from "./components/watch-episode-list";
 import WhaleCompanion from "./components/whale-companion";
@@ -311,7 +312,7 @@ const marketSymbolNames = {
   sh603629: "利通电子",
   sh688507: "索辰科技",
 };
-const syncedCollections = ["notes", "plans", "consultations", "dietRecords", "anniversaries", "habits", "fundPortfolio", "indexTrackerItems", "watchCheckins", "assetRecords", "subscriptionRecords", "travelRecords", "exerciseRecords", "weightRecords", "lifeGoals", "bookShelf"];
+const syncedCollections = ["notes", "plans", "consultations", "dietRecords", "anniversaries", "habits", "fundPortfolio", "indexTrackerItems", "watchCheckins", "cinemaTickets", "assetRecords", "subscriptionRecords", "travelRecords", "exerciseRecords", "weightRecords", "lifeGoals", "bookShelf"];
 const marketCacheVersion = 5;
 const fundCacheVersion = 2;
 const indexTrackerCacheVersion = 2;
@@ -859,7 +860,7 @@ function readStorage(name, fallback) {
   if (activeAccountId() === "test-workbench" && name === "indexTrackerItems") fallback = [];
   try {
     const stored = JSON.parse(localStorage.getItem(key(name)) || JSON.stringify(fallback));
-    if (["consultations", "watchCheckins"].includes(name) && stored?.storageEncoding === watchSyncEncoding && typeof stored.payload === "string") {
+    if (["consultations", "watchCheckins", "cinemaTickets"].includes(name) && stored?.storageEncoding === watchSyncEncoding && typeof stored.payload === "string") {
       return decodeSyncPayload(stored.payload);
     }
     return stored;
@@ -898,19 +899,19 @@ function PushSettings({ androidApp, session }) {
 function writeStorage(name, value) {
   const serialized = JSON.stringify(value);
   const storageKey = key(name);
-  const isWatchCollection = ["consultations", "watchCheckins"].includes(name);
+  const compressible = ["consultations", "watchCheckins", "cinemaTickets"].includes(name);
   const compressed = () => {
     if (new Blob([serialized]).size > watchSyncDecodedLimit) throw new Error("观影记录超过本机缓存容量");
     return JSON.stringify({ storageEncoding: watchSyncEncoding, payload: encodeSyncPayload(value) });
   };
-  if (isWatchCollection && serialized.length > 512 * 1024) {
+  if (compressible && serialized.length > 512 * 1024) {
     localStorage.setItem(storageKey, compressed());
     return;
   }
   try {
     localStorage.setItem(storageKey, serialized);
   } catch (error) {
-    if (!isWatchCollection) throw error;
+    if (!compressible) throw error;
     localStorage.setItem(storageKey, compressed());
   }
 }
@@ -1137,6 +1138,7 @@ function mergeCloudWithLocal(cloud) {
     consultations: syncConsultationStatusFromWatchCheckins(mergedConsultations, mergedWatchCheckins),
     deletedTmdbWatchlist,
     watchCheckins: mergedWatchCheckins,
+    cinemaTickets: mergeSyncedItems("cinemaTickets", readStorage("cinemaTickets", []), cloud.cinemaTickets, cloud),
     assetRecords: mergeSyncedItems("assetRecords", readAssetRecords(), cloudAssetRecords(cloud), cloud),
     assetOrder: mergeAssetOrder(readStorage("assetOrder", null), cloud.assetOrder),
     subscriptionRecords: mergeSyncedItems("subscriptionRecords", readStorage("subscriptionRecords", []), cloud.subscriptionRecords, cloud),
@@ -5036,6 +5038,14 @@ function MediaGallery({ item, posterOnly = false }) {
   );
 }
 
+async function fetchTmdbResults(keyword) {
+  const response = await fetch(`/api/tmdb/search?query=${encodeURIComponent(keyword)}`);
+  const text = await response.text();
+  const data = text ? JSON.parse(text) : {};
+  if (!response.ok) throw new Error(data.error || data.status_message || "搜索失败");
+  return Array.isArray(data.results) ? data.results : [];
+}
+
 function WatchSchedule({ items = [], compact = false, activeView = "today", tmdbResults = [], tmdbStatus, tmdbSections = [], tmdbRecommendationStatus, animeRecommendationInfo, onSearchTmdb, onImportTmdb, onLoadRecommendations, onSyncTmdbWatchlist, onRefreshTmdbTracked, onDeleteItem, onWatchCheckin, onSyncTmdbRating, onRemoveCheckin, onRefreshWatchCheckins, syncStatus = "", watchCheckins = [] }) {
   const today = new Date();
   const [expanded, setExpanded] = useState(false);
@@ -6555,6 +6565,8 @@ export default function Workbench() {
   const [noteEditStatus, setNoteEditStatus] = useState("");
   const [consultations, setConsultations] = useState([]);
   const [watchCheckins, setWatchCheckins] = useState([]);
+  const [cinemaTickets, setCinemaTickets] = useState([]);
+  const visibleCinemaTickets = useMemo(() => cinemaTickets.filter(ticket => !ticket.deleted), [cinemaTickets]);
   const [assetItems, setAssetItems] = useState([]);
   const [assetOrder, setAssetOrder] = useState({ ids: [], updatedAt: 0 });
   const [subscriptionRecords, setSubscriptionRecords] = useState([]);
@@ -6740,6 +6752,10 @@ export default function Workbench() {
       setWatchCheckins(nextWatchCheckins);
       writeCached("watchCheckins", nextWatchCheckins);
     }
+    if (Array.isArray(cloud.cinemaTickets)) {
+      setCinemaTickets(cloud.cinemaTickets);
+      writeCached("cinemaTickets", cloud.cinemaTickets);
+    }
     if (Array.isArray(cloud.assetRecords)) {
       setAssetItems(cloud.assetRecords);
       writeCached("assetRecords", cloud.assetRecords);
@@ -6910,6 +6926,7 @@ export default function Workbench() {
     setWeightRecords(readStorage("weightRecords", []));
     setWatchCheckins(savedWatchCheckins);
     tryWriteStorage("watchCheckins", savedWatchCheckins);
+    setCinemaTickets(readStorage("cinemaTickets", []));
     setAssetItems(readAssetRecords());
     setAssetOrder(normalizeAssetOrder(readStorage("assetOrder", null)));
     setSubscriptionRecords(readStorage("subscriptionRecords", []));
@@ -6935,6 +6952,7 @@ export default function Workbench() {
       try { localStorage.setItem(key("displayMode"), nextMode); } catch {}
       return nextMode;
     };
+    applyResponsiveMode();
     if (nextPage === "consultations") setConsultationView("today");
     window.addEventListener("resize", applyResponsiveMode);
     const nativeReady = () => { applyResponsiveMode(); setNativeConnection(value => value + 1); };
@@ -7201,12 +7219,9 @@ export default function Workbench() {
     if (!keyword) return;
     setTmdbStatus("正在搜索 TMDB...");
     try {
-      const response = await fetch(`/api/tmdb/search?query=${encodeURIComponent(keyword)}`);
-      const text = await response.text();
-      const data = text ? JSON.parse(text) : {};
-      if (!response.ok) throw new Error(data.error || data.status_message || "搜索失败");
-      setTmdbResults(Array.isArray(data.results) ? data.results : []);
-      setTmdbStatus(`找到 ${data.results?.length || 0} 条结果，点击卡片即可加入观影列表和 Trakt 待看`);
+      const results = await fetchTmdbResults(keyword);
+      setTmdbResults(results);
+      setTmdbStatus(`找到 ${results.length} 条结果，点击卡片即可加入观影列表和 Trakt 待看`);
     } catch (error) {
       setTmdbStatus(`TMDB 搜索暂时失败：${error.message || "请稍后重试"}`);
     }
@@ -7812,6 +7827,32 @@ export default function Workbench() {
     persist("bookShelf", next);
   }
 
+  function saveCinemaTicket(ticket) {
+    const previous = cinemaTickets.find(item => item.id === ticket.id);
+    const updatedAt = Math.max(Date.now(), itemUpdatedAt(previous) + 1);
+    const next = [{ ...ticket, updatedAt }, ...cinemaTickets.filter(item => item.id !== ticket.id)];
+    persist("cinemaTickets", next);
+    setCinemaTickets(next);
+  }
+
+  function deleteCinemaTicket(id) {
+    // Keep only the ID and timestamp so an older device cannot undo a deletion or a later restore.
+    saveCinemaTicket({ id, deleted: true });
+  }
+
+  function restoreCinemaTickets(tickets) {
+    const current = new Map(cinemaTickets.map(item => [item.id, item]));
+    const now = Date.now();
+    const restored = tickets.map(ticket => {
+      const previous = current.get(ticket.id);
+      if (previous && !previous.deleted) return ticket;
+      return { ...ticket, updatedAt: Math.max(now, itemUpdatedAt(previous) + 1) };
+    });
+    const next = mergeById(restored, cinemaTickets, true);
+    persist("cinemaTickets", next);
+    setCinemaTickets(next);
+  }
+
   function deleteBookFromShelf(id) {
     markDeleted("bookShelf", id);
     saveBookShelf(bookShelf.filter((book) => book.id !== id));
@@ -8214,6 +8255,14 @@ export default function Workbench() {
       "## 观影记录",
       ...consultations.map((item) => `### ${item.title}\n\n分类：${item.status || "想看的剧"}\n\n类型：${item.type || "剧集"}\n\n评分：${item.rating || "未评分"}\n\n平台：${item.platform || item.source || ""}\n\n评价：${item.review || item.conclusion || ""}\n\n后续：${item.note || item.nextAction || ""}\n`),
       "",
+      "## 票根纪念",
+      ...visibleCinemaTickets.map(item => [
+        `- ${item.date || "未记录日期"}${item.time ? ` ${item.time}` : ""} 《${item.titleZh || item.title || item.originalTitle || "未命名电影"}》`,
+        item.cinema, item.language, item.format,
+        item.hall && `影厅 ${item.hall}`, item.row && `排号 ${item.row}`, item.seat && `座号 ${item.seat}`,
+        item.price !== "" && item.price != null && `¥${item.price}`, item.rating && `评分 ${item.rating}/10`,
+      ].filter(Boolean).join(" · ")),
+      "",
       "## 饮食记录",
       ...dietRecords.map((item) => item.type === "water" ? `- ${item.date} ${item.time} 喝水 ${item.cups || Number(item.amount || 0) / cupSize} 杯（${item.amount} ml）` : `- ${item.date} ${item.time} ${item.meal} ${item.title} ${item.calories} kcal`),
       "",
@@ -8239,6 +8288,7 @@ export default function Workbench() {
       notes,
       consultations,
       watchCheckins,
+      cinemaTickets: visibleCinemaTickets,
       assetRecords: assetItems,
       assetOrder,
       subscriptionRecords,
@@ -8401,6 +8451,7 @@ export default function Workbench() {
         setWatchCheckins(payload.watchCheckins);
         persist("watchCheckins", payload.watchCheckins);
       }
+      if (Array.isArray(payload.cinemaTickets)) restoreCinemaTickets(payload.cinemaTickets);
       const nextAssetRecords = Array.isArray(payload.assetRecords) ? payload.assetRecords : (Array.isArray(payload.assets) ? payload.assets : null);
       if (nextAssetRecords) {
         setAssetItems(nextAssetRecords);
@@ -8646,7 +8697,7 @@ export default function Workbench() {
           </div>
         </nav>
 
-        <section className="work-area">
+        <section className={activePage === "consultations" && consultationView === "cinema" ? "work-area cinema-view" : "work-area"}>
           {activePage !== "today" && (
             <>
               {activePage !== "bookShelf" && <div className="day-line"><span>📅</span><strong>{dateKey}（今天）</strong></div>}
@@ -8664,6 +8715,7 @@ export default function Workbench() {
                   <div className="module-tabs consultation-tabs" aria-label="观影内容切换">
                     <button className={consultationView === "today" ? "active" : ""} type="button" onClick={() => setConsultationView("today")}>追剧日历</button>
                     <button className={consultationView === "recent" ? "active" : ""} type="button" onClick={() => setConsultationView("recent")}>最近追更</button>
+                    <button className={consultationView === "cinema" ? "active" : ""} type="button" onClick={() => setConsultationView("cinema")}>票根纪念</button>
                     <button className={consultationView === "tv" ? "active" : ""} type="button" onClick={() => setConsultationView("tv")}>电视剧</button>
                     <button className={consultationView === "movies" ? "active" : ""} type="button" onClick={() => setConsultationView("movies")}>电影</button>
                     <button className={consultationView === "variety" ? "active" : ""} type="button" onClick={() => setConsultationView("variety")}>综艺</button>
@@ -8817,7 +8869,16 @@ export default function Workbench() {
           )}
 
           {activePage === "consultations" && (
-            <>
+            consultationView === "cinema" ? (
+              <CinemaTicketHall
+                tickets={visibleCinemaTickets}
+                movieItems={visibleConsultations}
+                today={todayKey()}
+                onSearchTmdb={fetchTmdbResults}
+                onSave={saveCinemaTicket}
+                onDelete={deleteCinemaTicket}
+              />
+            ) : (
               <WatchSchedule
                 items={visibleConsultations}
                 compact={displayMode === "mobile"}
@@ -8840,7 +8901,7 @@ export default function Workbench() {
                 onRefreshWatchCheckins={refreshWatchCheckinsFromCloud}
                 syncStatus={syncStatus}
               />
-            </>
+            )
           )}
 
           {activePage === "assets" && (
