@@ -10,7 +10,7 @@ function load(route = false, env = {}) {
   const context = vm.createContext({ ...crypto, Buffer, Response, URL, AbortSignal, sharp, process: { env: {
     NODE_ENV: 'production', WORKBENCH_SESSION_SECRET: 's'.repeat(32), CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32), CLOUDFLARE_API_TOKEN: 'test-token', ...env,
   } } });
-  const files = ['lib/access-auth.js','lib/voice-access.js','lib/voice-server.js','lib/food-photo-server.js'];
+  const files = ['lib/access-auth.js','lib/voice-access.js','lib/voice-server.js','lib/photo.js','lib/photo-server.js','lib/food-photo-server.js'];
   if (route) files.push('app/api/food/recognize/route.js');
   for (const file of files) vm.runInContext(fs.readFileSync(path.join(__dirname,'..',file),'utf8').replace(/^import .*;\r?\n/gm,'').replace(/export /g,''),context);
   return context;

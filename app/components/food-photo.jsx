@@ -1,24 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { foodPhoto, preparePhoto } from "../../lib/photo";
 import styles from "./food-photo.module.css";
-
-async function preparePhoto(file) {
-  if (!file.type.startsWith("image/") || file.size > 25 * 1024 * 1024) throw new Error("请选择25MB以内的食物照片");
-  const source = URL.createObjectURL(file);
-  try {
-    const image = await new Promise((resolve, reject) => {
-      const img = new Image(); img.onload = () => resolve(img); img.onerror = () => reject(new Error("照片无法读取，请换一张 JPG 或 PNG 照片")); img.src = source;
-    });
-    const scale = Math.min(1, 1024 / Math.max(image.naturalWidth, image.naturalHeight));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale)); canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-    const context = canvas.getContext("2d"); context.fillStyle = "#fff"; context.fillRect(0, 0, canvas.width, canvas.height); context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.82));
-    if (!blob || blob.size > 2 * 1024 * 1024) throw new Error("照片处理失败，请换一张照片");
-    return { blob, url: URL.createObjectURL(blob) };
-  } finally { URL.revokeObjectURL(source); }
-}
 
 export default function FoodPhoto({ onUseEstimate }) {
   const [photo, setPhoto] = useState(null);
@@ -36,7 +20,7 @@ export default function FoodPhoto({ onUseEstimate }) {
     controller.current?.abort(); const ticket = ++generation.current;
     setResult(null); setMessage(""); setError(false); setPhoto(null); setBusy("preparing");
     try {
-      const prepared = await preparePhoto(file);
+      const prepared = await preparePhoto(file, foodPhoto);
       if (ticket !== generation.current) { URL.revokeObjectURL(prepared.url); return; }
       setPhoto(prepared);
     } catch (failure) { if (ticket === generation.current) { setMessage(failure.message); setError(true); } }
