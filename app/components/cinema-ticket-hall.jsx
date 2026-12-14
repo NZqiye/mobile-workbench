@@ -365,11 +365,11 @@ export default function CinemaTicketHall({ tickets, movieItems, today, onSearchT
               <h3 id={`ticket-year-${year}`} className={styles.yearHeading}><span>{year}</span><span>{group.count} 场放映</span></h3>
               <div className={styles.gallery}>
                 {group.items.map(ticket => (
-                  <button className={styles.posterCard} key={ticket.id} type="button" onClick={() => setSelectedTicketId(ticket.id)} aria-label={`查看《${ticketTitle(ticket)}》票根，${displayDate(ticket.date)} ${ticket.time || ""} ${ticket.cinema || ""}`}>
+                  <button className={styles.posterCard} key={ticket.id} type="button" onClick={() => setSelectedTicketId(ticket.id)} aria-label={`查看《${ticketTitle(ticket)}》票根，${displayDate(ticket.date)} ${ticket.time || ""} ${ticket.cinema || ""} ${ticket.format || ""}`}>
                     <MediaPoster item={ticket} className={styles.posterThumb} />
-                    {ticket.format && <span className={styles.formatBadge}>{ticket.format}</span>}
                     <span className={styles.posterCaption}>
                       <strong>{ticketTitle(ticket) || "未命名电影"}</strong>
+                      {ticket.format && <span className={styles.formatBadge}>{ticket.format}</span>}
                       <time dateTime={ticket.date}>{displayDate(ticket.date)}{ticket.time ? ` · ${ticket.time.slice(0, 5)}` : ""}</time>
                       {ticket.cinema && <small>{ticket.cinema}</small>}
                     </span>
