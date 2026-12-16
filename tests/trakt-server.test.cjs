@@ -834,6 +834,94 @@ test("a source change after a batch returns its pages as a safe partial snapshot
   assert.equal((await h.read()).document.lastSyncedAt, "");
 });
 
+test("resumable batches replay the saved pages when the source changes after a lost response", async () => {
+  for (const partial of [false, true]) {
+    let activity = "2026-12-05T00:00:00Z";
+    let pageCount = 6;
+    const h = harness({ fetch: async url => {
+      if (url.includes("last_activities")) return result({ movies: { watched_at: activity } });
+      const page = Number(new URL(url).searchParams.get("page"));
+      return result([{ id: page, version: pageCount }], 200, {
+        "X-Pagination-Page": String(page), "X-Pagination-Page-Count": String(pageCount),
+        "X-Pagination-Item-Count": String(pageCount),
+      });
+    } });
+    await h.connected();
+    const start = await (await h.context.traktSync(h.request("sync", { step: "start", resumable: true }))).json();
+    const send = body => h.context.traktSync(h.request("sync", { syncId: start.syncId, ...body }));
+    assert.equal((await send({ step: "batch", page: 1, count: 3 })).status, 400);
+    const first = await (await send({ step: "batch", resource: "history", page: 1, count: 3 })).json();
+    if (partial) activity = "2026-12-06T00:00:00Z";
+    const request = { step: "batch", resource: "history", page: 4, count: 3 };
+    const saved = await (await send(request)).json();
+    assert.equal(saved.partial === true, partial);
+    pageCount = 4;
+    const reads = h.calls.length;
+    assert.deepEqual(await (await send(request)).json(), saved);
+    assert.equal(h.calls.length, reads, "a replay must not read a different source page");
+    if (!partial) {
+      assert.equal((await h.read()).document.lastSyncedAt, "");
+      continue;
+    }
+    const convert = pages => send({ step: "convert", resource: "history",
+      pages: pages.map(({ page, records }) => ({ page, records })) });
+    const firstConversion = await convert(first.pages);
+    assert.equal(firstConversion.status, 200);
+    assert.equal((await firstConversion.json()).conversionComplete, false);
+    const revision = (await h.read()).meta;
+    assert.deepEqual(await (await send(request)).json(), saved);
+    assert.equal((await h.read()).meta, revision, "replay preserves conversion progress");
+    if (partial) {
+      assert.equal((await (await convert(saved.pages)).json()).conversionComplete, true);
+      assert.equal((await (await convert(saved.pages)).json()).conversionComplete, true);
+      assert.equal((await send({ step: "complete" })).status, 409);
+    }
+    assert.equal((await h.read()).document.lastSyncedAt, "");
+  }
+});
+
+test("a lost final response can be recovered only by the same sync without moving its watermark twice", async () => {
+  let activity = "2026-12-05T00:00:00Z";
+  const h = harness({ fetch: async url => url.includes("last_activities") ? result({ movies: { watched_at: activity } })
+    : result([], 200, { "X-Pagination-Page-Count": "0", "X-Pagination-Item-Count": "0" }) });
+  await h.connected();
+  const start = async () => (await h.context.traktSync(h.request("sync", { step: "start", force: true, resumable: true }))).json();
+  const send = (body, options) => h.context.traktSync(h.request("sync", body, options));
+  const first = await start();
+  activity = "2026-12-06T00:00:00Z";
+  const batch = { step: "batch", syncId: first.syncId, resource: "history", page: 1, count: 3 };
+  const partial = await (await send(batch)).json();
+  assert.equal(partial.partial, true);
+  assert.equal((await (await send(batch)).json()).partial, true);
+  const conversion = { step: "convert", syncId: first.syncId, resource: "history", pages: [{ page: 1, records: [] }] };
+  assert.equal((await (await send(conversion)).json()).conversionComplete, true);
+  assert.equal((await (await send(conversion)).json()).conversionComplete, true);
+  assert.equal((await send({ step: "complete", syncId: first.syncId })).status, 409);
+  assert.equal((await h.read()).document.lastSyncedAt, "");
+
+  const second = await start();
+  await readAllResources(h, second.syncId);
+  activity = "2026-12-07T00:00:00Z";
+  const check = { step: "verify", syncId: second.syncId };
+  const verified = await (await send(check)).json();
+  assert.equal(verified.sourceSnapshot.stable, false);
+  assert.deepEqual((await (await send(check)).json()).sourceSnapshot, verified.sourceSnapshot);
+  assert.equal((await h.read()).document.lastSyncedAt, "");
+
+  const { syncId } = await start();
+  await readAllResources(h, syncId);
+  assert.equal((await send({ step: "verify", syncId })).status, 200);
+  const finish = { step: "complete", syncId };
+  const saved = await (await send(finish)).json();
+  assert.equal(saved.completed, true);
+  const revision = (await h.read()).meta;
+  assert.deepEqual(await (await send(finish)).json(), saved);
+  assert.equal((await h.read()).meta, revision);
+  assert.equal((await send(finish, { session: h.context.createSession() })).status, 409);
+  await start();
+  assert.equal((await send(finish)).status, 409);
+});
+
 test("signed sync sessions reject tampering, another signed browser, cancelled or replaced connections", async () => {
   const h = harness({ fetch: async () => result({ movies: { watched_at: "2026-12-05T00:00:00Z" } }) });
   await h.connected();

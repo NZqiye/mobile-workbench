@@ -31,7 +31,7 @@ function textContent(node) {
 
 async function harness({ statuses = [connected], owner = "personal-workbench", syncResult = { unchanged: true }, syncError, partialSaved = false,
   remapResult = { payload: { consultations: [], watchCheckins: [] }, summary: { mapped: 0, unmapped: 0 } },
-  consultations = [], watchCheckins = [], applyResult = {}, onApply } = {}) {
+  consultations = [], watchCheckins = [], applyResult = {}, onApply, syncRequest, runSync } = {}) {
   let cursor = 0, mounted = false, now = Date.parse("2026-12-06T00:00:00Z"), statusIndex = 0;
   const slots = [], effects = [], requests = [], syncs = [], listeners = new Map();
   const document = { visibilityState: "visible", addEventListener: (name, callback) => listeners.set(name, callback), removeEventListener: name => listeners.delete(name) };
@@ -61,6 +61,7 @@ async function harness({ statuses = [connected], owner = "personal-workbench", s
     clearTimeout() {},
     async fetch(url, options) {
       requests.push({ url, options });
+      if (url === "/api/trakt/sync" && syncRequest) return syncRequest(JSON.parse(options.body));
       const data = url.startsWith("/api/trakt/status")
         ? statuses[Math.min(statusIndex++, statuses.length - 1)]
         : url === "/api/trakt/remap" ? remapResult : {};
@@ -69,6 +70,7 @@ async function harness({ statuses = [connected], owner = "personal-workbench", s
     },
     async runTraktSync(options) {
       syncs.push(options);
+      if (runSync) return runSync(options);
       await options.request({ step: "start", force: options.force });
       if (partialSaved) options.onPartialSaved?.();
       if (syncError) throw syncError;
@@ -106,6 +108,79 @@ test("opening and reopening a connected Trakt panel checks status without synchr
     assert.equal(h.requests.length, 2);
     h.unmount();
   }
+});
+
+test("a dropped history batch and truncated conversion resume the same sync", async () => {
+  const calls = [];
+  const initial = { ...connected, lastSyncedAt: "", needsInitialSync: true };
+  const h = await harness({ statuses: [new TypeError("Failed to fetch"), initial, connected],
+    syncRequest(body) {
+      calls.push(body);
+      if (calls.length === 1) throw new TypeError("Failed to fetch");
+      if (calls.length === 3) return new Response('{"pages":');
+      return Response.json({ received: body.step });
+    },
+    async runSync({ request, onProgress, onPartialSaved }) {
+      onPartialSaved();
+      onProgress("正在读取观看历史 · 第 28 页 / 77");
+      const batch = { step: "batch", syncId: "current", resource: "history", page: 28, count: 3 };
+      assert.equal((await request(batch)).received, "batch");
+      onProgress("正在整理观看历史 · 第 28–30 页");
+      const convert = { step: "convert", syncId: "current", resource: "history", pages: [{ page: 28, records: [] }] };
+      assert.equal((await request(convert)).received, "convert");
+      return { imported: true };
+    },
+  });
+  await h.button("首次完整同步").props.onClick();
+  assert.deepEqual(calls.map(body => body.step), ["batch", "batch", "convert", "convert"]);
+  assert.deepEqual(calls[0], calls[1]);
+  assert.deepEqual(calls[2], calls[3]);
+  assert.equal(h.render().error, "");
+  assert.equal(h.button("增量更新").props.disabled, false);
+  h.unmount();
+});
+
+test("a longer outage pauses in place until the user resumes or stops the current batch", async () => {
+  for (const action of ["继续同步", "停止本次同步", "unmount"]) {
+    let calls = 0;
+    const h = await harness({
+      syncRequest(body) {
+        assert.equal(body.page, 28);
+        if (++calls <= 5) throw new TypeError("Failed to fetch");
+        return Response.json({ received: true });
+      },
+      async runSync({ request, onProgress }) {
+        onProgress("正在读取观看历史 · 第 28 页 / 77");
+        await request({ step: "batch", page: 28, count: 3, resource: "history", syncId: "current" });
+        return { imported: true };
+      },
+    });
+    const pending = h.button("完整同步").props.onClick();
+    await flush();
+    assert.equal(calls, 5);
+    assert.match(h.render().feedback, /28 页 .*77.*已暂停/);
+    if (action === "unmount") h.unmount();
+    else h.button(action).props.onClick();
+    await pending;
+    assert.equal(calls, action === "继续同步" ? 6 : 5);
+    if (action === "继续同步") assert.match(h.render().feedback, /已保存/);
+    if (action === "停止本次同步") assert.match(h.render().error, /已停止/);
+    h.unmount();
+  }
+});
+
+test("temporary responses retry but a permission denial stops the request", async () => {
+  let calls = 0;
+  const h = await harness({ syncRequest() {
+    calls++;
+    if (calls === 1) return Response.json({ retryable: true, retryAfter: 2, code: "rate_limit" }, { status: 429 });
+    if (calls === 2) return new Response("gateway timeout", { status: 504 });
+    return Response.json({ code: "permission_denied", error: "Trakt 拒绝了访问" }, { status: 403 });
+  } });
+  await h.button("完整同步").props.onClick();
+  assert.equal(calls, 3);
+  assert.equal(h.render().error, "Trakt 拒绝了访问");
+  h.unmount();
 });
 
 test("returning from the background only refreshes status and retains the five-minute check limit", async () => {

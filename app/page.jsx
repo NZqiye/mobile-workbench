@@ -1260,10 +1260,12 @@ async function loadCloudItems(session, options = {}) {
   if (!session) return {};
   const response = await fetch("/api/sync", {
     headers: { Accept: "application/json", "X-Workbench-Account": session.user.id },
-    cache: options.fresh ? "no-store" : "default",
+    cache: options.fresh ? "no-store" : "default", signal: options.signal,
   });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.error || "云同步读取失败");
+  const payload = await response.json().catch(error => { if (response.ok) throw error; return {}; });
+  if (!response.ok) throw Object.assign(new Error(payload.error || "云同步读取失败"), {
+    retryable: [408, 429, 500, 502, 503, 504].includes(response.status), retryAfter: Number(response.headers?.get("Retry-After")) || 0,
+  });
   if (payload.userId && payload.userId !== session.user.id) throw new Error("账号已切换，请刷新页面");
   const items = payload.compressedItems
     ? decodeSyncPayload(payload.compressedItems, watchSyncDecodedLimit * 2).items || {}
@@ -1290,12 +1292,13 @@ function mergedWatchState(cloud, fallback = {}) {
   return { ...deletions, watchCheckins, consultations: reconcileWatchProgress(consultations, watchCheckins) };
 }
 
-async function saveWatchCloudState(session, prepare = cloud => ({ items: mergedWatchState(cloud) })) {
+async function saveWatchCloudState(session, prepare = cloud => ({ items: mergedWatchState(cloud) }), signal) {
   if (!session) return;
   const task = cloudWriteQueue.then(async () => {
     for (let attempt = 0; attempt < 3; attempt++) {
+      signal?.throwIfAborted();
       if (activeAccountId() !== session.user.id) throw new Error("账号已切换，本次保存已停止");
-      const cloud = await loadCloudItems(session, { fresh: true });
+      const cloud = await loadCloudItems(session, { fresh: true, signal });
       if (activeAccountId() !== session.user.id) throw new Error("账号已切换，本次保存已停止");
       const prepared = prepare(cloud);
       const changed = Object.entries(prepared.items).some(([name, value]) => JSON.stringify(cloud[name]) !== JSON.stringify(value));
@@ -1308,12 +1311,14 @@ async function saveWatchCloudState(session, prepare = cloud => ({ items: mergedW
       const response = await fetch("/api/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Workbench-Account": session.user.id },
-        body,
+        body, signal,
       });
-      const payload = await response.json().catch(() => ({}));
+      const payload = await response.json().catch(error => { if (response.ok) throw error; return {}; });
       if (activeAccountId() !== session.user.id) throw new Error("账号已切换，本次保存已停止");
       if (response.status === 409 && payload.code === "SYNC_CONFLICT") continue;
-      if (!response.ok) throw new Error(payload.error || "观影记录云端未完成，请重试");
+      if (!response.ok) throw Object.assign(new Error(payload.error || "观影记录云端未完成，请重试"), {
+        retryable: [408, 429, 500, 502, 503, 504].includes(response.status), retryAfter: Number(response.headers?.get("Retry-After")) || 0,
+      });
       return { ...prepared, revision: payload.revision };
     }
     throw new Error("其他设备正在更新观影记录，请稍后重试；本机修改已保留");
@@ -8343,7 +8348,7 @@ export default function Workbench() {
       const result = mergeWatchImport(before, payload, Date.now(), options);
       const items = { ...before, consultations: result.consultations, watchCheckins: result.watchCheckins };
       return { items, summary: result.summary };
-    });
+    }, signal);
     assertAccount();
     const merged = { ...saved.items, summary: saved.summary };
     const contains = (stored, expected) => expected && typeof expected === "object"
@@ -8382,7 +8387,7 @@ export default function Workbench() {
     let verifiedSaved = false;
     for (let attempt = 0; attempt < 3; attempt++) {
       assertAccount();
-      verified = await loadCloudItems(cloudSession, { fresh: true });
+      verified = await loadCloudItems(cloudSession, { fresh: true, signal });
       assertAccount();
       if (cloudSaveVerified(verified)) {
         verifiedSaved = true;
