@@ -1016,7 +1016,7 @@ test("a single history cutoff avoids cached 77-to-78-page drift and anchors the 
   });
   assert.equal(completed.partial, undefined);
   const reads = h.calls.filter(call => call.url.includes("/sync/history")).map(call => new URL(call.url));
-  assert.equal(reads.length, 78);
+  assert.equal(reads.length, 156);
   const cutoff = reads[0].searchParams.get("end_at");
   assert.ok(Number.isFinite(Date.parse(cutoff)));
   assert.ok(reads.every(url => url.searchParams.get("end_at") === cutoff));
@@ -1025,6 +1025,51 @@ test("a single history cutoff avoids cached 77-to-78-page drift and anchors the 
   const next = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
   assert.equal(next.mode, "incremental");
   assert.equal(next.historyStartAt, new Date(Date.parse(cutoff) - 10 * 60 * 1000).toISOString());
+});
+
+test("bounded history completes during new activity while edits inside the window and rating changes stay incomplete", async t => {
+  for (const scenario of ["newer activity", "history edited", "rating edited"]) await t.test(scenario, async () => {
+    let activities = 0;
+    const pageReads = new Map();
+    const h = harness({ fetch: async url => {
+      if (url.includes("last_activities")) {
+        activities++;
+        return result({ movies: { watched_at: `2026-12-20T00:${String(activities).padStart(2, "0")}:00Z`,
+          rated_at: scenario === "rating edited" ? `2026-12-20T00:${String(activities).padStart(2, "0")}:00Z` : "" } });
+      }
+      if (!url.includes("/sync/history")) return result([], 200, { "X-Pagination-Page-Count": "0", "X-Pagination-Item-Count": "0" });
+      const page = Number(new URL(url).searchParams.get("page"));
+      pageReads.set(page, (pageReads.get(page) || 0) + 1);
+      const records = Array.from({ length: page === 5 ? 1 : 100 }, (_, index) => ({ id: (page - 1) * 100 + index + 1 }));
+      if (scenario === "history edited" && page === 2 && pageReads.get(page) % 2 === 0) records[0].id = 90000;
+      return result(records, 200, { "X-Pagination-Page": String(page), "X-Pagination-Page-Count": "5", "X-Pagination-Item-Count": "401" });
+    } });
+    vm.runInContext(source("lib/watch-import.js"), h.context);
+    vm.runInContext(source("lib/trakt-client.js"), h.context);
+    await h.connected();
+    const snapshots = [];
+    let checks = 0;
+    const completed = await h.context.runTraktSync({
+      request: async body => {
+        const response = await h.context.traktSync(h.request("sync", { ...body, ...(body.step === "start" ? { resumable: true } : {}) }));
+        const data = await response.json();
+        assert.equal(response.status, 200, JSON.stringify(data));
+        if (data.checking) checks++;
+        return data;
+      },
+      applyImport: async payload => { snapshots.push(payload.sourceSnapshot); return { saved: true }; },
+    });
+    if (scenario === "newer activity") {
+      assert.equal(completed.partial, undefined);
+      assert.equal(snapshots[0].complete, true);
+      assert.equal(checks, 1);
+      assert.ok((await h.read()).document.lastSyncedAt);
+    } else {
+      assert.equal(completed.partial, true);
+      assert.ok(snapshots.every(snapshot => snapshot.complete === false));
+      assert.equal((await h.read()).document.lastSyncedAt, "");
+    }
+  });
 });
 
 test("a stable 77-page history reconciles its final total through the complete client and server flow", async () => {
@@ -1061,7 +1106,8 @@ test("a stable 77-page history reconciles its final total through the complete c
   assert.equal(saved, true);
   const historyPages = h.calls.filter(call => call.url.includes("/sync/history"))
     .map(call => Number(new URL(call.url).searchParams.get("page")));
-  assert.deepEqual(historyPages, [...Array.from({ length: 77 }, (_, index) => index + 1), 1, 76, 77]);
+  assert.deepEqual(historyPages, [...Array.from({ length: 77 }, (_, index) => index + 1), 1, 76, 77,
+    ...Array.from({ length: 77 }, (_, index) => index + 1)]);
   assert.ok((await h.read()).document.lastSyncedAt);
 });
 
