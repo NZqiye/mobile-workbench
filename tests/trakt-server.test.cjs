@@ -167,6 +167,22 @@ test("status preserves legacy display time without counting it as a current-acco
   assert.equal(body.needsInitialSync, true);
 });
 
+test("owner diagnostics expose pagination counts without credentials or raw viewing records", async () => {
+  const h = harness();
+  await h.connected({ activeSync: { startedAt: 123, partialReason: "pagination_changed", sessionDigest: "private-session",
+    resources: { history: { pageCount: 77, itemCount: 7693, pages: { 1: { recordCount: 100, digest: "private-digest" } } } },
+    lastBatch: { resource: "history", page: 76, result: { pages: [{ page: 76, pageCount: 77, itemCount: 7693,
+      recordCount: 100, records: [{ id: "private-history" }] }] } },
+  } });
+  assert.equal((await (await h.context.traktStatus(h.request("status"))).json()).diagnostics, undefined);
+  const body = await (await h.context.traktStatus(h.request("status?diagnostics=1"))).json();
+  assert.equal(body.diagnostics.reason, "pagination_changed");
+  assert.equal(body.diagnostics.resources.history.recordsRead, 100);
+  assert.equal(body.diagnostics.lastBatch.pages[0].page, 76);
+  assert.doesNotMatch(JSON.stringify(body), /private-|accessToken|refreshToken|records"/);
+  assert.equal((await h.context.traktStatus(h.request("status?diagnostics=1", undefined, { unsigned: true }))).status, 401);
+});
+
 test("initial sync status requires a valid watermark for the current immutable account", async () => {
   const valid = { lastSyncedAt: "2026-10-01T07:00:00.000Z" };
   for (const [accountId, syncWatermarks, expected] of [
@@ -968,6 +984,47 @@ test("metadata caches are scoped to one sync generation and cannot hide newer ep
   const nextPages = await readAllResources(h, next.syncId, {}, undefined, false);
   await convertPages(h, next.syncId, "history", nextPages.history.map(({ page, records }) => ({ page, records })));
   assert.deepEqual(cached, [false, true, false]);
+});
+
+test("a single history cutoff avoids cached 77-to-78-page drift and anchors the next incremental read", async () => {
+  let changed = false;
+  const h = harness({ fetch: async url => {
+    if (url.includes("last_activities")) return result({ movies: { watched_at: changed ? "2026-12-21T00:00:00Z" : "2026-12-20T00:00:00Z" } });
+    if (!url.includes("/sync/history")) return result([], 200, { "X-Pagination-Page-Count": "0", "X-Pagination-Item-Count": "0" });
+    const query = new URL(url).searchParams;
+    const page = Number(query.get("page"));
+    const bounded = Boolean(query.get("end_at"));
+    return result(Array.from({ length: page === 78 ? 1 : 100 }, (_, index) => ({ id: (page - 1) * 100 + index + 1 })), 200,
+      { "X-Pagination-Page": String(page), "X-Pagination-Page-Count": String(bounded || page >= 77 ? 78 : 77),
+        "X-Pagination-Item-Count": String(bounded || page >= 77 ? 7701 : 7694) });
+  } });
+  vm.runInContext(source("lib/watch-import.js"), h.context);
+  vm.runInContext(source("lib/trakt-client.js"), h.context);
+  await h.connected();
+  const completed = await h.context.runTraktSync({
+    request: async body => {
+      const response = await h.context.traktSync(h.request("sync", { ...body, ...(body.step === "start" ? { resumable: true } : {}) }));
+      const data = await response.json();
+      assert.equal(response.status, 200, JSON.stringify(data));
+      return data;
+    },
+    applyImport: async payload => {
+      assert.equal(payload.sourceSnapshot.complete, true);
+      assert.equal(payload.sourceSnapshot.resources.history.itemCount, 7701);
+      return { stored: true };
+    },
+  });
+  assert.equal(completed.partial, undefined);
+  const reads = h.calls.filter(call => call.url.includes("/sync/history")).map(call => new URL(call.url));
+  assert.equal(reads.length, 78);
+  const cutoff = reads[0].searchParams.get("end_at");
+  assert.ok(Number.isFinite(Date.parse(cutoff)));
+  assert.ok(reads.every(url => url.searchParams.get("end_at") === cutoff));
+  assert.equal((await h.read()).document.syncWatermarks["trakt:account-1"].historyEndAt, cutoff);
+  changed = true;
+  const next = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
+  assert.equal(next.mode, "incremental");
+  assert.equal(next.historyStartAt, new Date(Date.parse(cutoff) - 10 * 60 * 1000).toISOString());
 });
 
 test("a stable 77-page history reconciles its final total through the complete client and server flow", async () => {
