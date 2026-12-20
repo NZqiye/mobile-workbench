@@ -297,6 +297,23 @@ test("changing pagination totals aborts before apply, verification and completio
   assert.equal(calls.some(call => ["verify", "complete"].includes(call.step)), false);
 });
 
+test("a changed final total needs server reconciliation and an exact accumulated count", async () => {
+  for (const scenario of ["unverified", "wrong count", "wrong page"]) {
+    const calls = [];
+    await assert.rejects(harness().runTraktSync({ request: async body => {
+      calls.push(body);
+      if (body.step === "start") return startReply;
+      return batchAt([
+        pageAt(1, { pageCount: 3, itemCount: 250, recordCount: 100 }),
+        pageAt(2, { pageCount: 3, itemCount: 250, recordCount: 100 }),
+        pageAt(3, { pageCount: scenario === "wrong page" ? 4 : 3, itemCount: scenario === "wrong count" ? 260 : 259,
+          recordCount: 59, paginationReconciled: scenario !== "unverified" }),
+      ]);
+    }, applyImport: () => assert.fail("unverified source must not apply") }), /分页读取期间发生变化/);
+    assert.equal(calls.some(call => ["verify", "complete"].includes(call.step)), false);
+  }
+});
+
 test("a pagination change saves its pages and retries the full sync from a fresh snapshot", async () => {
   const calls = [];
   const appliedSnapshots = [];

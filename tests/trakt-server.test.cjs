@@ -51,7 +51,7 @@ function harness(overrides = {}) {
     then(resolve, reject) { return this.execute().then(resolve, reject); }
   }
   const context = vm.createContext({
-    ...crypto, Buffer, Request, Response, URL, AbortSignal, AbortController, setTimeout, clearTimeout,
+    ...crypto, Blob, Buffer, Request, Response, URL, AbortSignal, AbortController, setTimeout, clearTimeout,
     console: { warn: (...args) => warnings.push(args) },
     process: { env: { WORKBENCH_SESSION_SECRET: "s".repeat(32), TRAKT_CLIENT_ID: "public-client-id", TRAKT_REDIRECT_URI: "https://workbench.test/api/trakt/callback",
       NEXT_PUBLIC_SUPABASE_URL: "https://database.invalid", SUPABASE_SERVICE_ROLE_KEY: "service-role", ...overrides.env } },
@@ -968,6 +968,119 @@ test("metadata caches are scoped to one sync generation and cannot hide newer ep
   const nextPages = await readAllResources(h, next.syncId, {}, undefined, false);
   await convertPages(h, next.syncId, "history", nextPages.history.map(({ page, records }) => ({ page, records })));
   assert.deepEqual(cached, [false, true, false]);
+});
+
+test("a stable 77-page history reconciles its final total through the complete client and server flow", async () => {
+  const h = harness({ fetch: async url => {
+    if (url.includes("last_activities")) return result({ movies: { watched_at: "2026-12-05T00:00:00Z" } });
+    if (!url.includes("/sync/history")) return result([], 200, { "X-Pagination-Page-Count": "0", "X-Pagination-Item-Count": "0" });
+    const page = Number(new URL(url).searchParams.get("page"));
+    return result(Array.from({ length: page === 77 ? 59 : 100 }, (_, index) => ({ id: (page - 1) * 100 + index + 1 })), 200,
+      { "X-Pagination-Page": String(page), "X-Pagination-Page-Count": "77", "X-Pagination-Item-Count": page === 77 ? "7659" : "7650" });
+  } });
+  vm.runInContext(source("lib/watch-import.js"), h.context);
+  vm.runInContext(source("lib/trakt-client.js"), h.context);
+  await h.connected();
+  let saved = false;
+  const completed = await h.context.runTraktSync({
+    request: async body => {
+      const response = await h.context.traktSync(h.request("sync", { ...body, ...(body.step === "start" ? { resumable: true } : {}) }));
+      const data = await response.json();
+      assert.equal(response.status, 200, JSON.stringify(data));
+      if (body.step === "complete") assert.equal(saved, true);
+      return data;
+    },
+    applyImport: async payload => {
+      assert.equal(payload.sourceSnapshot.complete, true);
+      assert.equal(payload.sourceSnapshot.stable, true);
+      assert.equal(payload.sourceSnapshot.resources.history.itemCount, 7659);
+      assert.equal(payload.sourceSnapshot.resources.history.pagesRead.length, 77);
+      saved = true;
+      return { stored: true };
+    },
+  });
+  assert.equal(completed.imported, true);
+  assert.equal(completed.partial, undefined);
+  assert.equal(saved, true);
+  const historyPages = h.calls.filter(call => call.url.includes("/sync/history"))
+    .map(call => Number(new URL(call.url).searchParams.get("page")));
+  assert.deepEqual(historyPages, [...Array.from({ length: 77 }, (_, index) => index + 1), 1, 76, 77]);
+  assert.ok((await h.read()).document.lastSyncedAt);
+});
+
+test("final count reconciliation works within a batch, across batches, and for single pages", async t => {
+  for (const mode of ["one batch", "separate batches", "single pages"]) await t.test(mode, async () => {
+    const h = harness({ fetch: async url => {
+      if (url.includes("last_activities")) return result({ movies: { watched_at: "2026-12-05T00:00:00Z" } });
+      const page = Number(new URL(url).searchParams.get("page"));
+      return result(Array.from({ length: page === 3 ? 59 : 100 }, (_, index) => ({ id: (page - 1) * 100 + index + 1 })), 200,
+        { "X-Pagination-Page": String(page), "X-Pagination-Page-Count": "3", "X-Pagination-Item-Count": page === 3 ? "259" : "250" });
+    } });
+    await h.connected();
+    const { syncId } = await (await h.context.traktSync(h.request("sync", { step: "start", resumable: true }))).json();
+    const batches = mode === "one batch" ? [{ page: 1, count: 3 }]
+      : mode === "separate batches" ? [{ page: 1, count: 2 }, { page: 3, count: 1 }]
+        : [{ page: 1 }, { page: 2 }, { page: 3 }];
+    let lastBody;
+    let lastRequest;
+    for (const batch of batches) {
+      lastRequest = { step: mode === "single pages" ? "page" : "batch", syncId, resource: "history", ...batch };
+      const response = await h.context.traktSync(h.request("sync", lastRequest));
+      assert.equal(response.status, 200);
+      lastBody = await response.json();
+      assert.equal(lastBody.partial, undefined);
+    }
+    assert.equal((lastBody.pages?.at(-1) || lastBody).paginationReconciled, true);
+    const active = (await h.read()).document.activeSync;
+    assert.equal(active.resources.history.itemCount, 259);
+    assert.equal(Object.keys(active.resources.history.pages).length, 3);
+    if (mode !== "single pages") {
+      const reads = h.calls.length;
+      assert.deepEqual(await (await h.context.traktSync(h.request("sync", lastRequest))).json(), lastBody);
+      assert.equal(h.calls.length, reads);
+    }
+    assert.equal((await h.read()).document.lastSyncedAt, "");
+  });
+});
+
+test("final count reconciliation refuses unstable boundaries, missing records, and changing activity", async t => {
+  for (const scenario of ["first page changed", "previous page changed", "last page changed", "last total changed",
+    "page count changed", "short earlier page", "missing page", "wrong final count", "activity changed"]) await t.test(scenario, async () => {
+    const reads = new Map();
+    let activityReads = 0;
+    const h = harness({ fetch: async url => {
+      if (url.includes("last_activities")) {
+        activityReads++;
+        return result({ movies: { watched_at: scenario === "activity changed" && activityReads > 1 ? "2026-12-06T00:00:00Z" : "2026-12-05T00:00:00Z" } });
+      }
+      const page = Number(new URL(url).searchParams.get("page"));
+      reads.set(page, (reads.get(page) || 0) + 1);
+      const repeated = reads.get(page) > 1;
+      const changedPage = scenario === "first page changed" ? 1 : scenario === "previous page changed" ? 2
+        : scenario === "last page changed" ? 3 : 0;
+      const length = page === 3 ? (scenario === "wrong final count" ? 58 : 59)
+        : scenario === "short earlier page" && page === 1 ? 99 : 100;
+      const records = Array.from({ length }, (_, index) => ({ id: (page - 1) * 100 + index + 1 }));
+      if (repeated && page === changedPage) records[0].id = 1000;
+      return result(records, 200, { "X-Pagination-Page": String(page),
+        "X-Pagination-Page-Count": scenario === "page count changed" && page === 3 && repeated ? "4" : "3",
+        "X-Pagination-Item-Count": page === 3 ? (scenario === "last total changed" && repeated ? "260" : "259") : "250" });
+    } });
+    await h.connected();
+    const { syncId } = await (await h.context.traktSync(h.request("sync", { step: "start", resumable: true }))).json();
+    for (const page of scenario === "missing page" ? [1, 3] : [1, 2, 3]) {
+      const response = await h.context.traktSync(h.request("sync", { step: "batch", syncId, resource: "history", page, count: 1 }));
+      assert.equal(response.status, 200);
+      const body = await response.json();
+      if (page === 3) {
+        assert.equal(body.partial, true);
+        assert.equal(body.sourceSnapshot.reason, scenario === "activity changed" ? "source_changed" : "pagination_changed");
+      }
+    }
+    assert.equal((await h.context.traktSync(h.request("sync", { step: "complete", syncId }))).status, 409);
+    assert.equal((await h.read()).document.lastSyncedAt, "");
+    assert.equal((await h.read()).document.syncWatermarks, undefined);
+  });
 });
 
 test("source pagination shrinking from 41 to 40 invalidates the server read and never advances its watermark", async () => {
