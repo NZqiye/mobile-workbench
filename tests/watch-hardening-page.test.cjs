@@ -610,6 +610,7 @@ test("TMDB source export opens up to two new batches after a timeout with confir
 
 test("TMDB source export retries a busy lease before reporting failure", async () => {
   const { context } = createWatchPageHarness();
+  context.setTimeout = callback => { queueMicrotask(callback); return 0; };
   let calls = 0;
   context.fetch = async () => {
     calls++;
@@ -624,6 +625,7 @@ test("TMDB source export retries a busy lease before reporting failure", async (
 
 test("TMDB source export keeps confirmed progress when a later batch stays busy", async () => {
   const { context } = createWatchPageHarness();
+  context.setTimeout = callback => { queueMicrotask(callback); return 0; };
   let calls = 0;
   context.fetch = async () => {
     calls++;
@@ -631,7 +633,7 @@ test("TMDB source export keeps confirmed progress when a later batch stays busy"
     return { ok: false, status: 409, json: async () => ({ error: "TMDB 出口正在处理，请稍后重试" }) };
   };
   const result = await context.exportTraktToTmdb();
-  assert.equal(calls, 5);
+  assert.equal(calls, 10);
   assert.equal(result.exported, 5);
   assert.equal(result.pending, 1);
   assert.equal(result.errors[0].code, "export_busy");

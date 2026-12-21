@@ -7377,7 +7377,7 @@ export default function Workbench() {
       const result = await response.json().catch(() => ({}));
       if (currentSession.current !== account || activeAccountId() !== account.user.id) throw new Error("账号已切换，本次同步已停止");
       if (!response.ok) {
-        if (response.status === 409 && busyRetries < 3) {
+        if (response.status === 409 && busyRetries < 8) {
           busyRetries++;
           await new Promise(resolve => setTimeout(resolve, 3000));
           continue;
