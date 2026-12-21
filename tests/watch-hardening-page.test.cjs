@@ -622,6 +622,21 @@ test("TMDB source export retries a busy lease before reporting failure", async (
   assert.equal(result.pending, 0);
 });
 
+test("TMDB source export keeps confirmed progress when a later batch stays busy", async () => {
+  const { context } = createWatchPageHarness();
+  let calls = 0;
+  context.fetch = async () => {
+    calls++;
+    if (calls === 1) return { ok: true, status: 200, json: async () => ({ ok: true, exported: 5, pending: 2, failed: 0, errors: [] }) };
+    return { ok: false, status: 409, json: async () => ({ error: "TMDB 出口正在处理，请稍后重试" }) };
+  };
+  const result = await context.exportTraktToTmdb();
+  assert.equal(calls, 5);
+  assert.equal(result.exported, 5);
+  assert.equal(result.pending, 1);
+  assert.equal(result.errors[0].code, "export_busy");
+});
+
 test("TMDB source export stops on pending work without progress instead of looping", async () => {
   const { context } = createWatchPageHarness();
   let calls = 0;

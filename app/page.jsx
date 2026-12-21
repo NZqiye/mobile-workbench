@@ -7382,6 +7382,10 @@ export default function Workbench() {
           await new Promise(resolve => setTimeout(resolve, 3000));
           continue;
         }
+        if (response.status === 409) {
+          return { ok: false, exported, failed: 0, pending: 1,
+            errors: [{ code: "export_busy", message: "TMDB 出口仍在处理中，已保留已写入项目" }] };
+        }
         throw new Error(result.error || "Trakt 已保存，TMDB 同步尚未完成");
       }
       exported += Number(result.exported) || 0;
