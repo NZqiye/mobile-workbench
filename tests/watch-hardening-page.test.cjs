@@ -608,6 +608,20 @@ test("TMDB source export opens up to two new batches after a timeout with confir
   assert.equal(result.errors[0].code, "export_timeout");
 });
 
+test("TMDB source export retries a busy lease before reporting failure", async () => {
+  const { context } = createWatchPageHarness();
+  let calls = 0;
+  context.fetch = async () => {
+    calls++;
+    if (calls < 3) return { ok: false, status: 409, json: async () => ({ error: "TMDB 出口正在处理，请稍后重试" }) };
+    return { ok: true, status: 200, json: async () => ({ ok: true, exported: 1, pending: 0, failed: 0, errors: [] }) };
+  };
+  const result = await context.exportTraktToTmdb();
+  assert.equal(calls, 3);
+  assert.equal(result.exported, 1);
+  assert.equal(result.pending, 0);
+});
+
 test("TMDB source export stops on pending work without progress instead of looping", async () => {
   const { context } = createWatchPageHarness();
   let calls = 0;
