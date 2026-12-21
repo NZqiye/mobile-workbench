@@ -592,6 +592,22 @@ test("TMDB source export drains successive 20 and 2 item batches using an empty 
   assert.equal(state.localWrites.length, 0);
 });
 
+test("TMDB source export opens up to two new batches after a timeout with confirmed progress", async () => {
+  const { context } = createWatchPageHarness();
+  const replies = [
+    { ok: false, exported: 4, pending: 7, failed: 1, errors: [{ code: "export_timeout", message: "timeout" }] },
+    { ok: false, exported: 3, pending: 4, failed: 1, errors: [{ code: "export_timeout", message: "timeout" }] },
+    { ok: false, exported: 2, pending: 1, failed: 1, errors: [{ code: "export_timeout", message: "timeout" }] },
+  ];
+  let calls = 0;
+  context.fetch = async () => ({ ok: true, json: async () => replies[calls++] });
+  const result = await context.exportTraktToTmdb();
+  assert.equal(calls, 3);
+  assert.equal(result.exported, 9);
+  assert.equal(result.pending, 1);
+  assert.equal(result.errors[0].code, "export_timeout");
+});
+
 test("TMDB source export stops on pending work without progress instead of looping", async () => {
   const { context } = createWatchPageHarness();
   let calls = 0;

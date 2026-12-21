@@ -7364,6 +7364,7 @@ export default function Workbench() {
   async function exportTraktToTmdb({ signal } = {}) {
     const account = currentSession.current;
     let exported = 0;
+    let timeoutRetries = 0;
     while (true) {
       signal?.throwIfAborted();
       if (!account || account.user.id !== "personal-workbench" || currentSession.current !== account || activeAccountId() !== account.user.id) throw new Error("登录状态已改变，请回到主账号重新同步");
@@ -7376,6 +7377,11 @@ export default function Workbench() {
       if (currentSession.current !== account || activeAccountId() !== account.user.id) throw new Error("账号已切换，本次同步已停止");
       if (!response.ok) throw new Error(result.error || "Trakt 已保存，TMDB 同步尚未完成");
       exported += Number(result.exported) || 0;
+      if (result.pending > 0 && Number(result.exported) > 0
+        && result.errors?.some(error => error?.code === "export_timeout") && timeoutRetries < 2) {
+        timeoutRetries++;
+        continue;
+      }
       if (!(result.pending > 0 && result.exported > 0 && !result.failed && !result.errors?.length)) return { ...result, exported };
     }
   }
