@@ -346,6 +346,55 @@ test("bounded batches leave pending work retryable instead of reporting all oper
   assert.equal(next.unchanged, 20);
 });
 
+test("a late batch defers the next write and resumes from the last confirmed receipt", async () => {
+  const start = Date.now();
+  let now = start;
+  const api = harness({ consultations: [movie()], watchCheckins: [history([event(1)])] }, {
+    storageFailure: query => {
+      if (query.operation === "update" && query.value.note.includes('"succeededAt"')) now = start + 17000;
+    },
+  });
+  api.context.Date = class extends Date { static now() { return now; } };
+  const first = await (await api.run()).json();
+  assert.equal(first.exported, 1);
+  assert.equal(first.pending, 2);
+  assert.equal(first.failed, 0);
+  assert.deepEqual(first.errors, []);
+  assert.equal(api.receipt().lease, null);
+  assert.deepEqual(api.calls.map(call => call.pathname), ["/3/movie/10/rating"]);
+  const next = await (await api.run()).json();
+  assert.equal(next.ok, true);
+  assert.equal(next.exported, 2);
+  assert.equal(next.unchanged, 1);
+  assert.equal(api.calls.filter(call => call.pathname.endsWith("/rating")).length, 1);
+});
+
+test("slow list and episode lookups cannot start a write without time for its receipt", async () => {
+  const episode = sourceRating(9, { ids: { tmdb: 101 }, mappedSeason: 1, mappedEpisode: 1 });
+  for (const items of [
+    { consultations: [series()], watchCheckins: [history([event(1)], { consultationId: "show-20", tmdbId: 20, tmdbMediaType: "tv" })] },
+    { consultations: [series({ traktEpisodeRatings: { 101: episode } })] },
+  ]) {
+    let now = Date.now();
+    const api = harness(items, {
+      storageFailure: query => { if (query.operation === "insert") now += 12000; },
+      remote: call => { if (call.method === "GET") now += 3500; },
+    });
+    api.context.Date = class extends Date { static now() { return now; } };
+    const first = await (await api.run()).json();
+    assert.deepEqual(api.calls.map(call => call.method), ["GET"]);
+    assert.equal(first.ok, false);
+    assert.equal(first.pending, 1);
+    assert.equal(first.failed, 0);
+    assert.deepEqual(first.errors, []);
+    assert.deepEqual(api.receipt().receipts, {});
+    const next = await (await api.run()).json();
+    assert.equal(next.ok, true);
+    assert.equal(next.exported, 1);
+    assert.deepEqual(api.calls.map(call => call.method), ["GET", "GET", "POST"]);
+  }
+});
+
 test("the total deadline aborts an in-flight request, releases the lease and does not create a receipt", async () => {
   const api = harness({ consultations: [movie(), movie({ id: "movie-11", tmdbId: 11, traktRating: sourceRating(6, { ids: { tmdb: 11 } }) })] }, {
     setTimeout: (callback, ms) => setTimeout(callback, ms === 20000 ? 15 : ms),
