@@ -1033,6 +1033,33 @@ test("a single history cutoff avoids cached 77-to-78-page drift and anchors the 
   assert.equal(next.historyStartAt, new Date(Date.parse(cutoff) - 10 * 60 * 1000).toISOString());
 });
 
+test("a watch reported during the initial activity lookup is inside the fixed history window", async () => {
+  const h = harness({ fetch: async url => {
+    if (url.includes("last_activities")) {
+      now += 3000;
+      return result({ movies: { watched_at: watchedAt } });
+    }
+    const cutoff = new URL(url).searchParams.get("end_at");
+    const records = url.includes("/sync/history") && Date.parse(cutoff) >= Date.parse(watchedAt)
+      ? [{ id: 70001, watched_at: watchedAt }] : [];
+    return result(records, 200, { "X-Pagination-Page-Count": String(records.length), "X-Pagination-Item-Count": String(records.length) });
+  } });
+  await h.connected();
+  let now = Date.now();
+  const watchedAt = new Date(now + 1500).toISOString();
+  h.context.Date = class extends Date {
+    constructor(...args) { super(...(args.length ? args : [now])); }
+    static now() { return now; }
+  };
+  const sync = async body => (await h.context.traktSync(h.request("sync", body))).json();
+  const { syncId } = await sync({ step: "start", verifyHistory: true });
+  const pages = await readAllResources(h, syncId);
+  assert.equal((await sync({ step: "verify", syncId })).sourceSnapshot.complete, true);
+  assert.equal((await sync({ step: "complete", syncId })).completed, true);
+  assert.equal((await sync({ step: "start" })).unchanged, true);
+  assert.deepEqual(pages.history[0].records.map(record => record.id), [70001]);
+});
+
 test("a temporary activity check error keeps resumable batches and verification retryable", async () => {
   let failureStatus = 0;
   const h = harness({ fetch: async url => {
