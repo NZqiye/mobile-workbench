@@ -60,6 +60,7 @@ function harness(items = {}, options = {}) {
   async function remote(url, settings = {}) {
     const parsed = new URL(url);
     const call = { pathname: parsed.pathname, method: settings.method || "GET", body: settings.body ? JSON.parse(settings.body) : null };
+    if (parsed.searchParams.has("page")) call.page = Number(parsed.searchParams.get("page"));
     calls.push(call);
     const custom = await options.remote?.(call, settings);
     if (custom) return custom;
@@ -201,6 +202,55 @@ test("a preexisting user watching membership is never claimed or removed by comp
   api.setHead({ ...items, watchCheckins: [history([first, event(2, { episodeTmdbId: 102, mappedSeason: 1, mappedEpisode: 2 })], { consultationId: "show-20", tmdbId: 20, tmdbMediaType: "tv" })] });
   assert.equal((await (await api.run()).json()).exported, 2);
   assert.ok(api.lists.get("8692632").has("tv:20"));
+});
+
+test("one verified list scan serves the batch and keeps preexisting shows user-owned", async () => {
+  const ids = [20, 21, 22];
+  const items = {
+    consultations: ids.map(id => series({ id: "show-" + id, tmdbId: id })),
+    watchCheckins: ids.map(id => history([event(id)], { consultationId: "show-" + id, tmdbId: id, tmdbMediaType: "tv" })),
+  };
+  const api = harness(items, { remote: call => {
+    if (call.method === "GET") return reply({ page: call.page, total_pages: 2, total_results: 2,
+      results: [call.page === 1 ? { id: 20, media_type: "movie" } : { id: 21, media_type: "tv" }] });
+  } });
+  const result = await (await api.run()).json();
+  assert.equal(result.exported, 3);
+  assert.deepEqual(api.calls.filter(call => call.method === "GET").map(call => call.page), [1, 2]);
+  assert.deepEqual(api.calls.filter(call => call.method === "POST").map(call => call.body.items[0].media_id), [20, 22]);
+  assert.equal(api.receipt().receipts["list:8692632:tv:21"].owned, false);
+});
+
+test("an incomplete TMDB list scan cannot prove absence or create an ownership receipt", async () => {
+  const items = { consultations: [series()], watchCheckins: [history([event(1)], { consultationId: "show-20", tmdbId: 20, tmdbMediaType: "tv" })] };
+  for (const badPage of [
+    { page: 2, total_pages: 1, results: [] },
+    { page: 1, total_pages: 1, total_results: 2, results: [] },
+    { page: 1, total_pages: 0, results: [{ id: 19, media_type: "tv" }] },
+    { page: 1, total_pages: 1, total_results: 1, results: [{ id: 19, media_type: "tv" }, { id: 19, media_type: "tv" }] },
+    { page: 1, total_pages: 1, results: [{ id: 20 }] },
+  ]) {
+    const api = harness(items, { remote: call => call.method === "GET" ? reply(badPage) : null });
+    const result = await (await api.run()).json();
+    assert.equal(result.exported, 0);
+    assert.equal(result.errors[0].code, "tmdb_list_unconfirmed");
+    assert.ok(api.calls.every(call => call.method === "GET"));
+    assert.deepEqual(api.receipt().receipts, {});
+  }
+});
+
+test("an ambiguous list write rechecks fresh membership before saving an unowned receipt", async () => {
+  let present = false;
+  const items = { consultations: [series()], watchCheckins: [history([event(1)], { consultationId: "show-20", tmdbId: 20, tmdbMediaType: "tv" })] };
+  const api = harness(items, { remote: call => {
+    if (call.method === "GET") return reply({ total_pages: 1, results: present ? [{ id: 20, media_type: "tv" }] : [] });
+    present = true;
+    return reply({ success: true, results: [] });
+  } });
+  const result = await (await api.run()).json();
+  assert.equal(result.exported, 1);
+  assert.deepEqual(api.calls.map(call => call.method), ["GET", "POST", "GET"]);
+  assert.equal(api.receipt().receipts["list:8692632:tv:20"].owned, false);
 });
 
 test("season ratings are reported unsupported and an episode rating verifies the exact TMDB episode first", async () => {

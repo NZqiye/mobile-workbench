@@ -12,6 +12,16 @@ export const maxDuration = 60;
 const cronState = globalThis.__workbenchTraktCronState || { running: false };
 globalThis.__workbenchTraktCronState = cronState;
 
+const loggedCodes = new Set([
+  "account_limit", "activity_check_unavailable", "busy", "cloud_unconfigured", "credentials_unavailable",
+  "episode_mapping_changed", "export_busy", "export_lease_lost", "export_storage_failed", "export_storage_full",
+  "export_timeout", "invalid_upstream_data", "needs_authorization", "not_configured", "not_connected", "pagination_changed",
+  "permission_denied", "rate_limit", "source_changed", "storage_unavailable", "sync_conflict", "sync_expired",
+  "sync_incomplete", "tmdb_account_invalid", "tmdb_export_failed", "tmdb_export_unconfirmed", "tmdb_list_unconfirmed",
+  "tmdb_unconfigured", "upstream_blocked", "upstream_unavailable", "watch_head_missing",
+]);
+const logCode = code => loggedCodes.has(code) ? code : "unknown";
+
 function authorized(request) {
   const secret = process.env.CRON_SECRET;
   if (!secret) return false;
@@ -37,7 +47,7 @@ function workbenchRequest(origin, session, pathname, body) {
 }
 
 async function syncStep(origin, session, body) {
-  const response = await traktSync(workbenchRequest(origin, session, "/api/trakt/sync", body));
+  const response = await traktSync(workbenchRequest(origin, session, "/api/trakt/sync", body), { scheduled: true });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     throw Object.assign(new Error(data.error || "Trakt 自动同步失败。"), { code: data.code || "trakt_sync_failed" });
@@ -67,19 +77,35 @@ export async function GET(request) {
     });
     const statusResponse = await traktStatus(workbenchRequest(origin, session, "/api/trakt/status"));
     const status = await statusResponse.json().catch(() => ({}));
+    const partial = Boolean(result.partial);
+    const incremental = Boolean(result.incremental || result.sourceSnapshot?.mode === "incremental");
+    const watermarkConfirmed = !partial && statusResponse.ok && status.connected === true && status.needsInitialSync === false
+      && typeof result.lastSyncedAt === "string" && Number.isFinite(Date.parse(result.lastSyncedAt))
+      && status.lastSyncedAt === result.lastSyncedAt;
+    const ok = watermarkConfirmed && Boolean(result.imported || result.unchanged);
+    const tmdb = result.tmdb;
+    console.info(JSON.stringify({
+      phase: "scheduled_trakt_sync", mode: result.unchanged ? "unchanged" : incremental ? "incremental" : "full",
+      ok, partial, watermarkConfirmed, imported: Boolean(result.imported),
+      lastSyncedAt: watermarkConfirmed ? new Date(status.lastSyncedAt).toISOString() : null,
+      code: partial ? logCode(result.sourceSnapshot?.reason) : ok ? null : "sync_incomplete",
+      addedHistory: result.summary?.addedHistory ?? 0, matchedHistory: result.summary?.matchedHistory ?? 0,
+      tmdb: tmdb ? { ok: tmdb.ok, exported: tmdb.exported, unchanged: tmdb.unchanged, pending: tmdb.pending ?? null, failed: tmdb.failed,
+        code: tmdb.errors?.length ? logCode(tmdb.errors[0]?.code) : null } : null,
+    }));
     return Response.json({
-      ok: true,
+      ok,
       unchanged: Boolean(result.unchanged),
       imported: Boolean(result.imported),
-      incremental: Boolean(result.incremental),
-      partial: Boolean(result.partial),
+      incremental,
+      partial,
       summary: result.summary || null,
       unmapped: Number(result.unmapped) || 0,
       tmdb: result.tmdb || null,
-      lastSyncedAt: status.lastSyncedAt || "",
-    }, { headers: { "Cache-Control": "private, no-store" } });
+      lastSyncedAt: status.lastSyncedAt || result.lastSyncedAt || "",
+    }, { status: ok ? 200 : 503, headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
-    console.error({ phase: "scheduled_trakt_sync", code: error?.code || "unknown" });
+    console.error({ phase: "scheduled_trakt_sync", code: logCode(error?.code) });
     return Response.json({
       error: error?.message || "Trakt 自动同步失败，请稍后重试。",
       code: error?.code || "scheduled_trakt_sync_failed",

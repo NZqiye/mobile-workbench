@@ -22,7 +22,7 @@ function createWatchPageHarness(initial = {}, options = {}) {
     accountId: "personal-workbench",
   };
   const context = vm.createContext({
-    ...fflate, Blob, Buffer, Date, Map, Set, AbortController, AbortSignal, setTimeout,
+    ...fflate, Blob, Buffer, Date, Map, Set, AbortController, AbortSignal, setTimeout, clearTimeout,
     crypto: { randomUUID: () => "test-record" },
     currentSession: { current: { user: { id: "personal-workbench" } } },
     cloudCollectionSaveRef: { current: {} },
@@ -74,6 +74,7 @@ function createWatchPageHarness(initial = {}, options = {}) {
   };
   vm.runInContext(fs.readFileSync(path.join(root, "lib/watch-sync-codec.js"), "utf8").replace(/^import .*;\r?\n/gm, "").replace(/export /g, ""), context);
   vm.runInContext(fs.readFileSync(path.join(root, "lib/watch-import.js"), "utf8").replace(/export /g, ""), context);
+  vm.runInContext(fs.readFileSync(path.join(root, "lib/trakt-client.js"), "utf8").replace(/^import .*;\r?\n/gm, "").replace(/export /g, ""), context);
   const helpers = [
     "hasChineseText", "mediaTitle", "syncDeletedKey", "itemUpdatedAt", "stampItems", "mergeById", "mergeConsultations",
     "uniqueIds", "readDeletedIds", "mergeDeletedIds", "mergeSyncedItems", "mediaKind", "tmdbMediaType", "tmdbItemKey",

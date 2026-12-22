@@ -6,6 +6,8 @@ const vm = require("node:vm");
 const { loadBindings, transform } = require("next/dist/build/swc");
 
 const source = fs.readFileSync(path.join(__dirname, "../app/components/trakt-connection-panel.jsx"), "utf8");
+const client = fs.readFileSync(path.join(__dirname, "../lib/trakt-client.js"), "utf8")
+  .replace(/^import .*;\r?\n/gm, "").replace(/export /g, "");
 const component = source
   .replace(/^import .*;\r?\n/gm, "")
   .replace("export default function", "function")
@@ -31,7 +33,7 @@ function textContent(node) {
 
 async function harness({ statuses = [connected], owner = "personal-workbench", syncResult = { unchanged: true }, syncError, partialSaved = false,
   remapResult = { payload: { consultations: [], watchCheckins: [] }, summary: { mapped: 0, unmapped: 0 } },
-  consultations = [], watchCheckins = [], applyResult = {}, onApply, syncRequest, runSync } = {}) {
+  consultations = [], watchCheckins = [], applyResult = {}, onApply, onExport, syncRequest, runSync } = {}) {
   let cursor = 0, mounted = false, now = Date.parse("2026-12-06T00:00:00Z"), statusIndex = 0;
   const slots = [], effects = [], requests = [], syncs = [], listeners = new Map();
   const document = { visibilityState: "visible", addEventListener: (name, callback) => listeners.set(name, callback), removeEventListener: name => listeners.delete(name) };
@@ -77,11 +79,14 @@ async function harness({ statuses = [connected], owner = "personal-workbench", s
       return syncResult;
     },
   });
+  const mockSync = context.runTraktSync;
+  vm.runInContext(client, context);
+  context.runTraktSync = mockSync;
   vm.runInContext((await compiled).code, context);
   const render = () => {
     cursor = 0;
     return context.TraktConnectionPanel({ session: { user: { id: owner } }, consultations, watchCheckins,
-      onApply: async (...args) => { onApply?.(...args); return applyResult; }, onExport() {} });
+      onApply: async (...args) => { onApply?.(...args); return applyResult; }, onExport });
   };
   render();
   mounted = true;
@@ -277,6 +282,8 @@ test("zero confirmed mappings keep all 266 unmatched Trakt history records and e
     payload: { consultations: [title], watchCheckins: [record] }, summary: { mapped: 0, unmapped: 266 },
   }, applyResult: { localCacheSaved: true, unmapped: 266 } });
   assert.match(textContent(h.render().tree), /其中 1 条带有未映射的单集 TMDB ID，是可尝试映射的候选/);
+  assert.doesNotMatch(textContent(h.render().tree), /其余 0 条/);
+  assert.match(textContent(h.render().tree), /已保留 1 条.*观看记录/);
   await h.button("尝试映射（1）").props.onClick();
   assert.match(h.render().feedback, /本次尝试未找到可确认的对应集数，仍有 266 条观看记录未匹配；原始记录已保留/);
   assert.equal(h.render().summary.remapped, 0);
@@ -354,6 +361,38 @@ test("a verified cloud save with a failed phone cache shows a recovery message w
   assert.match(h.render().feedback, /云端保存已完成，但本机缓存写入失败；重新打开可从云端恢复/);
   assert.equal(h.render().error, "");
   assert.equal(h.button("增量更新").props.disabled, false);
+  h.unmount();
+});
+
+test("Trakt completion and server time appear while a later TMDB batch is still pending", async () => {
+  const lastSyncedAt = "2026-12-20T08:05:29.486Z";
+  const applyResult = { summary: { addedTitles: 1, addedHistory: 3, matchedHistory: 7659 } };
+  const batch = Promise.withResolvers();
+  const h = await harness({
+    statuses: [{ ...connected, lastSyncedAt: "", needsInitialSync: true }, new Error("status unavailable")],
+    async runSync({ exportTmdb, signal }) {
+      const tmdb = await exportTmdb({ applyResult, lastSyncedAt, signal });
+      return { ...applyResult, imported: true, lastSyncedAt, tmdb };
+    },
+    onExport({ onProgress }) {
+      onProgress?.("TMDB 已确认 5 项，正在继续更新…");
+      return batch.promise;
+    },
+  });
+  const operation = h.button("首次完整同步").props.onClick();
+  await flush();
+  assert.equal(h.render().connection.lastSyncedAt, lastSyncedAt);
+  assert.equal(h.render().connection.needsInitialSync, false);
+  assert.equal(h.render().summary.summary.addedHistory, 3);
+  assert.match(h.render().feedback, /Trakt.*已保存.*TMDB.*5 项/);
+  assert.equal(h.button("完整同步").props.disabled, true);
+  assert.equal(h.button("增量更新").props.disabled, true);
+  batch.resolve({ ok: false, exported: 5, errors: [{ message: "TMDB 本批次未确认" }] });
+  await operation;
+  assert.equal(h.render().connection.lastSyncedAt, lastSyncedAt);
+  assert.equal(h.button("增量更新").props.disabled, false);
+  assert.match(h.render().feedback, /TMDB.*5 项/);
+  assert.match(h.render().error, /本批次未确认.*连接状态暂时无法刷新/);
   h.unmount();
 });
 
@@ -442,6 +481,16 @@ test("status refresh failure retains an independent TMDB export error", async ()
   assert.match(h.render().feedback, /Trakt 观影记录与评分已保存/);
   assert.match(h.render().error, /TMDB unavailable/);
   assert.match(h.render().error, /连接状态暂时无法刷新/);
+  h.unmount();
+});
+
+test("an incomplete TMDB batch reports the remaining count and directs a saved Trakt user to incremental retry", async () => {
+  const h = await harness({ statuses: [connected], syncResult: { imported: true,
+    tmdb: { ok: false, exported: 5, pending: 6, failed: 1, errors: [{ code: "export_timeout", message: "本次 TMDB 出口已到时限" }] } } });
+  await h.button("完整同步").props.onClick();
+  assert.match(h.render().feedback, /Trakt.*已保存.*TMDB.*5 项.*7 项待处理/);
+  assert.match(h.render().error, /时限.*增量更新/);
+  assert.equal(h.button("增量更新").props.disabled, false);
   h.unmount();
 });
 

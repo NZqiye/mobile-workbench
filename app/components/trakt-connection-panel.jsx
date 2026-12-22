@@ -1,18 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { runTraktSync } from "../../lib/trakt-client";
+import { runTraktSync, waitForTraktRetry } from "../../lib/trakt-client";
 import styles from "./trakt-connection-panel.module.css";
-
-function delay(ms, signal) {
-  return new Promise((resolve, reject) => {
-    const done = () => { signal.removeEventListener("abort", abort); resolve(); };
-    const timer = setTimeout(done, ms);
-    const abort = () => { clearTimeout(timer); reject(signal.reason); };
-    if (signal.aborted) abort();
-    else signal.addEventListener("abort", abort, { once: true });
-  });
-}
 
 function syncTime(value) {
   const date = new Date(value);
@@ -121,7 +111,7 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
           const seconds = Math.max(2 ** (retries + 1), Math.min(300, failure.retryAfter || 0));
           retries++;
           report?.(`${reason}，${seconds} 秒后重试（${retries}/${maxRetries}）`);
-          await delay(seconds * 1000, signal);
+          await waitForTraktRetry(seconds * 1000, signal);
         }
         report?.("");
       }
@@ -149,8 +139,18 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
         },
         applyImport: payload => retryRequest(() => apply.current(payload, signal), signal, showProgress),
         exportTmdb: details => {
-          if (!signal.aborted && current === operation.current) setFeedback("Trakt 已保存，正在更新 TMDB 评分与片单…");
-          return exportSource.current?.(details);
+          if (signal.aborted || current !== operation.current) return;
+          if (details.lastSyncedAt) {
+            setConnection(previous => ({ ...previous, needsInitialSync: false, lastSyncedAt: details.lastSyncedAt }));
+          }
+          setSummary(details.applyResult || null);
+          setBusy("exporting");
+          const saved = details.applyResult ? "Trakt 已保存。" : "Trakt 记录已是最新。";
+          const onProgress = message => {
+            if (!signal.aborted && current === operation.current) setFeedback(saved + message);
+          };
+          onProgress("正在更新 TMDB 评分与片单…");
+          return exportSource.current?.({ ...details, onProgress });
         },
         onProgress: message => {
           progress = message;
@@ -163,11 +163,8 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
       });
       if (signal.aborted || current !== operation.current) return;
       setSummary(result);
-      if (!result.partial && (result.imported === true || result.unchanged === true)) {
-        setConnection(previous => ({
-          ...previous, needsInitialSync: false,
-          lastSyncedAt: result.unchanged && previous?.lastSyncedAt ? previous.lastSyncedAt : new Date(Date.now()).toISOString(),
-        }));
+      if (!result.lastSyncedAt && !result.partial && (result.imported === true || result.unchanged === true)) {
+        setConnection(previous => ({ ...previous, needsInitialSync: false }));
       }
       const partialAction = result.sourceSnapshot?.mode === "incremental" ? "增量更新" : fullSyncAction;
       const sourceMessage = result.unchanged ? "Trakt 记录已是最新。"
@@ -178,11 +175,15 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
         ? "云端保存已完成，但本机缓存写入失败；重新打开可从云端恢复。"
         : "";
       const tmdb = result.tmdb;
-      const exportIncomplete = tmdb?.ok === false || tmdb?.failed > 0 || tmdb?.pending > 0;
-      setFeedback(`${sourceMessage}${localCacheMessage}${exportIncomplete ? `TMDB 已写入 ${tmdb.exported || 0} 项，其余可再次更新重试。` : tmdb?.exported ? `TMDB 已写入 ${tmdb.exported} 项。` : tmdb?.ok ? "TMDB 已是最新。" : ""}`);
+      const exportIncomplete = tmdb?.ok === false || tmdb?.failed > 0 || tmdb?.pending > 0 || tmdb?.errors?.length > 0;
+      const remaining = Number.isSafeInteger(tmdb?.pending) ? tmdb.pending + (tmdb.failed || 0) : 0;
+      const confirmed = tmdb?.exported ? `TMDB 本次已确认 ${tmdb.exported} 项。`
+        : tmdb?.ok && !exportIncomplete ? "TMDB 已是最新。" : "";
+      setFeedback(sourceMessage + localCacheMessage + confirmed + (remaining ? `TMDB 还有 ${remaining} 项待处理。` : ""));
       if (exportIncomplete) {
         const firstError = tmdb.errors?.[0];
-        setError((typeof firstError === "string" ? firstError : firstError?.message) || "TMDB 同步未全部完成，Trakt 记录已保留，请稍后重试。");
+        const reason = (typeof firstError === "string" ? firstError : firstError?.message) || "TMDB 同步未全部完成。";
+        setError(remaining ? `${reason.replace(/。$/, "")}。稍后点“增量更新”继续。` : reason);
       }
       try {
         const status = await api("status", null, signal);
@@ -239,7 +240,7 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
     setBusy("authorizing");
     setFeedback("请在 Trakt 官方页面完成授权，然后回到这里。授权成功后会自动同步。");
     while (!signal.aborted && current === operation.current) {
-      await delay(2500, signal);
+      await waitForTraktRetry(2500, signal);
       if (current !== operation.current) return;
       const status = await api(`status?attemptId=${encodeURIComponent(attempt.attemptId)}`, null, signal);
       if (signal.aborted || current !== operation.current) return;
@@ -397,7 +398,10 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
         {confirmDisconnect && <div className={styles.confirm}><p>断开后停止同步，已经导入的记录会保留。</p><div className={styles.actions}><button className="chip-button" type="button" onClick={disconnect}>确认断开</button><button className="chip-button" type="button" onClick={() => setConfirmDisconnect(false)}>取消</button></div></div>}
         {feedback && <p className={styles.feedback} role="status">{feedback}</p>}
         {error && <p className={styles.error} role="alert">{error}</p>}
-        {unmappedCount > 0 && <p className={styles.feedback}>未匹配共 {unmappedCount} 条观看记录；其中 {retryCount} 条带有未映射的单集 TMDB ID，是可尝试映射的候选。匹配需要 TMDB 在对应剧集下找到相同单集 ID。其余 {unmappedCount - retryCount} 条缺少精确匹配条件；不会按季号和集号猜测。</p>}
+        {unmappedCount > 0 && <p className={styles.feedback}>已保留 {unmappedCount} 条待匹配的单集观看记录。
+          {retryCount > 0 && <>其中 {retryCount} 条带有未映射的单集 TMDB ID，是可尝试映射的候选。需要在对应剧集下找到相同的单集 ID。</>}
+          {unmappedCount > retryCount && <>{unmappedCount - retryCount} 条缺少精确匹配条件。</>}
+        </p>}
         {summary?.summary && <dl className={styles.results}>
           <div><dt>新增作品</dt><dd>{summary.summary.addedTitles} 部</dd></div>
           <div><dt>新增观看</dt><dd>{summary.summary.addedHistory} 次</dd></div>

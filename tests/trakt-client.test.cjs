@@ -44,6 +44,7 @@ function harness() {
 }
 
 const startReply = { syncId: "test-sync", accountId: "trakt:account-1", activitiesHash: "activity-1" };
+const receipt = { accountId: startReply.accountId, lastSyncedAt: "2026-12-20T08:05:29.486Z" };
 const emptyPage = { pageCount: 1, itemCount: 0, recordCount: 0, payload: { consultations: [], watchCheckins: [] } };
 const pageAt = (page, overrides = {}) => ({ page, ...emptyPage, ...overrides });
 const batchAt = (pages, overrides = {}) => ({
@@ -169,6 +170,7 @@ test("an 80-page history is read in three-page batches without changing its comp
 test("an incremental rating change reads only the changed resource and saves a stable additive snapshot", async () => {
   const calls = [];
   let saved = false;
+  let exportTime;
   const incrementalStart = {
     ...startReply,
     mode: "incremental",
@@ -193,7 +195,7 @@ test("an incremental rating change reads only the changed resource and saves a s
     };
     if (body.step === "complete") {
       assert.equal(saved, true);
-      return { completed: true };
+      return { completed: true, ...receipt };
     }
     return batchAt([pageAt(body.page)]);
   }, applyImport: async payload => {
@@ -202,7 +204,9 @@ test("an incremental rating change reads only the changed resource and saves a s
     assert.equal(payload.sourceSnapshot.incremental, true);
     saved = true;
     return { stored: true };
-  }, exportTmdb: async () => ({ ok: true, exported: 0 }) });
+  }, exportTmdb: async details => { exportTime = details.lastSyncedAt; return { ok: true, exported: 0 }; } });
+  assert.equal(exportTime, receipt.lastSyncedAt);
+  assert.equal(result.lastSyncedAt, receipt.lastSyncedAt);
   assert.equal(result.incremental, true);
   assert.equal(result.imported, true);
   assert.deepEqual(calls.filter(call => call.step === "batch").map(call => call.resource), ["movies"]);
@@ -470,28 +474,48 @@ test("a changing source is applied as an incomplete snapshot and never acknowled
   assert.equal(calls.some(call => call.step === "complete"), false);
 });
 
+test("a completion receipt for a different Trakt account cannot start an export", async () => {
+  let exports = 0;
+  await assert.rejects(harness().runTraktSync({
+    request: async body => {
+      if (body.step === "start") return startReply;
+      if (body.step === "verify") return verification();
+      if (body.step === "complete") return { completed: true, ...receipt, accountId: "trakt:other" };
+      return batchAt([pageAt(body.page)]);
+    },
+    applyImport: async () => ({ stored: true }),
+    exportTmdb: async () => { exports++; },
+  }), /账号/);
+  assert.equal(exports, 0);
+});
+
 test("TMDB export runs after durable import and completion and fails independently", async () => {
   let saved = false;
   let completed = false;
+  let exportTime;
   const value = await harness().runTraktSync({ request: async body => {
     if (body.step === "start") return startReply;
     if (body.step === "verify") return verification();
-    if (body.step === "complete") { assert.equal(saved, true); completed = true; return { completed: true }; }
+    if (body.step === "complete") { assert.equal(saved, true); completed = true; return { completed: true, ...receipt }; }
     return batchAt([pageAt(body.page)]);
   }, applyImport: async () => { saved = true; return { stored: true }; }, exportTmdb: async details => {
+    exportTime = details.lastSyncedAt;
     assert.equal(completed, true);
     assert.equal(details.payload.sourceSnapshot.accountId, startReply.accountId);
     throw new Error("TMDB temporarily unavailable");
   } });
   assert.equal(value.stored, true);
+  assert.equal(exportTime, receipt.lastSyncedAt);
+  assert.equal(value.lastSyncedAt, receipt.lastSyncedAt);
   assert.equal(value.imported, true);
   assert.equal(value.tmdb.ok, false);
 });
 
 test("unchanged Trakt activity still retries export from saved source", async () => {
   let exported = false;
-  const value = await harness().runTraktSync({ request: async () => ({ unchanged: true, accountId: startReply.accountId }),
+  const value = await harness().runTraktSync({ request: async () => ({ unchanged: true, ...receipt }),
     applyImport: () => assert.fail("unchanged source must not import"), exportTmdb: async details => {
+      assert.equal(details.lastSyncedAt, receipt.lastSyncedAt);
       assert.equal(details.accountId, startReply.accountId);
       assert.equal(details.payload, undefined);
       exported = true;
@@ -499,6 +523,7 @@ test("unchanged Trakt activity still retries export from saved source", async ()
     } });
   assert.equal(exported, true);
   assert.equal(value.unchanged, true);
+  assert.equal(value.lastSyncedAt, receipt.lastSyncedAt);
   assert.equal(value.tmdb.exported, 2);
 });
 

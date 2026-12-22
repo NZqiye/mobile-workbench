@@ -11,6 +11,7 @@ import VoiceQuickRecord from "./components/voice-quick-record";
 import FoodPhoto from "./components/food-photo";
 import AccountPanel from "./components/account-panel";
 import TraktConnectionPanel from "./components/trakt-connection-panel";
+import { waitForTraktRetry } from "../lib/trakt-client";
 import MediaPoster from "./components/media-poster";
 import RecentWatch from "./components/recent-watch";
 import CinemaTicketHall from "./components/cinema-ticket-hall";
@@ -7361,47 +7362,73 @@ export default function Workbench() {
     return findExactTmdbMatch(item, data.results) || item;
   }
 
-  async function exportTraktToTmdb({ signal } = {}) {
+  async function exportTraktToTmdb({ signal, onProgress } = {}) {
     const account = currentSession.current;
     let exported = 0;
+    let requestRetries = 0;
     let timeoutRetries = 0;
     let busyRetries = 0;
     let busyWaitedMs = 0;
+    const report = message => onProgress?.(`TMDB 已确认 ${exported} 项，${message}`);
+    const unconfirmed = (code, message) => ({ ok: false, exported, failed: 0, pending: null, errors: [{ code, message }] });
     while (true) {
       signal?.throwIfAborted();
       if (!account || account.user.id !== "personal-workbench" || currentSession.current !== account || activeAccountId() !== account.user.id) throw new Error("登录状态已改变，请回到主账号重新同步");
-      const response = await fetch("/api/tmdb/trakt-export", {
-        method: "POST", signal: AbortSignal.any([AbortSignal.timeout(30000), ...(signal ? [signal] : [])]),
-        headers: { "Content-Type": "application/json", "X-Workbench-Account": account.user.id },
-        body: "{}",
-      });
-      const result = await response.json().catch(() => ({}));
+      let response, result;
+      try {
+        response = await fetch("/api/tmdb/trakt-export", {
+          method: "POST", signal: AbortSignal.any([AbortSignal.timeout(30000), ...(signal ? [signal] : [])]),
+          headers: { "Content-Type": "application/json", "X-Workbench-Account": account.user.id },
+          body: "{}",
+        });
+        result = await response.json();
+      } catch {
+        result = null;
+      }
+      signal?.throwIfAborted();
       if (currentSession.current !== account || activeAccountId() !== account.user.id) throw new Error("账号已切换，本次同步已停止");
-      if (!response.ok) {
-        const busyError = result.errors?.find(error => error?.code === "export_busy");
+      if (response?.status === 409) {
+        const busyError = Array.isArray(result?.errors) && result.errors.find(error => error?.code === "export_busy");
         const retryAfter = Number(busyError?.retryAfter);
         const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
           ? Math.min(61000, Math.ceil(retryAfter) * 1000)
           : 3000;
-        if (response.status === 409 && busyRetries < 3 && busyWaitedMs + waitMs <= 125000) {
-          busyRetries++;
-          busyWaitedMs += waitMs;
-          await new Promise(resolve => setTimeout(resolve, waitMs));
-          continue;
+        if (busyRetries >= 3 || busyWaitedMs + waitMs > 125000) {
+          return unconfirmed("export_busy", "TMDB 仍在处理上一批，请稍后点击“增量更新”继续。");
         }
-        if (response.status === 409) {
-          return { ok: false, exported, failed: 0, pending: 1,
-            errors: [{ code: "export_busy", message: "TMDB 出口仍在处理中，已保留已写入项目" }] };
-        }
-        throw new Error(result.error || "Trakt 已保存，TMDB 同步尚未完成");
-      }
-      exported += Number(result.exported) || 0;
-      if (result.pending > 0 && Number(result.exported) > 0
-        && result.errors?.some(error => error?.code === "export_timeout") && timeoutRetries < 2) {
-        timeoutRetries++;
+        busyRetries++;
+        busyWaitedMs += waitMs;
+        report(`上一批仍在处理，${waitMs / 1000} 秒后继续。`);
+        await waitForTraktRetry(waitMs, signal);
         continue;
       }
-      if (!(result.pending > 0 && result.exported > 0 && !result.failed && !result.errors?.length)) return { ...result, exported };
+      const validReceipt = typeof result?.ok === "boolean" && Array.isArray(result.errors)
+        && [result.exported, result.failed, result.pending].every(value => Number.isSafeInteger(value) && value >= 0)
+        && result.exported + result.failed <= 20 && result.failed <= result.errors.length
+        && (result.ok ? result.errors.length === 0 : result.pending > 0 || result.errors.length > 0);
+      if (!response?.ok || !validReceipt) {
+        const temporary = !response || response.ok || [408, 429, 500, 502, 503, 504].includes(response.status);
+        const retryAfter = Number(response?.headers?.get("Retry-After")) || 0;
+        if (temporary && requestRetries < 2 && retryAfter <= 60) {
+          const seconds = Math.max(2 ** (requestRetries + 1), Math.ceil(retryAfter));
+          requestRetries++;
+          report(`本批次未确认，${seconds} 秒后重试（${requestRetries}/2）。`);
+          await waitForTraktRetry(seconds * 1000, signal);
+          continue;
+        }
+        return unconfirmed("export_unconfirmed", result?.error || "TMDB 本批次未确认，请稍后点击“增量更新”继续。");
+      }
+      requestRetries = 0;
+      exported += result.exported;
+      if (result.exported > 0 && result.errors.some(error => error?.code === "export_timeout") && timeoutRetries < 2) {
+        timeoutRetries++;
+        report("本批次超时，正在继续更新…");
+        continue;
+      }
+      if (!result.pending || !result.exported || result.failed || result.errors.length) {
+        return { ...result, ok: result.ok && result.pending === 0, exported };
+      }
+      report(`剩余 ${result.pending} 项，正在继续更新…`);
     }
   }
 
@@ -8458,9 +8485,11 @@ export default function Workbench() {
         anchor.click();
         URL.revokeObjectURL(backupUrl);
         const applied = await applyTraktSync(payload);
-        const tmdb = await exportTraktToTmdb().catch(error => ({ exported: 0, failed: 1, errors: [error.message] }));
+        const tmdb = await exportTraktToTmdb({ onProgress: message => setBackupStatus(`Trakt 已保存。${message}`) }).catch(() => null);
+        if (currentSession.current !== session || activeAccountId() !== session.user.id) return;
+        const exportMessage = tmdb?.exported ? `TMDB 已确认 ${tmdb.exported} 项` : tmdb?.ok ? "TMDB 已是最新" : "TMDB 本批次未确认";
         const result = applied.summary;
-        setBackupStatus(`Trakt 已同步：新增 ${result.addedTitles} 部、合并 ${result.matchedTitles} 部，新增 ${result.addedHistory} 次观看、跳过 ${result.matchedHistory} 次重复；TMDB 写入 ${tmdb.exported || 0} 项${tmdb.ok === false || tmdb.failed || tmdb.pending ? "，其余待重试" : ""}${result.skippedDeleted ? `，保留 ${result.skippedDeleted} 项删除状态` : ""}`);
+        setBackupStatus(`Trakt 已保存，新增 ${result.addedTitles} 部、合并 ${result.matchedTitles} 部，新增 ${result.addedHistory} 次观看、跳过 ${result.matchedHistory} 次重复${result.skippedDeleted ? `，保留 ${result.skippedDeleted} 项删除状态` : ""}。${exportMessage}${tmdb?.ok ? "。" : "，可稍后重试。"}`);
         setSyncStatus(`已同步 · ${nowText()}`);
         return;
       }

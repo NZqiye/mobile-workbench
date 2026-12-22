@@ -568,6 +568,29 @@ test("a legacy group tombstone retains excluded source evidence while a new hist
   assert.notEqual(events.find(event => event.id === "new-history").excluded, true);
 });
 
+test("a legacy Trakt backup shows confirmed TMDB progress and never claims an unconfirmed zero", async () => {
+  const { context } = createWatchPageHarness({ consultations: [], watchCheckins: [] });
+  const messages = [];
+  Object.assign(context, {
+    session: context.currentSession.current, URL, document: { createElement: () => ({ click() {} }) },
+    decodeMarkdownBackup: () => ({ source: "trakt" }), setBackupStatus: text => messages.push(text),
+    applyTraktSync: async () => ({ summary: { addedTitles: 1, addedHistory: 1, matchedTitles: 0, matchedHistory: 0 } }),
+    exportTraktToTmdb: async ({ onProgress }) => {
+      onProgress("TMDB 已确认 5 项，正在继续更新…");
+      return { ok: false, exported: 5, pending: null, errors: [{ code: "export_unconfirmed" }] };
+    },
+  });
+  vm.runInContext(functionSource("importBackup"), context);
+  const upload = () => context.importBackup({ target: { files: [{ text: async () => "backup" }] } });
+  await upload();
+  assert.match(messages.at(-2), /Trakt.*已保存.*TMDB 已确认 5 项/);
+  assert.match(messages.at(-1), /TMDB 已确认 5 项.*重试/);
+  context.exportTraktToTmdb = async () => { throw new Error("offline"); };
+  await upload();
+  assert.match(messages.at(-1), /Trakt.*已保存.*TMDB.*未确认/);
+  assert.doesNotMatch(messages.at(-1), /TMDB.*0 项/);
+});
+
 test("TMDB source export drains successive 20 and 2 item batches using an empty request body", async () => {
   const { context, state } = createWatchPageHarness();
   const requests = [];
@@ -639,8 +662,74 @@ test("TMDB source export keeps confirmed progress when a later batch stays busy"
   assert.equal(calls, 5);
   assert.equal(waitedMs, 90000);
   assert.equal(result.exported, 5);
-  assert.equal(result.pending, 1);
+  assert.equal(result.pending, null);
   assert.equal(result.errors[0].code, "export_busy");
+});
+
+test("TMDB source export keeps confirmed writes after network, HTTP or malformed response failures", async t => {
+  const failures = {
+    offline: () => { throw new TypeError("Failed to fetch"); },
+    timeout: () => { throw new DOMException("timeout", "TimeoutError"); },
+    truncated: () => new Response('{"exported":20,'),
+    incomplete: () => Response.json({ ok: true, exported: 12 }),
+    invalid: () => Response.json({ ok: true, exported: -1, failed: 0, pending: 0, errors: [] }),
+    contradictory: () => Response.json({ ok: true, exported: 6, failed: 1, pending: 0, errors: [{ code: "export_timeout" }] }),
+    missingError: () => Response.json({ ok: false, exported: 6, failed: 0, pending: 0, errors: [] }),
+    oversizedBatch: () => Response.json({ ok: true, exported: 21, failed: 0, pending: 0, errors: [] }),
+    unavailable: () => new Response("Gateway timeout", { status: 504 }),
+    forbidden: () => Response.json({ error: "请先登录" }, { status: 403 }),
+  };
+  for (const [kind, fail] of Object.entries(failures)) await t.test(kind, async () => {
+    const { context } = createWatchPageHarness();
+    const progress = [];
+    let calls = 0;
+    context.setTimeout = callback => queueMicrotask(callback);
+    context.fetch = async () => ++calls === 1
+      ? Response.json({ ok: false, exported: 5, pending: 2, failed: 0, errors: [] }) : fail();
+    const result = await context.exportTraktToTmdb({ onProgress: message => progress.push(message) });
+    assert.equal(result.ok, false);
+    assert.equal(result.exported, 5);
+    assert.equal(result.pending, null);
+    assert.equal(calls, kind === "forbidden" ? 2 : 4);
+    assert.match(result.errors[0].message, kind === "forbidden" ? /请先登录/ : /未确认|无法确认/);
+    assert.ok(progress.some(message => message.includes("5 项")));
+  });
+});
+
+test("TMDB source export honors Retry-After and counts only complete receipts after reconnecting", async () => {
+  const { context } = createWatchPageHarness();
+  const waits = [];
+  context.setTimeout = (callback, ms) => { waits.push(ms); queueMicrotask(callback); };
+  const replies = [
+    Response.json({ ok: false, exported: 5, pending: 4, failed: 0, errors: [] }),
+    new Response('{"exported":2,'),
+    new Response("Too Many Requests", { status: 429, headers: { "Retry-After": "9" } }),
+    Response.json({ ok: true, exported: 2, pending: 0, failed: 0, errors: [] }),
+  ];
+  context.fetch = async () => replies.shift();
+  const result = await context.exportTraktToTmdb();
+  assert.equal(result.ok, true);
+  assert.equal(result.exported, 7);
+  assert.equal(result.pending, 0);
+  assert.deepEqual(waits, [2000, 9000]);
+});
+
+test("leaving the Trakt panel cancels TMDB lease and network backoff immediately", async () => {
+  for (const status of [409, 503]) {
+    const { context } = createWatchPageHarness();
+    const controller = new AbortController();
+    let calls = 0, cleared = false;
+    context.fetch = async () => { calls++; return Response.json({}, { status }); };
+    context.setTimeout = callback => {
+      queueMicrotask(() => controller.abort());
+      setImmediate(() => { if (!cleared) callback(); });
+      return 42;
+    };
+    context.clearTimeout = id => { cleared = id === 42; };
+    await assert.rejects(context.exportTraktToTmdb({ signal: controller.signal }), { name: "AbortError" });
+    assert.equal(cleared, true);
+    assert.equal(calls, 1);
+  }
 });
 
 test("TMDB source export stops on pending work without progress instead of looping", async () => {
@@ -656,6 +745,18 @@ test("TMDB source export stops on pending work without progress instead of loopi
   assert.equal(calls, 1);
   assert.equal(result.exported, 0);
   assert.equal(result.pending, 2);
+  assert.equal(result.ok, false);
+});
+
+test("a switch during a lease or network retry prevents all subsequent TMDB requests", async () => {
+  for (const status of [409, 503]) {
+    const { context, state } = createWatchPageHarness();
+    let calls = 0;
+    context.fetch = async () => { calls++; return Response.json({}, { status }); };
+    context.setTimeout = callback => { state.accountId = "test-workbench"; queueMicrotask(callback); };
+    await assert.rejects(context.exportTraktToTmdb(), /账号已切换|登录状态已改变/);
+    assert.equal(calls, 1);
+  }
 });
 
 test("TMDB source export stops subsequent batches when the account changes during an awaited request", async () => {

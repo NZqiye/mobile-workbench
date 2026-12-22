@@ -869,7 +869,9 @@ test("resumable batches replay the saved pages when the source changes after a l
     const first = await (await send({ step: "batch", resource: "history", page: 1, count: 3 })).json();
     if (partial) activity = "2026-12-06T00:00:00Z";
     const request = { step: "batch", resource: "history", page: 4, count: 3 };
+    const writes = h.queries.filter(query => query.operation === "update").length;
     const saved = await (await send(request)).json();
+    assert.equal(h.queries.filter(query => query.operation === "update").length - writes, 1, "save the checked batch and its final status together");
     assert.equal(saved.partial === true, partial);
     pageCount = 4;
     const reads = h.calls.length;
@@ -988,6 +990,7 @@ test("metadata caches are scoped to one sync generation and cannot hide newer ep
 
 test("a single history cutoff avoids cached 77-to-78-page drift and anchors the next incremental read", async () => {
   let changed = false;
+  let verifyActivityReads = 0;
   const h = harness({ fetch: async url => {
     if (url.includes("last_activities")) return result({ movies: { watched_at: changed ? "2026-12-21T00:00:00Z" : "2026-12-20T00:00:00Z" } });
     if (!url.includes("/sync/history")) return result([], 200, { "X-Pagination-Page-Count": "0", "X-Pagination-Item-Count": "0" });
@@ -1003,7 +1006,9 @@ test("a single history cutoff avoids cached 77-to-78-page drift and anchors the 
   await h.connected();
   const completed = await h.context.runTraktSync({
     request: async body => {
+      const before = h.calls.length;
       const response = await h.context.traktSync(h.request("sync", { ...body, ...(body.step === "start" ? { resumable: true } : {}) }));
+      if (body.step === "verify") verifyActivityReads += h.calls.slice(before).filter(call => call.url.includes("last_activities")).length;
       const data = await response.json();
       assert.equal(response.status, 200, JSON.stringify(data));
       return data;
@@ -1017,6 +1022,7 @@ test("a single history cutoff avoids cached 77-to-78-page drift and anchors the 
   assert.equal(completed.partial, undefined);
   const reads = h.calls.filter(call => call.url.includes("/sync/history")).map(call => new URL(call.url));
   assert.equal(reads.length, 156);
+  assert.equal(verifyActivityReads, 2, "check rating activity at both ends of the full history verification");
   const cutoff = reads[0].searchParams.get("end_at");
   assert.ok(Number.isFinite(Date.parse(cutoff)));
   assert.ok(reads.every(url => url.searchParams.get("end_at") === cutoff));
@@ -1025,6 +1031,110 @@ test("a single history cutoff avoids cached 77-to-78-page drift and anchors the 
   const next = await (await h.context.traktSync(h.request("sync", { step: "start" }))).json();
   assert.equal(next.mode, "incremental");
   assert.equal(next.historyStartAt, new Date(Date.parse(cutoff) - 10 * 60 * 1000).toISOString());
+});
+
+test("a temporary activity check error keeps resumable batches and verification retryable", async () => {
+  let failureStatus = 0;
+  const h = harness({ fetch: async url => {
+    if (url.includes("last_activities")) return failureStatus ? result({}, failureStatus, { "Retry-After": "8" })
+      : result({ movies: { watched_at: "2026-12-05T00:00:00Z" } });
+    return result([], 200, { "X-Pagination-Page-Count": "1", "X-Pagination-Item-Count": "0" });
+  } });
+  await h.connected();
+  const start = await (await h.context.traktSync(h.request("sync", { step: "start", resumable: true, verifyHistory: true }))).json();
+  const send = body => h.context.traktSync(h.request("sync", { ...body, syncId: start.syncId }));
+  const batch = { step: "batch", resource: "history", page: 1, count: 3 };
+  failureStatus = 429;
+  const limited = await send(batch);
+  assert.equal(limited.status, 429);
+  assert.equal((await limited.json()).retryAfter, 8);
+  failureStatus = 0;
+  const pages = await (await send(batch)).json();
+  assert.equal(pages.partial, undefined);
+  await readAllResources(h, start.syncId, { history: pages.pages });
+  failureStatus = 503;
+  const unavailable = await send({ step: "verify" });
+  assert.equal(unavailable.status, 502);
+  assert.equal((await unavailable.json()).retryable, true);
+  const saved = (await h.read()).document;
+  assert.equal(saved.activeSync.partial, undefined);
+  assert.equal(saved.lastSyncedAt, "");
+  assert.equal((await send({ step: "complete" })).status, 409);
+  failureStatus = 0;
+  assert.equal((await (await send({ step: "verify" })).json()).sourceSnapshot.stable, true);
+  assert.equal((await (await send({ step: "complete" })).json()).completed, true);
+});
+
+test("scheduled sync cannot replace an active manual read and can resume after it completes or expires", async () => {
+  const h = harness({ fetch: async url => url.includes("last_activities")
+    ? result({ movies: { watched_at: "2026-12-05T00:00:00Z" } })
+    : result([], 200, { "X-Pagination-Page-Count": "1", "X-Pagination-Item-Count": "0" }) });
+  await h.connected();
+  const manual = async () => (await h.context.traktSync(h.request("sync", { step: "start", force: true, resumable: true }))).json();
+  const schedule = () => h.context.traktSync(h.request("sync", { step: "start" }, { session: h.context.createSession() }), { scheduled: true });
+  const { syncId } = await manual();
+  const blocked = await schedule();
+  assert.equal(blocked.status, 409);
+  assert.equal((await blocked.json()).code, "busy");
+  await readAllResources(h, syncId);
+  for (const step of ["verify", "complete"]) assert.equal((await h.context.traktSync(h.request("sync", { step, syncId }))).status, 200);
+  assert.equal((await (await schedule()).json()).unchanged, true);
+  await manual();
+  const stale = await h.read();
+  stale.document.activeSync.startedAt = Date.now() - 3 * 60 * 60 * 1000;
+  await h.context.replaceCredential(h.config(), stale, stale.document);
+  assert.equal((await (await schedule()).json()).unchanged, true);
+});
+
+test("a rate limit on the last activity check retains earlier verified pages and retries the same sync", async () => {
+  const pages = [];
+  let limited = false;
+  const h = harness({ fetch: async url => {
+    if (url.includes("last_activities")) return limited ? result({}, 429, { "Retry-After": "9" })
+      : result({ movies: { watched_at: "2026-12-05T00:00:00Z" } });
+    if (!url.includes("/sync/history")) return result([], 200, { "X-Pagination-Page-Count": "1", "X-Pagination-Item-Count": "0" });
+    const page = Number(new URL(url).searchParams.get("page"));
+    pages.push(page);
+    return result([{ id: page }], 200, { "X-Pagination-Page-Count": "7", "X-Pagination-Item-Count": "7" });
+  } });
+  await h.connected();
+  const { syncId } = await (await h.context.traktSync(h.request("sync", { step: "start", resumable: true, verifyHistory: true }))).json();
+  await readAllResources(h, syncId);
+  pages.length = 0;
+  const send = step => h.context.traktSync(h.request("sync", { step, syncId }));
+  assert.equal((await (await send("verify")).json()).page, 3);
+  assert.equal((await (await send("verify")).json()).page, 6);
+  limited = true;
+  const blocked = await send("verify");
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.headers.get("Retry-After"), "9");
+  assert.equal((await h.read()).document.activeSync.historyCheckedThrough, 6);
+  assert.equal((await send("complete")).status, 409);
+  limited = false;
+  assert.equal((await (await send("verify")).json()).sourceSnapshot.stable, true);
+  assert.deepEqual(pages, [1, 2, 3, 4, 5, 6, 7, 7]);
+  assert.equal((await (await send("complete")).json()).completed, true);
+});
+
+test("rating changes during the final history page prevent a completion receipt", async () => {
+  let reads = 0;
+  const h = harness({ fetch: async url => {
+    if (url.includes("last_activities")) return result({ movies: { rated_at: reads < 8 ? "2026-12-05T00:00:00Z" : "2026-12-06T00:00:00Z" } });
+    const history = url.includes("/sync/history");
+    if (history) reads++;
+    const page = Number(new URL(url).searchParams.get("page"));
+    return result(history ? [{ id: page }] : [], 200, { "X-Pagination-Page-Count": history ? "4" : "1", "X-Pagination-Item-Count": history ? "4" : "0" });
+  } });
+  await h.connected();
+  const { syncId } = await (await h.context.traktSync(h.request("sync", { step: "start", resumable: true, verifyHistory: true }))).json();
+  await readAllResources(h, syncId);
+  const verify = () => h.context.traktSync(h.request("sync", { step: "verify", syncId }));
+  assert.equal((await (await verify()).json()).page, 3);
+  const final = await (await verify()).json();
+  assert.equal(final.sourceSnapshot.reason, "source_changed");
+  assert.equal(final.sourceSnapshot.stable, false);
+  assert.equal((await h.context.traktSync(h.request("sync", { step: "complete", syncId }))).status, 409);
+  assert.equal((await h.read()).document.lastSyncedAt, "");
 });
 
 test("bounded history completes during new activity while edits inside the window and rating changes stay incomplete", async t => {
@@ -1282,7 +1392,6 @@ test("overlapping history and rating page numbers survive a partial sync, a fail
   } });
   vm.runInContext(source("lib/trakt-import.js"), h.context);
   const { context, state } = createWatchPageHarness();
-  vm.runInContext(source("lib/trakt-client.js"), context);
   await h.connected();
   const snapshots = [];
   const sync = () => context.runTraktSync({
