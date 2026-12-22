@@ -7366,6 +7366,7 @@ export default function Workbench() {
     let exported = 0;
     let timeoutRetries = 0;
     let busyRetries = 0;
+    let busyWaitedMs = 0;
     while (true) {
       signal?.throwIfAborted();
       if (!account || account.user.id !== "personal-workbench" || currentSession.current !== account || activeAccountId() !== account.user.id) throw new Error("登录状态已改变，请回到主账号重新同步");
@@ -7377,9 +7378,15 @@ export default function Workbench() {
       const result = await response.json().catch(() => ({}));
       if (currentSession.current !== account || activeAccountId() !== account.user.id) throw new Error("账号已切换，本次同步已停止");
       if (!response.ok) {
-        if (response.status === 409 && busyRetries < 8) {
+        const busyError = result.errors?.find(error => error?.code === "export_busy");
+        const retryAfter = Number(busyError?.retryAfter);
+        const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
+          ? Math.min(61000, Math.ceil(retryAfter) * 1000)
+          : 3000;
+        if (response.status === 409 && busyRetries < 3 && busyWaitedMs + waitMs <= 125000) {
           busyRetries++;
-          await new Promise(resolve => setTimeout(resolve, 3000));
+          busyWaitedMs += waitMs;
+          await new Promise(resolve => setTimeout(resolve, waitMs));
           continue;
         }
         if (response.status === 409) {

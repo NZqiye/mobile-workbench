@@ -610,30 +610,34 @@ test("TMDB source export opens up to two new batches after a timeout with confir
 
 test("TMDB source export retries a busy lease before reporting failure", async () => {
   const { context } = createWatchPageHarness();
-  context.setTimeout = callback => { queueMicrotask(callback); return 0; };
   let calls = 0;
+  let waitedMs = 0;
+  context.setTimeout = (callback, ms) => { waitedMs += ms; queueMicrotask(callback); return 0; };
   context.fetch = async () => {
     calls++;
-    if (calls < 3) return { ok: false, status: 409, json: async () => ({ error: "TMDB 出口正在处理，请稍后重试" }) };
+    if (calls < 3) return { ok: false, status: 409, json: async () => ({ errors: [{ code: "export_busy", retryAfter: 54 }] }) };
     return { ok: true, status: 200, json: async () => ({ ok: true, exported: 1, pending: 0, failed: 0, errors: [] }) };
   };
   const result = await context.exportTraktToTmdb();
   assert.equal(calls, 3);
+  assert.equal(waitedMs, 108000);
   assert.equal(result.exported, 1);
   assert.equal(result.pending, 0);
 });
 
 test("TMDB source export keeps confirmed progress when a later batch stays busy", async () => {
   const { context } = createWatchPageHarness();
-  context.setTimeout = callback => { queueMicrotask(callback); return 0; };
   let calls = 0;
+  let waitedMs = 0;
+  context.setTimeout = (callback, ms) => { waitedMs += ms; queueMicrotask(callback); return 0; };
   context.fetch = async () => {
     calls++;
     if (calls === 1) return { ok: true, status: 200, json: async () => ({ ok: true, exported: 5, pending: 2, failed: 0, errors: [] }) };
-    return { ok: false, status: 409, json: async () => ({ error: "TMDB 出口正在处理，请稍后重试" }) };
+    return { ok: false, status: 409, json: async () => ({ errors: [{ code: "export_busy", retryAfter: 30 }] }) };
   };
   const result = await context.exportTraktToTmdb();
-  assert.equal(calls, 10);
+  assert.equal(calls, 5);
+  assert.equal(waitedMs, 90000);
   assert.equal(result.exported, 5);
   assert.equal(result.pending, 1);
   assert.equal(result.errors[0].code, "export_busy");

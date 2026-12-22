@@ -256,7 +256,9 @@ test("concurrent export calls compete on the database lease and only one writes 
   await started;
   const competing = await api.run();
   assert.equal(competing.status, 409);
-  assert.equal((await competing.json()).errors[0].code, "export_busy");
+  const busy = (await competing.json()).errors[0];
+  assert.equal(busy.code, "export_busy");
+  assert.ok(busy.retryAfter >= 1 && busy.retryAfter <= 60);
   release();
   assert.equal((await (await first).json()).exported, 1);
   assert.equal(api.calls.length, 1);
