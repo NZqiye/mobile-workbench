@@ -398,12 +398,7 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
           {authorization?.authorizationUrl && <a className={styles.link} href={authorization.authorizationUrl} target="_blank" rel="noopener noreferrer" onClick={event => { if (androidApp) { event.preventDefault(); window.location.assign(authorization.authorizationUrl); } }}>打开 {providerName} 授权页</a>}
         </div>
         {confirmDisconnect && <div className={styles.confirm}><p>断开后停止同步，已经导入的记录会保留。</p><div className={styles.actions}><button className="chip-button" type="button" onClick={disconnect}>确认断开</button><button className="chip-button" type="button" onClick={() => setConfirmDisconnect(false)}>取消</button></div></div>}
-        {feedback && <p className={styles.feedback} role="status">{feedback}</p>}
         {error && <p className={styles.error} role="alert">{error}</p>}
-        {unmappedCount > 0 && <p className={styles.feedback}>已保留 {unmappedCount} 条待匹配的单集观看记录。
-          {retryCount > 0 && <>其中 {retryCount} 条带有未映射的单集 TMDB ID，是可尝试映射的候选。需要在对应剧集下找到相同的单集 ID。</>}
-          {unmappedCount > retryCount && <>{unmappedCount - retryCount} 条缺少精确匹配条件。</>}
-        </p>}
         {summary?.summary && <dl className={styles.results}>
           <div><dt>新增作品</dt><dd>{summary.summary.addedTitles} 部</dd></div>
           <div><dt>新增观看</dt><dd>{summary.summary.addedHistory} 次</dd></div>
@@ -413,7 +408,6 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
           <div><dt>重新匹配</dt><dd>{summary.remapped} 次观看</dd></div>
           <div><dt>当前未匹配</dt><dd>{summary.unresolved} 次观看</dd></div>
         </dl>}
-        {summary?.unmapped > 0 && !unmappedCount && <p className={styles.feedback}>{summary.unmapped} 条观看记录暂未匹配到 TMDB，原始记录已保留。</p>}
       </>}
   </section>;
 }

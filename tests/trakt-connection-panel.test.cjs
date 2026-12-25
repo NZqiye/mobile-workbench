@@ -258,7 +258,7 @@ test("unmapped history can be retried using only records with episode TMDB ids",
     payload, summary: { mapped: 1, unmapped: 1 },
   }, applyResult: { localCacheSaved: true, unmapped: 266 }, onApply: value => applied.push(value) });
   assert.equal(h.button("尝试映射（1）").props.disabled, false);
-  assert.match(textContent(h.render().tree), /其中 1 条带有未映射的单集 TMDB ID，是可尝试映射的候选/);
+  assert.doesNotMatch(textContent(h.render().tree), /其中 1 条带有未映射的单集 TMDB ID|已保留 1 条/);
   await h.button("尝试映射（1）").props.onClick();
   const request = h.requests.find(item => item.url === "/api/trakt/remap");
   assert.ok(request);
@@ -281,9 +281,7 @@ test("zero confirmed mappings keep all 266 unmatched Trakt history records and e
   const h = await harness({ consultations: [title], watchCheckins: [record], remapResult: {
     payload: { consultations: [title], watchCheckins: [record] }, summary: { mapped: 0, unmapped: 266 },
   }, applyResult: { localCacheSaved: true, unmapped: 266 } });
-  assert.match(textContent(h.render().tree), /其中 1 条带有未映射的单集 TMDB ID，是可尝试映射的候选/);
-  assert.doesNotMatch(textContent(h.render().tree), /其余 0 条/);
-  assert.match(textContent(h.render().tree), /已保留 1 条.*观看记录/);
+  assert.doesNotMatch(textContent(h.render().tree), /其中 1 条带有未映射的单集 TMDB ID|其余 0 条|已保留 1 条/);
   await h.button("尝试映射（1）").props.onClick();
   assert.match(h.render().feedback, /本次尝试未找到可确认的对应集数，仍有 266 条观看记录未匹配；原始记录已保留/);
   assert.equal(h.render().summary.remapped, 0);
