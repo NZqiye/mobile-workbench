@@ -704,3 +704,77 @@ test('manual movie watches keep source archive groups visible until the manual w
     assert.equal(reconcileWatchProgress([{ ...item, manualWatched: { value: false, updatedAt: 400 } }], deleted)[0].status, '想看的剧');
   }
 });
+
+test('Ducklog history takes over progress while preserving Trakt ratings, reviews and manual fields', async () => {
+  const { mergeWatchImport } = await import('../lib/watch-import.js');
+  const existing = mappedFixture({ owner: 'trakt:old', at: 100 });
+  const traktRating = { source: 'Trakt', rating: 9, ratedAt: '2026-12-01T12:00:00Z', ids: { tmdb: 10 },
+    sourceAccountId: 'trakt:old', sourceActive: true, sourceUpdatedAt: 100 };
+  Object.assign(existing.consultations[0], {
+    source: 'Trakt', platform: 'Trakt', note: '我的影评', rating: '9', traktRatingApplied: '9',
+    traktSourceAccountId: 'trakt:old', sourceAccountUpdatedAt: 100, traktRating,
+    traktRatingsByAccount: { 'trakt:old': { rating: traktRating, seasons: {}, episodes: {} } },
+  });
+  const event = (id, watchedAt) => ({ id, watchedAt, season: 1, episode: 1, episodeTmdbId: 101,
+    mappedSeason: 1, mappedEpisode: 1, sourceAccountId: 'ducklog:viewer', sourceActive: true,
+    sourceUpdatedAt: 500, mappingUpdatedAt: 500 });
+  const incoming = {
+    consultations: [{ id: 'trakt-tv-10', tmdbId: 10, tmdbMediaType: 'tv', title: '节目', type: '综艺',
+      status: '正在看', source: 'Ducklog', platform: 'Ducklog', seasonProgress: { 1: [1] },
+      traktSeasonProgress: { 1: [1] }, seasons: [{ seasonNumber: 1, episodeCount: 2 }],
+      seasonEpisodeCounts: { 1: 2 }, watchSourceAccountId: 'ducklog:viewer', watchSourceUpdatedAt: 500, updatedAt: 500 }],
+    watchCheckins: [{ id: 'trakt-tv-10-1', consultationId: 'trakt-tv-10', tmdbId: 10, tmdbMediaType: 'tv',
+      type: '综艺', mode: 'season', season: '1', episodes: [1], episodeCount: 2, source: 'Ducklog', updatedAt: 500,
+      traktHistory: [event('duck-1', '2026-12-01T10:00:00Z'), event('duck-2', '2026-12-02T10:00:00Z')] }],
+    sourceSnapshot: { provider: 'ducklog', supportsRatings: false, accountId: 'ducklog:viewer',
+      complete: true, stable: true, snapshotAt: 500 },
+  };
+  const result = mergeWatchImport(existing, incoming, 500, {
+    provider: 'ducklog', supportsRatings: false, complete: true,
+    sourceAccountId: 'ducklog:viewer', snapshotAt: 500,
+  });
+  const title = result.consultations[0];
+  assert.equal(title.source, 'Ducklog');
+  assert.equal(title.platform, 'Ducklog');
+  assert.equal(title.watchSourceAccountId, 'ducklog:viewer');
+  assert.equal(title.traktSourceAccountId, 'trakt:old');
+  assert.equal(title.traktRating.rating, 9);
+  assert.equal(title.traktRating.sourceActive, true);
+  assert.equal(title.rating, '9');
+  assert.equal(title.note, '我的影评');
+  const history = result.watchCheckins[0].traktHistory;
+  assert.equal(history.length, 3);
+  const oldTrakt = history.find(entry => entry.sourceAccountId === 'trakt:old');
+  const ducklog = history.filter(entry => entry.sourceAccountId === 'ducklog:viewer');
+  assert.equal(oldTrakt.sourceActive, false);
+  assert.equal(ducklog.length, 2);
+  assert.ok(ducklog.every(entry => entry.sourceActive === true));
+  assert.deepEqual(title.seasonProgress, { 1: [1] });
+  assert.deepEqual(title.traktSeasonProgress, { 1: [1] });
+});
+
+test('complete Trakt history takes back progress and archives Ducklog events', async () => {
+  const { mergeWatchImport } = await import('../lib/watch-import.js');
+  const ducklog = mappedFixture({ owner: 'ducklog:viewer', at: 200, historyId: 'duck-1' });
+  Object.assign(ducklog.consultations[0], { source: 'Ducklog', platform: 'Ducklog' });
+  const existing = mergeWatchImport({}, ducklog, 200, {
+    provider: 'ducklog', supportsRatings: false, complete: true,
+    sourceAccountId: 'ducklog:viewer', snapshotAt: 200,
+  });
+  const incoming = mappedFixture({ owner: 'trakt:new', at: 300, historyId: 'trakt-2' });
+  incoming.sourceSnapshot = { provider: 'trakt', supportsRatings: true, accountId: 'trakt:new',
+    complete: true, stable: true, snapshotAt: 300 };
+  const result = mergeWatchImport(existing, incoming, 300, {
+    provider: 'trakt', supportsRatings: true, complete: true,
+    sourceAccountId: 'trakt:new', snapshotAt: 300,
+  });
+  const title = result.consultations[0];
+  assert.equal(title.source, 'Trakt');
+  assert.equal(title.platform, 'Trakt');
+  assert.equal(title.watchSourceAccountId, 'trakt:new');
+  assert.equal(title.watchSourceUpdatedAt, 300);
+  assert.deepEqual(title.seasonProgress, { 1: [1] });
+  const history = result.watchCheckins[0].traktHistory;
+  assert.equal(history.find(entry => entry.id === 'duck-1').sourceActive, false);
+  assert.equal(history.find(entry => entry.id === 'trakt-2').sourceActive, true);
+});

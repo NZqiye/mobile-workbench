@@ -18,6 +18,7 @@ npm run dev
 - [App诞生记录](docs/七夜online-诞生记录.md)
 - [复刻指南与踩坑记录](docs/复刻指南与踩坑记录.md)
 - [部署与配置](docs/部署与配置.md)
+- [Ducklog 观影同步](docs/Ducklog观影同步.md)
 - [语音录入](docs/在线语音接口配置.md)
 - [更新记录](docs/更新记录.md)
 - [安卓安装与打包](docs/安卓安装与打包.md)

@@ -236,3 +236,40 @@ test('conflicting strong IDs cannot join works through a shared alias', async ()
   assert.deepEqual(result.consultations.map(item => item.tmdbId), [10, 20]);
   assert.equal(result.watchCheckins.flatMap(record => record.traktHistory).length, 2);
 });
+
+test('Ducklog treats ids.trakt as TMDB IDs and keeps history separate from Trakt ratings', async () => {
+  const { buildTraktImportPage } = await import('../lib/trakt-import.js');
+  const detailsCalls = [];
+  const seasonCalls = [];
+  const result = await buildTraktImportPage({
+    provider: 'ducklog', sourceAccountId: 'ducklog:viewer',
+    history: [{
+      id: 501, action: 'scrobble', watched_at: '2026-12-01T12:00:00.000Z',
+      show: { title: 'Ducklog series', year: 2024, ids: { trakt: 10 } },
+      episode: { season: 1, number: 1, ids: { trakt: 101 } },
+    }],
+    resolveDetails: async ({ tmdbId }) => {
+      detailsCalls.push(tmdbId);
+      return { title: 'Ducklog series', seasons: [{ id: 900, seasonNumber: 1, episodeCount: 1 }] };
+    },
+    resolveSeason: async ({ tmdbId, seasonNumber }) => {
+      seasonCalls.push([tmdbId, seasonNumber]);
+      return { episodes: [{ id: 101, seasonNumber: 1, episodeNumber: 1 }] };
+    },
+  }, 200);
+  assert.deepEqual(detailsCalls, [10]);
+  assert.deepEqual(seasonCalls, [[10, 1]]);
+  const title = result.consultations[0];
+  assert.equal(title.tmdbId, 10);
+  assert.equal(title.traktId, '');
+  assert.equal(title.source, 'Ducklog');
+  assert.equal(title.platform, 'Ducklog');
+  assert.equal(title.watchSourceAccountId, 'ducklog:viewer');
+  assert.equal(title.traktSourceAccountId, undefined);
+  assert.equal(title.traktRating, undefined);
+  assert.equal(title.rating, '');
+  assert.equal(result.watchCheckins[0].source, 'Ducklog');
+  assert.equal(result.watchCheckins[0].traktHistory[0].episodeTmdbId, 101);
+  assert.equal(result.watchCheckins[0].traktHistory[0].episodeTraktId, '');
+  assert.equal(result.importSummary.ratings, 0);
+});

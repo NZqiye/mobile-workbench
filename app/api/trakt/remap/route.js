@@ -31,7 +31,8 @@ export async function POST(request) {
     return errorResponse("待匹配记录格式无效，请重新操作。", "invalid_request", 400);
   }
   try {
-    const result = await buildTraktRemapPayload({ consultations: body.consultations, watchCheckins: body.watchCheckins }, Date.now());
+    const provider = body.provider === "ducklog" ? "ducklog" : "trakt";
+    const result = await buildTraktRemapPayload({ consultations: body.consultations, watchCheckins: body.watchCheckins, provider }, Date.now());
     return Response.json(result, { headers: { "Cache-Control": "private, no-store" } });
   } catch {
     return errorResponse("TMDB 匹配暂时失败，原始观看记录已保留，请稍后重试。", "remap_unavailable", 503);

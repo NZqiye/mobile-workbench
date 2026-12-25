@@ -15,6 +15,7 @@ globalThis.__workbenchTraktCronState = cronState;
 const loggedCodes = new Set([
   "account_limit", "activity_check_unavailable", "busy", "cloud_unconfigured", "credentials_unavailable",
   "episode_mapping_changed", "export_busy", "export_lease_lost", "export_storage_failed", "export_storage_full",
+  "invalid_client",
   "export_timeout", "invalid_upstream_data", "needs_authorization", "not_configured", "not_connected", "pagination_changed",
   "permission_denied", "rate_limit", "source_changed", "storage_unavailable", "sync_conflict", "sync_expired",
   "sync_incomplete", "tmdb_account_invalid", "tmdb_export_failed", "tmdb_export_unconfirmed", "tmdb_list_unconfirmed",
@@ -50,14 +51,14 @@ async function syncStep(origin, session, body) {
   const response = await traktSync(workbenchRequest(origin, session, "/api/trakt/sync", body), { scheduled: true });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw Object.assign(new Error(data.error || "Trakt 自动同步失败。"), { code: data.code || "trakt_sync_failed" });
+    throw Object.assign(new Error(data.error || "观影自动同步失败。"), { code: data.code || "trakt_sync_failed" });
   }
   return data;
 }
 
 export async function GET(request) {
   if (!authorized(request)) return Response.json({ error: "未授权" }, { status: 401 });
-  if (cronState.running) return Response.json({ error: "Trakt 自动同步正在执行" }, { status: 409 });
+  if (cronState.running) return Response.json({ error: "观影自动同步正在执行" }, { status: 409 });
   cronState.running = true;
   try {
     const origin = new URL(request.url).origin;
@@ -68,9 +69,12 @@ export async function GET(request) {
       force: false,
       request: body => syncStep(origin, session, body),
       applyImport: (payload, signal) => {
-        const options = payload.sourceSnapshot?.complete === true && payload.sourceSnapshot?.stable === true
-          ? { complete: true, sourceAccountId: payload.sourceSnapshot.accountId, snapshotAt: payload.sourceSnapshot.snapshotAt }
-          : {};
+        const options = {
+          provider: payload.sourceSnapshot?.provider,
+          supportsRatings: payload.sourceSnapshot?.supportsRatings !== false && payload.sourceSnapshot?.provider !== "ducklog",
+          ...(payload.sourceSnapshot?.complete === true && payload.sourceSnapshot?.stable === true
+            ? { complete: true, sourceAccountId: payload.sourceSnapshot.accountId, snapshotAt: payload.sourceSnapshot.snapshotAt } : {}),
+        };
         return applyScheduledTraktImport(config, payload, options, signal);
       },
       exportTmdb: () => exportTraktToTmdb(workbenchRequest(origin, session, "/api/tmdb/trakt-export")),
@@ -107,7 +111,7 @@ export async function GET(request) {
   } catch (error) {
     console.error({ phase: "scheduled_trakt_sync", code: logCode(error?.code) });
     return Response.json({
-      error: error?.message || "Trakt 自动同步失败，请稍后重试。",
+      error: error?.message || "观影自动同步失败，请稍后重试。",
       code: error?.code || "scheduled_trakt_sync_failed",
     }, { status: 503, headers: { "Cache-Control": "private, no-store" } });
   } finally {

@@ -134,3 +134,24 @@ test('remap summary separates failed TMDB lookups from exact episode IDs absent 
   assert.deepEqual(result.summary, { mapped: 0, unmapped: 3, tmdbLookupFailures: 2, episodeIdNotFound: 1 });
 });
 
+test('Ducklog remaps keep Ducklog provenance and never turn into a Trakt rating snapshot', async () => {
+  const { buildTraktRemapPayload } = await import('../lib/trakt-remap.js');
+  const duckSource = { id: 'trakt-tv-10', tmdbId: 10, tmdbMediaType: 'tv', title: 'Ducklog series',
+    source: 'Ducklog', platform: 'Ducklog', watchSourceAccountId: 'ducklog:viewer' };
+  const result = await buildTraktRemapPayload({
+    consultations: [duckSource],
+    watchCheckins: [{ id: 'trakt-tv-10-unmapped', consultationId: 'trakt-tv-10', tmdbId: 10,
+      tmdbMediaType: 'tv', title: 'Ducklog series', mode: 'trakt-unmapped', season: '', episodes: [],
+      traktHistory: [{ id: 'duck-event', watchedAt: '2026-12-10T00:00:00Z', season: 1, episode: 1,
+        episodeTmdbId: 101, sourceAccountId: 'ducklog:viewer' }] }],
+    resolveDetails: async () => ({ seasons: [{ seasonNumber: 1, episodeCount: 1 }] }),
+    resolveSeason: async () => ({ episodes: [{ id: 101, seasonNumber: 1, episodeNumber: 1 }] }),
+  }, 999);
+  assert.equal(result.summary.mapped, 1);
+  assert.equal(result.payload.source, 'ducklog');
+  assert.equal(result.payload.sourceSnapshot.provider, 'ducklog');
+  assert.equal(result.payload.sourceSnapshot.supportsRatings, false);
+  assert.equal(result.payload.watchCheckins[0].traktHistory[0].sourceAccountId, 'ducklog:viewer');
+  assert.equal(result.payload.watchCheckins[0].traktHistory[0].mappedEpisode, 1);
+});
+

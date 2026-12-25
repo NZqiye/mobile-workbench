@@ -156,3 +156,34 @@ test("daily sync requires matching completion and account status receipts", asyn
     assert.equal(result.log.code, "sync_incomplete");
   }
 });
+
+test("scheduled Ducklog snapshots keep provider and non-rating merge options", async () => {
+  const lastSyncedAt = "2026-12-06T23:00:00.000Z";
+  const snapshot = { provider: "ducklog", supportsRatings: false, complete: true, stable: true,
+    accountId: "ducklog:viewer", snapshotAt: "2026-12-06T23:00:00.000Z" };
+  let applied;
+  const context = route("cron-test-secret", {
+    createSession: () => "test-session",
+    sessionCookieName: "workbench-session",
+    syncConfig: () => ({}),
+    runTraktSync: async ({ applyImport, exportTmdb }) => {
+      await applyImport({ consultations: [], watchCheckins: [], sourceSnapshot: snapshot }, new AbortController().signal);
+      await exportTmdb();
+      return { imported: true, lastSyncedAt, sourceSnapshot: snapshot };
+    },
+    applyScheduledTraktImport: async (config, payload, options) => {
+      applied = { payload, options };
+      return { summary: {} };
+    },
+    exportTraktToTmdb: async () => ({ ok: true, exported: 0, unchanged: 0, pending: 0, failed: 0, errors: [] }),
+    traktStatus: async () => Response.json({ connected: true, needsInitialSync: false, lastSyncedAt }),
+  });
+  const response = await context.GET(new Request("https://workbench.test/api/trakt/scheduled-sync", {
+    headers: { Authorization: "Bearer cron-test-secret" },
+  }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(JSON.parse(JSON.stringify(applied.options)), {
+    provider: "ducklog", supportsRatings: false, complete: true,
+    sourceAccountId: "ducklog:viewer", snapshotAt: snapshot.snapshotAt,
+  });
+});

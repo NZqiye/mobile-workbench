@@ -583,11 +583,11 @@ test("a legacy Trakt backup shows confirmed TMDB progress and never claims an un
   vm.runInContext(functionSource("importBackup"), context);
   const upload = () => context.importBackup({ target: { files: [{ text: async () => "backup" }] } });
   await upload();
-  assert.match(messages.at(-2), /Trakt.*已保存.*TMDB 已确认 5 项/);
+  assert.match(messages.at(-2), /观影记录.*已保存.*TMDB 已确认 5 项/);
   assert.match(messages.at(-1), /TMDB 已确认 5 项.*重试/);
   context.exportTraktToTmdb = async () => { throw new Error("offline"); };
   await upload();
-  assert.match(messages.at(-1), /Trakt.*已保存.*TMDB.*未确认/);
+  assert.match(messages.at(-1), /观影记录.*已保存.*TMDB.*未确认/);
   assert.doesNotMatch(messages.at(-1), /TMDB.*0 项/);
 });
 

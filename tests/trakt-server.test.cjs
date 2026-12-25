@@ -157,6 +157,161 @@ test("missing or insecure callback configuration returns a safe status without o
   }
 });
 
+test("Ducklog is selected explicitly or by its client id and reports incomplete configuration safely", async () => {
+  const explicit = harness({ env: {
+    WATCH_PROVIDER: "ducklog", DUCKLOG_CLIENT_ID: "ducklog-client",
+    DUCKLOG_REDIRECT_URI: "https://workbench.test/api/trakt/callback",
+  } });
+  const explicitStatus = await (await explicit.context.traktStatus(explicit.request("status"))).json();
+  assert.equal(explicitStatus.provider, "ducklog");
+  assert.equal(explicitStatus.providerName, "Ducklog");
+  assert.equal(explicitStatus.supportsRatings, false);
+  assert.equal(explicitStatus.configured, true);
+  assert.equal(explicit.config().clientId, "ducklog-client");
+
+  const automatic = harness({ env: {
+    WATCH_PROVIDER: "", DUCKLOG_CLIENT_ID: "ducklog-auto",
+    DUCKLOG_REDIRECT_URI: "https://workbench.test/api/trakt/callback",
+  } });
+  assert.equal((await (await automatic.context.traktStatus(automatic.request("status"))).json()).provider, "ducklog");
+
+  const missing = harness({ env: { WATCH_PROVIDER: "ducklog", DUCKLOG_CLIENT_ID: "" } });
+  const response = await missing.context.traktStatus(missing.request("status"));
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.provider, "ducklog");
+  assert.equal(body.configured, false);
+  assert.equal(missing.queries.length, 0);
+});
+
+test("Ducklog OAuth uses its own origins, full profile endpoint and no redirect URI on refresh", async () => {
+  const h = harness({
+    env: {
+      WATCH_PROVIDER: "ducklog", DUCKLOG_CLIENT_ID: "ducklog-client",
+      DUCKLOG_REDIRECT_URI: "https://workbench.test/api/trakt/callback",
+      DUCKLOG_CLIENT_SECRET: "ducklog-secret",
+    },
+    fetch: async url => {
+      if (url.endsWith("/oauth/token")) return result(token());
+      if (url.includes("/users/me?extended=full")) return result({ username: "viewer", name: "Viewer", ids: { slug: "viewer" } });
+      return result({});
+    },
+  });
+  const authorization = await h.begin();
+  const url = new URL(authorization.authorizationUrl);
+  assert.equal(url.origin + url.pathname, "https://ducklog.feifeiduck.cn/oauth/authorize");
+  assert.equal(url.searchParams.get("scope"), "public offline_access");
+  const callback = await h.context.traktCallback(h.callback(authorization));
+  assert.equal(callback.status, 200);
+  assert.match(await callback.text(), /Ducklog 授权完成/);
+  const exchange = h.calls.find(call => call.url.endsWith("/oauth/token"));
+  assert.equal(exchange.url, "https://ducklog.feifeiduck.cn/oauth/token");
+  assert.equal(JSON.parse(exchange.options.body).client_secret, "ducklog-secret");
+  const profile = h.calls.find(call => call.url.includes("/users/me"));
+  assert.equal(profile.url, "https://ducklog-api.feifeiduck.cn/users/me?extended=full");
+  const connected = await h.read();
+  assert.equal(connected.document.provider, "ducklog");
+  assert.equal(connected.document.accountId, "ducklog:viewer");
+  assert.equal(connected.document.username, "Viewer");
+
+  const refreshed = harness({
+    env: {
+      WATCH_PROVIDER: "ducklog", DUCKLOG_CLIENT_ID: "ducklog-client",
+      DUCKLOG_REDIRECT_URI: "https://workbench.test/api/trakt/callback",
+      DUCKLOG_CLIENT_SECRET: "ducklog-secret",
+    },
+    fetch: async url => url.endsWith("/oauth/token")
+      ? result(token("new-access", "new-refresh"))
+      : result({ movies: { watched_at: "2026-12-05T00:00:00Z" } }),
+  });
+  await refreshed.connected({ provider: "ducklog", accountId: "ducklog:viewer",
+    tokens: { accessToken: "old-access", refreshToken: "old-refresh", expiresAt: Date.now() - 1000 } });
+  assert.equal((await refreshed.context.traktSync(refreshed.request("sync", { step: "start" }))).status, 200);
+  const refreshBody = JSON.parse(refreshed.calls.find(call => call.url.endsWith("/oauth/token")).options.body);
+  assert.equal(refreshBody.grant_type, "refresh_token");
+  assert.equal("redirect_uri" in refreshBody, false);
+  assert.equal(refreshBody.client_secret, "ducklog-secret");
+});
+
+test("Ducklog sync reads history only and records a non-rating source snapshot", async () => {
+  const h = harness({
+    env: {
+      WATCH_PROVIDER: "ducklog", DUCKLOG_CLIENT_ID: "ducklog-client",
+      DUCKLOG_REDIRECT_URI: "https://workbench.test/api/trakt/callback",
+    },
+    fetch: async url => {
+      if (url.includes("/sync/last_activities")) return result({
+        movies: { watched_at: "2026-12-05T00:00:00Z" }, episodes: { watched_at: "2026-12-05T00:00:00Z" },
+      });
+      if (url.includes("/sync/history")) return result([], 200, {
+        "X-Pagination-Page": "1", "X-Pagination-Page-Count": "0", "X-Pagination-Item-Count": "0",
+      });
+      throw new Error(`Unexpected Ducklog request: ${url}`);
+    },
+  });
+  await h.connected({ provider: "ducklog", accountId: "ducklog:viewer" });
+  const start = await (await h.context.traktSync(h.request("sync", { step: "start", verifyHistory: true }))).json();
+  assert.deepEqual(start.resourcesToRead, ["history"]);
+  assert.equal(start.supportsRatings, false);
+  await readAllResources(h, start.syncId, {}, ["history"]);
+  const verified = await h.context.traktSync(h.request("sync", { step: "verify", syncId: start.syncId }));
+  assert.equal(verified.status, 200);
+  const snapshot = (await verified.json()).sourceSnapshot;
+  assert.equal(snapshot.provider, "ducklog");
+  assert.equal(snapshot.supportsRatings, false);
+  assert.deepEqual(Object.keys(snapshot.resources), ["history"]);
+  assert.equal((await h.context.traktSync(h.request("sync", { step: "complete", syncId: start.syncId }))).status, 200);
+  assert.equal(h.calls.some(call => call.url.includes("/sync/ratings/")), false);
+  assert.equal(h.calls.some(call => call.url.includes("/users/settings")), false);
+  assert.ok((await h.read()).document.syncWatermarks["ducklog:viewer"]);
+});
+
+test("legacy Trakt credentials are never reported as a connected Ducklog account", async () => {
+  const h = harness({ env: {
+    WATCH_PROVIDER: "ducklog", DUCKLOG_CLIENT_ID: "ducklog-client",
+    DUCKLOG_REDIRECT_URI: "https://workbench.test/api/trakt/callback",
+  } });
+  await h.connected();
+  const status = await (await h.context.traktStatus(h.request("status"))).json();
+  assert.equal(status.provider, "ducklog");
+  assert.equal(status.connected, false);
+  assert.equal(status.needsAuthorization, true);
+  const authorization = await h.begin();
+  assert.equal(new URL(authorization.authorizationUrl).hostname, "ducklog.feifeiduck.cn");
+  assert.equal(h.calls.length, 0);
+  assert.equal((await h.read()).document.provider, "ducklog");
+});
+
+test("Ducklog real-world empty 403 and invalid_client 401 point to app credentials without retry loops", async () => {
+  const env = {
+    WATCH_PROVIDER: "ducklog", DUCKLOG_CLIENT_ID: "bad-client",
+    DUCKLOG_REDIRECT_URI: "https://workbench.test/api/trakt/callback",
+  };
+  const empty403 = harness({ env, fetch: async () => new Response(null, { status: 403 }) });
+  await empty403.connected({ provider: "ducklog", accountId: "ducklog:viewer" });
+  const apiError = await empty403.context.traktSync(empty403.request("sync", { step: "start" }));
+  assert.equal(apiError.status, 403);
+  assert.equal((await apiError.json()).code, "permission_denied");
+
+  const invalidClient = harness({ env: { ...env, DUCKLOG_CLIENT_SECRET: "wrong-secret" }, fetch: async url =>
+    url.endsWith("/oauth/token") ? result({ error: "invalid_client", error_description: "private-detail" }, 401)
+      : result({ movies: { watched_at: "2026-12-05T00:00:00Z" } }) });
+  await invalidClient.connected({ provider: "ducklog", accountId: "ducklog:viewer",
+    tokens: { accessToken: "expired-access", refreshToken: "old-refresh", expiresAt: Date.now() - 1000 } });
+  const refreshError = await invalidClient.context.traktSync(invalidClient.request("sync", { step: "start" }));
+  assert.equal(refreshError.status, 401);
+  const refreshBody = await refreshError.json();
+  assert.equal(refreshBody.code, "invalid_client");
+  assert.equal(refreshBody.retryable, false);
+  assert.doesNotMatch(refreshBody.error, /private-detail/);
+  assert.equal((await invalidClient.read()).document.needsAuthorization, undefined);
+
+  const user401 = harness({ env, fetch: async () => result({ error: "unauthorized" }, 401) });
+  await user401.connected({ provider: "ducklog", accountId: "ducklog:viewer" });
+  const userError = await user401.context.traktSync(user401.request("sync", { step: "start" }));
+  assert.equal((await userError.json()).code, "needs_authorization");
+});
+
 test("status preserves legacy display time without counting it as a current-account sync watermark", async () => {
   const h = harness();
   await h.connected({ lastSyncedAt: "2026-12-05T16:20:00.000Z", syncWatermarks: {} });

@@ -4780,7 +4780,7 @@ function WatchCheckin({ items = [], compact = false, tmdbResults = [], tmdbStatu
         {filteredHistory.length === 0 ? <p className="watch-checkin-history-empty">还没有观看记录。</p> : <div className="watch-checkin-history-list">{visibleHistory.map((record) => {
           const parent = items.find(item => item.id === record.consultationId);
           const posterItem = { ...parent, ...record, posterUrl: record.posterUrl || parent?.posterUrl || "" };
-          const recordMeta = record.mode === "trakt-unmapped" ? "Trakt 原始记录 · 集号待核对" : record.mode === "season"
+          const recordMeta = record.mode === "trakt-unmapped" ? "原始记录 · 集号待核对" : record.mode === "season"
             ? `第 ${record.season || ""} 季 · 已看 ${(record.episodes || []).length}/${record.episodeCount || (record.episodes || []).length} 集${record.seasonRating ? ` · 季度评分 ${record.seasonRating}` : ""}`
             : record.type === "电影" ? "电影" : `第 ${record.season ? `${record.season} 季 · ` : ""}第 ${record.episode || "?"} 集`;
           const sourceWatchCount = (record.traktHistory || []).filter(event => event.sourceActive !== false && !event.excluded).length;
@@ -5281,7 +5281,7 @@ function WatchSchedule({ items = [], compact = false, activeView = "today", tmdb
               <input value={tmdbQuery} onChange={(event) => setTmdbQuery(event.target.value)} placeholder="搜索剧名" aria-label="搜索影视名称" />
               <button className="chip-button" type="submit">搜索</button>
             </form>
-            {tmdbStatus && tmdbStatus !== "输入剧名搜索，点击结果即可加入观影列表和 Trakt 待看" && <p className="tmdb-action-status" role="status">{tmdbStatus}</p>}
+            {tmdbStatus && tmdbStatus !== "输入剧名搜索，点击结果即可加入观影列表和待看清单" && <p className="tmdb-action-status" role="status">{tmdbStatus}</p>}
             <div className="tmdb-results">
               {searchResults.map((item) => (
                 <button className="tmdb-result" type="button" key={`${item.type}-${item.tmdbId}`} onClick={() => onImportTmdb(item)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onImportTmdb(item); } }}>
@@ -6603,7 +6603,7 @@ export default function Workbench() {
   const [nativeConnection, setNativeConnection] = useState(0);
   const [ponyTheme, setPonyTheme] = useState("jade");
   const [tmdbResults, setTmdbResults] = useState([]);
-  const [tmdbStatus, setTmdbStatus] = useState("输入剧名搜索，点击结果即可加入观影列表和 Trakt 待看");
+  const [tmdbStatus, setTmdbStatus] = useState("输入剧名搜索，点击结果即可加入观影列表和待看清单");
   const [tmdbSections, setTmdbSections] = useState([]);
   const [animeRecommendationInfo, setAnimeRecommendationInfo] = useState({ loading: true });
   const animeRequestRef = useRef(0);
@@ -7227,7 +7227,7 @@ export default function Workbench() {
     try {
       const results = await fetchTmdbResults(keyword);
       setTmdbResults(results);
-      setTmdbStatus(`找到 ${results.length} 条结果，点击卡片即可加入观影列表和 Trakt 待看`);
+      setTmdbStatus(`找到 ${results.length} 条结果，点击卡片即可加入观影列表和待看清单`);
     } catch (error) {
       setTmdbStatus(`TMDB 搜索暂时失败：${error.message || "请稍后重试"}`);
     }
@@ -7286,14 +7286,14 @@ export default function Workbench() {
         });
         const text = await response.text();
         const data = text ? JSON.parse(text) : {};
-        if (!response.ok) throw Object.assign(new Error(data.error || "写入 Trakt 待看失败"), { code: data.code });
-        watchlistStatus += data.alreadyAdded ? " · Trakt 待看已有" : " · 已加入 Trakt 待看";
+        if (!response.ok) throw Object.assign(new Error(data.error || "写入待看清单失败"), { code: data.code });
+        watchlistStatus += data.alreadyAdded ? " · 待看已有" : " · 已加入待看清单";
       } catch (error) {
         watchlistStatus += error.code === "not_connected"
-          ? " · Trakt 待看未添加（未连接）"
+          ? " · 待看未添加（未连接）"
           : error.code === "needs_authorization"
-            ? " · Trakt 待看需要重新授权"
-            : ` · Trakt 待看未同步：${error.message || "请稍后重试"}`;
+            ? " · 待看需要重新授权"
+            : ` · 待看未同步：${error.message || "请稍后重试"}`;
       }
     }
     const mergedItem = {
@@ -8256,7 +8256,7 @@ export default function Workbench() {
   function deleteConsultation(idOrItem) {
     const item = typeof idOrItem === "object" && idOrItem ? idOrItem : consultations.find((record) => record.id === idOrItem);
     const id = item?.id || idOrItem;
-    const hasTraktSource = item?.source === "Trakt" || item?.traktId || Object.keys(item?.traktRatingsByAccount || {}).length > 0 || watchCheckins.some(record => String(record.consultationId) === String(id) && record.traktHistory?.length);
+    const hasTraktSource = item?.source === "Trakt" || item?.source === "Ducklog" || item?.traktId || Object.keys(item?.traktRatingsByAccount || {}).length > 0 || watchCheckins.some(record => String(record.consultationId) === String(id) && record.traktHistory?.length);
     if (hasTraktSource) {
       const updatedAt = Date.now();
       const next = consultations.map(record => record.id === id ? { ...record, watchVisibility: { hidden: true, updatedAt }, updatedAt } : record);
@@ -8394,9 +8394,12 @@ export default function Workbench() {
       assertAccount();
       const before = mergedWatchState(cloud);
       const snapshot = payload.sourceSnapshot;
-      const options = snapshot?.complete === true && snapshot.stable === true
-        ? { complete: true, sourceAccountId: snapshot.accountId, snapshotAt: snapshot.snapshotAt }
-        : {};
+      const options = {
+        provider: snapshot?.provider,
+        supportsRatings: snapshot?.supportsRatings !== false && snapshot?.provider !== "ducklog",
+        ...(snapshot?.complete === true && snapshot.stable === true
+          ? { complete: true, sourceAccountId: snapshot.accountId, snapshotAt: snapshot.snapshotAt } : {}),
+      };
       const result = mergeWatchImport(before, payload, Date.now(), options);
       const items = { ...before, consultations: result.consultations, watchCheckins: result.watchCheckins };
       return { items, summary: result.summary };
@@ -8468,7 +8471,7 @@ export default function Workbench() {
       const text = await file.text();
       const payload = decodeMarkdownBackup(text);
       if (payload.source === "trakt") {
-        if (!session || session.user.id !== "personal-workbench") throw new Error("请先登录主账号，再导入这份 Trakt 观影记录");
+        if (!session || session.user.id !== "personal-workbench") throw new Error("请先登录主账号，再导入这份观影记录");
         setBackupStatus("正在备份原有观影数据并核对重复记录…");
         const cloud = await loadCloudItems(session);
         const before = {
@@ -8481,15 +8484,15 @@ export default function Workbench() {
         const backupUrl = URL.createObjectURL(new Blob([JSON.stringify(before)], { type: "application/json" }));
         const anchor = document.createElement("a");
         anchor.href = backupUrl;
-        anchor.download = `qiyeworkbench-before-trakt-${todayKey()}.json`;
+        anchor.download = `qiyeworkbench-before-watch-${todayKey()}.json`;
         anchor.click();
         URL.revokeObjectURL(backupUrl);
         const applied = await applyTraktSync(payload);
-        const tmdb = await exportTraktToTmdb({ onProgress: message => setBackupStatus(`Trakt 已保存。${message}`) }).catch(() => null);
+        const tmdb = await exportTraktToTmdb({ onProgress: message => setBackupStatus(`观影记录已保存。${message}`) }).catch(() => null);
         if (currentSession.current !== session || activeAccountId() !== session.user.id) return;
         const exportMessage = tmdb?.exported ? `TMDB 已确认 ${tmdb.exported} 项` : tmdb?.ok ? "TMDB 已是最新" : "TMDB 本批次未确认";
         const result = applied.summary;
-        setBackupStatus(`Trakt 已保存，新增 ${result.addedTitles} 部、合并 ${result.matchedTitles} 部，新增 ${result.addedHistory} 次观看、跳过 ${result.matchedHistory} 次重复${result.skippedDeleted ? `，保留 ${result.skippedDeleted} 项删除状态` : ""}。${exportMessage}${tmdb?.ok ? "。" : "，可稍后重试。"}`);
+        setBackupStatus(`观影记录已保存，新增 ${result.addedTitles} 部、合并 ${result.matchedTitles} 部，新增 ${result.addedHistory} 次观看、跳过 ${result.matchedHistory} 次重复${result.skippedDeleted ? `，保留 ${result.skippedDeleted} 项删除状态` : ""}。${exportMessage}${tmdb?.ok ? "。" : "，可稍后重试。"}`);
         setSyncStatus(`已同步 · ${nowText()}`);
         return;
       }
@@ -9019,11 +9022,11 @@ export default function Workbench() {
                 <div className="backup-actions">
                   <button className="backup-export" type="button" onClick={exportMarkdown}>导出 Markdown</button>
                   <label className="backup-import">
-                    <span>导入备份 / Trakt</span>
-                    <input type="file" aria-label="导入备份 / Trakt" aria-describedby="backup-description" accept=".md,.markdown,.json,text/markdown,text/plain,application/json" onChange={importBackup} />
+                    <span>导入备份 / 观影记录</span>
+                    <input type="file" aria-label="导入备份 / 观影记录" aria-describedby="backup-description" accept=".md,.markdown,.json,text/markdown,text/plain,application/json" onChange={importBackup} />
                   </label>
                 </div>
-                <p className="backup-description" id="backup-description">支持 Markdown、JSON 备份及已转换的 Trakt JSON。Trakt 导入会先备份，再合并观影记录；其他备份用于恢复。文件包含私人记录，请勿公开分享。</p>
+                <p className="backup-description" id="backup-description">支持 Markdown、JSON 备份及已转换的 Trakt JSON。观影记录导入会先备份，再合并；其他备份用于恢复。文件包含私人记录，请勿公开分享。</p>
               </section>
               <PonyThemePanel value={ponyTheme} onChange={changePonyTheme} />
             </>

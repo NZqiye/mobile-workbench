@@ -453,3 +453,30 @@ test("same-origin signed primary authentication is enforced before all export st
   assert.equal(api.queries.length, 0);
   assert.equal(api.calls.length, 0);
 });
+
+test("Ducklog history drives TMDB lists while the archived Trakt rating still exports", async () => {
+  const ducklogEvent = event("duck-1", {
+    episodeTmdbId: 101, mappedSeason: 1, mappedEpisode: 1,
+    sourceAccountId: "ducklog:viewer", sourceUpdatedAt: 200,
+  });
+  const oldTraktEvent = event("trakt-2", {
+    episodeTmdbId: 102, mappedSeason: 1, mappedEpisode: 2,
+    sourceAccountId: "u1", sourceUpdatedAt: 100,
+  });
+  const api = harness({
+    consultations: [series({
+      traktRating: sourceRating(8, { ids: { tmdb: 20 } }),
+      watchSourceAccountId: "ducklog:viewer", watchSourceUpdatedAt: 200,
+    })],
+    watchCheckins: [history([ducklogEvent, oldTraktEvent], {
+      consultationId: "show-20", tmdbId: 20, tmdbMediaType: "tv",
+    })],
+  });
+  const result = await (await api.run()).json();
+  assert.equal(result.ok, true);
+  assert.equal(result.exported, 2);
+  assert.equal(api.calls.find(call => call.pathname.endsWith("/rating")).body.value, 8);
+  assert.ok(api.lists.get("8692632").has("tv:20"));
+  assert.ok(!api.lists.get("8692633")?.has("tv:20"));
+  assert.equal(api.calls.some(call => call.pathname.includes("8692633")), false);
+});

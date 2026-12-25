@@ -16,13 +16,13 @@ function canRetryEvent(event) {
     && !(Number(event.mappedSeason) > 0 && Number(event.mappedEpisode) > 0);
 }
 
-function partialSyncMessage(action, reason, automaticRetries = 0) {
+function partialSyncMessage(action, reason, automaticRetries = 0, providerName = "Trakt") {
   const details = {
-    pagination_changed: "Trakt 在分页读取期间更新了记录",
-    source_changed: "Trakt 记录在同步期间发生了变化",
-    activity_check_unavailable: "暂时无法核对 Trakt 的最新状态",
+    pagination_changed: `${providerName} 在分页读取期间更新了记录`,
+    source_changed: `${providerName} 记录在同步期间发生了变化`,
+    activity_check_unavailable: `暂时无法核对 ${providerName} 的最新状态`,
   };
-  const detail = details[reason] || "Trakt 尚未完成完整性核对";
+  const detail = details[reason] || `${providerName} 尚未完成完整性核对`;
   const retryNote = automaticRetries > 0 ? `（已自动重试 ${automaticRetries} 次）` : "";
   return `${action}未完成：${detail}${retryNote}。已保存本次读到的记录；请稍后重试“${action}”，重复记录会自动跳过。`;
 }
@@ -46,6 +46,8 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
   const lastCheck = useRef(0);
   const owner = session?.user.id;
   const primary = owner === "personal-workbench";
+  const providerName = connection?.providerName || (connection?.provider === "ducklog" ? "Ducklog" : "Trakt");
+  const supportsRatings = connection?.supportsRatings !== false;
 
   async function api(path, body, signal = lifecycle.current?.signal) {
     if (path.split("?")[0] === "status") return retryRequest(() => requestOnce(path, body, signal), signal);
@@ -65,7 +67,7 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
       return {};
     });
     if (!response.ok) {
-      const failure = new Error(data.error || "Trakt 连接暂时不可用，请稍后重试。");
+      const failure = new Error(data.error || "观影服务连接暂时不可用，请稍后重试。");
       failure.code = data.code;
       const temporary = [408, 429, 500, 502, 503, 504].includes(response.status) || data.code === "busy";
       failure.retryable = temporary && data.retryable !== false;
@@ -127,7 +129,7 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
     let progress = "";
     const showProgress = notice => {
       if (signal.aborted || current !== operation.current) return;
-      const saved = partialSaved ? "上一轮的部分 Trakt 记录已保存。" : "";
+      const saved = partialSaved ? `上一轮的部分 ${providerName} 记录已保存。` : "";
       setFeedback(saved + progress + (notice ? " · " + notice : ""));
     };
     try {
@@ -145,7 +147,7 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
           }
           setSummary(details.applyResult || null);
           setBusy("exporting");
-          const saved = details.applyResult ? "Trakt 已保存。" : "Trakt 记录已是最新。";
+          const saved = details.applyResult ? `${providerName} 已保存。` : `${providerName} 记录已是最新。`;
           const onProgress = message => {
             if (!signal.aborted && current === operation.current) setFeedback(saved + message);
           };
@@ -158,7 +160,7 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
         },
         onPartialSaved: () => {
           partialSaved = true;
-          if (!signal.aborted && current === operation.current) setFeedback("上一轮的部分 Trakt 记录已保存，正在自动重新同步…");
+          if (!signal.aborted && current === operation.current) setFeedback(`上一轮的部分 ${providerName} 记录已保存，正在自动重新同步…`);
         },
       });
       if (signal.aborted || current !== operation.current) return;
@@ -167,10 +169,10 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
         setConnection(previous => ({ ...previous, needsInitialSync: false }));
       }
       const partialAction = result.sourceSnapshot?.mode === "incremental" ? "增量更新" : fullSyncAction;
-      const sourceMessage = result.unchanged ? "Trakt 记录已是最新。"
-        : result.partial ? partialSyncMessage(partialAction, result.sourceSnapshot?.reason, result.automaticRetries)
-          : result.incremental ? "Trakt 变化已增量同步。"
-            : "Trakt 观影记录与评分已保存。";
+      const sourceMessage = result.unchanged ? `${providerName} 记录已是最新。`
+        : result.partial ? partialSyncMessage(partialAction, result.sourceSnapshot?.reason, result.automaticRetries, providerName)
+          : result.incremental ? `${providerName} 变化已增量同步。`
+            : supportsRatings ? `${providerName} 观影记录与评分已保存。` : `${providerName} 观影记录已保存。`;
       const localCacheMessage = result.localCacheSaved === false
         ? "云端保存已完成，但本机缓存写入失败；重新打开可从云端恢复。"
         : "";
@@ -196,7 +198,7 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
     } catch (failure) {
       if (signal.aborted || current !== operation.current) return;
       setError(failure.message || "同步中断，请重试；重复记录会自动跳过。");
-      setFeedback(partialSaved ? "上一轮的部分 Trakt 记录已保存。" : "");
+      setFeedback(partialSaved ? `上一轮的部分 ${providerName} 记录已保存。` : "");
       if (failure.code === "needs_authorization") setConnection(previous => ({ ...previous, connected: false, needsAuthorization: true }));
     } finally {
       if (!signal.aborted && current === operation.current) { inFlight.current = false; setBusy(""); setPaused(null); }
@@ -208,9 +210,9 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
     const current = ++operation.current;
     const titles = consultations.filter(item => retryTitles.has(item));
     inFlight.current = true;
-    setBusy("remapping"); setError(""); setFeedback("正在重试尚未匹配的 Trakt 观看记录…"); setSummary(null);
+    setBusy("remapping"); setError(""); setFeedback(`正在重试尚未匹配的 ${providerName} 观看记录…`); setSummary(null);
     try {
-      const result = await api("remap", { consultations: titles, watchCheckins: retryRecords }, signal);
+      const result = await api("remap", { consultations: titles, watchCheckins: retryRecords, provider: connection?.provider || "trakt" }, signal);
       if (!Array.isArray(result.payload?.consultations) || !Array.isArray(result.payload?.watchCheckins)) {
         throw new Error("未能读取重试结果，请稍后再试。");
       }
@@ -238,7 +240,7 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
 
   async function waitForAuthorization(attempt, current, signal) {
     setBusy("authorizing");
-    setFeedback("请在 Trakt 官方页面完成授权，然后回到这里。授权成功后会自动同步。");
+    setFeedback(`请在 ${providerName} 授权页面完成授权，然后回到这里。授权成功后会自动同步。`);
     while (!signal.aborted && current === operation.current) {
       await waitForTraktRetry(2500, signal);
       if (current !== operation.current) return;
@@ -250,7 +252,7 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
         await synchronize(signal);
         return;
       }
-      if (!status.pending) throw new Error(status.error || "授权未完成或已过期，请重新连接 Trakt。");
+      if (!status.pending) throw new Error(status.error || `授权未完成或已过期，请重新连接 ${providerName}。`);
     }
   }
 
@@ -269,7 +271,7 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
         await waitForAuthorization(status, current, signal);
       }
     } catch (failure) {
-      if (!signal.aborted && current === operation.current) setError(failure.message || "无法读取 Trakt 连接状态，请重试。");
+      if (!signal.aborted && current === operation.current) setError(failure.message || `无法读取 ${providerName} 连接状态，请重试。`);
     } finally {
       if (!signal.aborted && current === operation.current) { inFlight.current = false; setBusy(""); }
     }
@@ -304,7 +306,7 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
     const popup = androidApp ? null : window.open("about:blank", "_blank", "popup,width=560,height=720");
     let opened = false;
     if (popup) popup.opener = null;
-    setBusy("connecting"); setError(""); setSummary(null); setFeedback("正在准备 Trakt 官方授权页…");
+    setBusy("connecting"); setError(""); setSummary(null); setFeedback(`正在准备 ${providerName} 授权页…`);
     try {
       const result = await api("connect", {}, signal);
       if (signal.aborted || current !== operation.current) { popup?.close(); return; }
@@ -332,7 +334,7 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
       await api("disconnect", {}, signal);
       if (signal.aborted || current !== operation.current) return;
       setConnection(previous => ({ ...previous, connected: false, pending: false, needsAuthorization: false }));
-      setAuthorization(null); setSummary(null); setFeedback("已断开 Trakt 连接，导入过的观影记录会保留。");
+      setAuthorization(null); setSummary(null); setFeedback(`已断开 ${providerName} 连接，导入过的观影记录会保留。`);
     } catch (failure) {
       if (!signal.aborted && current === operation.current) setError(failure.message || "断开失败，请重试。");
     } finally {
@@ -372,14 +374,14 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
     }
     return { unmappedCount, retryCount, retryRecords, retryTitles };
   }, [consultations, watchCheckins]);
-  return <section className={`panel ${styles.panel}`} aria-label="Trakt 观影同步" aria-busy={Boolean(busy) && !paused}>
-    <div className="panel-head"><div><h2>Trakt 观影同步</h2><p>播放器里记一次，观影记录自动带回来</p></div><span className={`tag ${connected ? styles.connected : ""}`}>{connected ? "已连接" : pending ? "等待授权" : "未连接"}</span></div>
+  return <section className={`panel ${styles.panel}`} aria-label={`${providerName} 观影同步`} aria-busy={Boolean(busy) && !paused}>
+    <div className="panel-head"><div><h2>{providerName} 观影同步</h2><p>播放器里记一次，观影记录自动带回来</p></div><span className={`tag ${connected ? styles.connected : ""}`}>{connected ? "已连接" : pending ? "等待授权" : "未连接"}</span></div>
     <p className={styles.description}>每天北京时间早上 7 点左右自动增量更新，首次同步会完整导入观影记录。</p>
-    {!primary ? <p className={styles.feedback}>{owner ? "请切换到主账号，再连接你自己的 Trakt。" : "请先登录上方的工作台账号，再连接 Trakt。"}</p>
+    {!primary ? <p className={styles.feedback}>{owner ? `请切换到主账号，再连接你自己的 ${providerName}。` : `请先登录上方的工作台账号，再连接 ${providerName}。`}</p>
       : <>
-        {connected && <div className={styles.identity}><strong>{connection.username || "Trakt 已授权"}</strong><span>上次同步 · {syncTime(connection.lastSyncedAt)}</span></div>}
-        {connection?.configured === false && <p className={styles.feedback}>Trakt 接入尚未配置完成，配置好后即可在这里一键授权。</p>}
-        {connection?.needsAuthorization && <p className={styles.feedback}>Trakt 授权已失效，请重新连接；已有观影记录会保留。</p>}
+        {connected && <div className={styles.identity}><strong>{connection.username || `${providerName} 已授权`}</strong><span>上次同步 · {syncTime(connection.lastSyncedAt)}</span></div>}
+        {connection?.configured === false && <p className={styles.feedback}>{providerName} 接入尚未配置完成，配置好后即可在这里一键授权。</p>}
+        {connection?.needsAuthorization && <p className={styles.feedback}>需要连接或重新授权 {providerName}；已有观影记录会保留。</p>}
         <div className={styles.actions}>
           {paused ? <>
             <button className={`chip-button ${styles.primary}`} type="button" onClick={() => paused.resume(true)}>继续同步</button>
@@ -389,11 +391,11 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
             <button className={`chip-button ${needsInitialSync ? styles.primary : ""}`} type="button" disabled={Boolean(busy)} onClick={() => synchronize(lifecycle.current.signal, true)}>{fullSyncLabel}</button>
             {unmappedCount > 0 && <button className="chip-button" type="button" disabled={Boolean(busy) || retryCount === 0} title={retryCount ? "仅尝试带有单集 TMDB ID 的记录；匹配取决于 TMDB 是否能在对应剧集下找到相同单集 ID。" : "这些记录没有可用于精确映射的单集 TMDB ID。"} onClick={retryUnmapped}>{busy === "remapping" ? "映射中…" : `尝试映射（${retryCount}）`}</button>}
           </>
-            : <button className={`chip-button ${styles.primary}`} type="button" disabled={Boolean(busy) || !connection?.configured} onClick={connect}>{busy === "connecting" ? "准备授权…" : busy === "checking" ? "检查连接…" : pending ? "等待 Trakt 授权…" : connection?.needsAuthorization ? "重新授权 Trakt" : "连接 Trakt"}</button>}
+            : <button className={`chip-button ${styles.primary}`} type="button" disabled={Boolean(busy) || !connection?.configured} onClick={connect}>{busy === "connecting" ? "准备授权…" : busy === "checking" ? "检查连接…" : pending ? `等待 ${providerName} 授权…` : connection?.needsAuthorization ? `重新授权 ${providerName}` : `连接 ${providerName}`}</button>}
           {!paused && !pending && (connected || connection?.pending) && <button className="chip-button" type="button" disabled={Boolean(busy)} onClick={() => setConfirmDisconnect(true)}>断开连接</button>}
           {pending && <button className="chip-button" type="button" onClick={disconnect}>取消本次授权</button>}
           {error && !busy && <button className="chip-button" type="button" onClick={refresh}>重新检查连接</button>}
-          {authorization?.authorizationUrl && <a className={styles.link} href={authorization.authorizationUrl} target="_blank" rel="noopener noreferrer" onClick={event => { if (androidApp) { event.preventDefault(); window.location.assign(authorization.authorizationUrl); } }}>打开 Trakt 授权页</a>}
+          {authorization?.authorizationUrl && <a className={styles.link} href={authorization.authorizationUrl} target="_blank" rel="noopener noreferrer" onClick={event => { if (androidApp) { event.preventDefault(); window.location.assign(authorization.authorizationUrl); } }}>打开 {providerName} 授权页</a>}
         </div>
         {confirmDisconnect && <div className={styles.confirm}><p>断开后停止同步，已经导入的记录会保留。</p><div className={styles.actions}><button className="chip-button" type="button" onClick={disconnect}>确认断开</button><button className="chip-button" type="button" onClick={() => setConfirmDisconnect(false)}>取消</button></div></div>}
         {feedback && <p className={styles.feedback} role="status">{feedback}</p>}

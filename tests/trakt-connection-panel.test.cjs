@@ -508,3 +508,20 @@ test("resuming pending authorization synchronizes once after authorization succe
   assert.equal(h.render().busy, "");
   h.unmount();
 });
+
+test("Ducklog status uses Ducklog labels and does not claim ratings were saved", async () => {
+  const ducklog = { ...connected, provider: "ducklog", providerName: "Ducklog", supportsRatings: false };
+  const h = await harness({
+    statuses: [ducklog],
+    syncResult: { imported: true, unchanged: false,
+      sourceSnapshot: { provider: "ducklog", supportsRatings: false },
+      summary: { addedTitles: 0, matchedTitles: 0, addedHistory: 0, matchedHistory: 0 } },
+  });
+  const text = textContent(h.render().tree);
+  assert.match(text, /Ducklog 观影同步/);
+  assert.doesNotMatch(text, /Trakt 观影同步/);
+  await h.button("增量更新").props.onClick();
+  assert.match(h.render().feedback, /Ducklog 观影记录已保存/);
+  assert.doesNotMatch(h.render().feedback, /评分/);
+  h.unmount();
+});
