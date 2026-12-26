@@ -15,7 +15,7 @@ Ducklog 是工作台新增的观影来源，用来替代 Trakt 承担观看历�
 | 待看清单 | 支持 Trakt 兼容的 `/sync/watchlist` 子集 | 搜索后加入待看时写入当前来源 |
 | 评分、评论、收藏、自定义清单 | 不支持，或当前实现不调用相关接口 | 不读取 `/sync/ratings*`、`/users/settings`、`/sync/collection*`、`/comments*`、`/checkin` |
 | 作品 ID | 电影、剧集、季和单集的 `ids.trakt` 等于 TMDB ID | 缺少 `ids.tmdb` 时用 `ids.trakt` 作为 TMDB ID；新导入条目不写 Trakt ID |
-| 单集匹配 | 观看历史带季、集编号，部分单集 ID 与 TMDB 不一致 | Ducklog 单集优先按季、集编号匹配 TMDB，再按单集 ID 匹配；匹配后把事件修正为 TMDB 单集 ID |
+| 单集匹配 | 观看历史带季、集编号，部分单集 ID 与 TMDB 不一致，含第 0 季特别篇 | Ducklog 单集优先按季、集编号匹配 TMDB，再按单集 ID 匹配；第 0 季特别篇同样参与匹配，匹配后把事件修正为 TMDB 单集 ID |
 
 ## 切换后的数据规则
 
@@ -24,6 +24,8 @@ Ducklog 是工作台新增的观影来源，用来替代 Trakt 承担观看历�
 - 旧 Trakt 评分、手工评分、影评、手动观看进度、隐藏与归档状态继续保留。Ducklog 同步不会生成或撤销这些评分。
 - 同一部作品匹配后，来源和平台文字会更新为 Ducklog；用户自行填写的平台名称不会被覆盖。
 - Ducklog 重看事件按来源账号和事件 ID 分别保留；观看进度按集去重，不因重看或旧 Trakt 档案而重复计数。
+- 第 0 季特别篇在观看记录中单独显示为“特别篇”，不并入正季进度，也不影响正季完成度与 TMDB 出口判断。
+- 旧来源归档事件（`sourceActive: false`）不计入待匹配数量，也不会随当前来源的“尝试映射”提交；切回对应来源后会重新参与匹配。
 - TMDB 片单判断改用 Ducklog 观看历史；TMDB 评分继续使用保留下来的 Trakt 评分档案。两种来源身份分开，不会把 Ducklog 历史误当成 Trakt 评分来源。
 - 切回 Trakt（设置 `WATCH_PROVIDER=trakt` 或移除 `DUCKLOG_CLIENT_ID`）并重新授权后，首次完整且稳定的 Trakt 快照会把 Ducklog 历史标为失效并接管进度；Ducklog 原始事件仍保留在档案中。Ducklog 模式下 Trakt 的评分接口不会被调用，旧 Trakt 评分继续按原样保留和导出。
 

@@ -187,3 +187,28 @@ test('Ducklog remaps fall back to season and episode numbers and correct the epi
   assert.equal(events[1].mappedEpisode, 1);
 });
 
+test('Ducklog remaps season 0 specials and does not count them as unresolved', async () => {
+  const { buildTraktRemapPayload } = await import('../lib/trakt-remap.js');
+  const duckSource = { id: 'trakt-tv-10', tmdbId: 10, tmdbMediaType: 'tv', title: 'Ducklog series',
+    source: 'Ducklog', platform: 'Ducklog', watchSourceAccountId: 'ducklog:viewer' };
+  const seasonCalls = [];
+  const result = await buildTraktRemapPayload({
+    consultations: [duckSource],
+    watchCheckins: [{ id: 'trakt-tv-10-unmapped', consultationId: 'trakt-tv-10', tmdbId: 10,
+      tmdbMediaType: 'tv', title: 'Ducklog series', mode: 'trakt-unmapped', season: '', episodes: [],
+      traktHistory: [{ id: 'duck-special', watchedAt: '2026-12-10T00:00:00Z', season: 0, episode: 1,
+        episodeTmdbId: 501, sourceAccountId: 'ducklog:viewer', sourceActive: true }] }],
+    resolveDetails: async () => ({ seasons: [{ seasonNumber: 0, episodeCount: 1 }] }),
+    resolveSeason: async ({ seasonNumber }) => {
+      seasonCalls.push(seasonNumber);
+      return { episodes: [{ id: 501, seasonNumber: 0, episodeNumber: 1 }] };
+    },
+  }, 999);
+  assert.deepEqual(seasonCalls, [0]);
+  assert.equal(result.summary.mapped, 1);
+  assert.equal(result.summary.unmapped, 0);
+  const event = result.payload.watchCheckins[0].traktHistory[0];
+  assert.equal(event.mappedSeason, 0);
+  assert.equal(event.mappedEpisode, 1);
+});
+

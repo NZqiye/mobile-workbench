@@ -4781,7 +4781,9 @@ function WatchCheckin({ items = [], compact = false, tmdbResults = [], tmdbStatu
           const parent = items.find(item => item.id === record.consultationId);
           const posterItem = { ...parent, ...record, posterUrl: record.posterUrl || parent?.posterUrl || "" };
           const recordMeta = record.mode === "trakt-unmapped" ? "原始记录 · 集号待核对" : record.mode === "season"
-            ? `第 ${record.season || ""} 季 · 已看 ${(record.episodes || []).length}/${record.episodeCount || (record.episodes || []).length} 集${record.seasonRating ? ` · 季度评分 ${record.seasonRating}` : ""}`
+            ? String(record.season) === "0"
+              ? `特别篇 · 已看 ${(record.episodes || []).length} 集${record.seasonRating ? ` · 季度评分 ${record.seasonRating}` : ""}`
+              : `第 ${record.season || ""} 季 · 已看 ${(record.episodes || []).length}/${record.episodeCount || (record.episodes || []).length} 集${record.seasonRating ? ` · 季度评分 ${record.seasonRating}` : ""}`
             : record.type === "电影" ? "电影" : `第 ${record.season ? `${record.season} 季 · ` : ""}第 ${record.episode || "?"} 集`;
           const sourceWatchCount = (record.traktHistory || []).filter(event => event.sourceActive !== false && !event.excluded).length;
           return <div className="watch-checkin-history-item" key={record.id}><MediaPoster item={posterItem} className="watch-checkin-history-poster" /><div className="watch-checkin-history-meta"><strong>{mediaTitle(record)}</strong><span>{recordMeta} · {record.date || ""} {record.time || ""}{sourceWatchCount > 1 ? ` · ${sourceWatchCount} 次观看` : ""}{record.tmdbRating ? ` · TMDB ${record.tmdbRating}` : ""}</span></div><button type="button" className="watch-checkin-remove" onClick={() => { if (window.confirm(`移除《${mediaTitle(record)}》这条记录吗？`)) onRemoveCheckin?.(record.id); }}>移除</button></div>;
@@ -8461,7 +8463,7 @@ export default function Workbench() {
     setSyncStatus(localCacheSaved
       ? `已同步 · ${nowText()}`
       : `已保存到云端；本机缓存写入失败，重新打开可从云端恢复 · ${nowText()}`);
-    return { summary: merged.summary, localCacheSaved, unmapped: merged.watchCheckins.filter(record => record.mode === "trakt-unmapped").reduce((total, record) => total + (record.traktHistory?.length || 0), 0) };
+    return { summary: merged.summary, localCacheSaved, unmapped: merged.watchCheckins.filter(record => record.mode === "trakt-unmapped").reduce((total, record) => total + (record.traktHistory || []).filter(event => event.sourceActive !== false && !event.excluded).length, 0) };
   }
 
   async function importBackup(event) {

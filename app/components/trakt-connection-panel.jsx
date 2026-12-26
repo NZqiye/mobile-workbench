@@ -11,10 +11,16 @@ function syncTime(value) {
     : "尚未同步";
 }
 
+function isMappedEvent(event) {
+  const season = event?.mappedSeason;
+  return season !== "" && season != null && Number.isInteger(Number(season)) && Number(season) >= 0
+    && Number.isInteger(Number(event.mappedEpisode)) && Number(event.mappedEpisode) > 0;
+}
+
 function canRetryEvent(event, allowNumber = false) {
-  return event?.id != null && (Number.isSafeInteger(Number(event.episodeTmdbId)) && Number(event.episodeTmdbId) > 0
-    || allowNumber && Number(event.season) > 0 && Number(event.episode) > 0)
-    && !(Number(event.mappedSeason) > 0 && Number(event.mappedEpisode) > 0);
+  const season = event?.season === "" || event?.season == null ? NaN : Number(event.season);
+  return event?.id != null && !isMappedEvent(event) && (Number.isSafeInteger(Number(event.episodeTmdbId)) && Number(event.episodeTmdbId) > 0
+    || allowNumber && Number.isInteger(season) && season >= 0 && Number(event.episode) > 0);
 }
 
 function partialSyncMessage(action, reason, automaticRetries = 0, providerName = "Trakt") {
@@ -362,8 +368,10 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
     let retryCount = 0;
     for (const record of watchCheckins) {
       if (record?.mode !== "trakt-unmapped") continue;
-      const events = record.traktHistory || [];
+      const history = record.traktHistory || [];
+      const events = history.filter(event => event && event.sourceActive !== false && !event.excluded && !isMappedEvent(event));
       unmappedCount += events.length;
+      if (!events.length) continue;
       const title = consultationsById.get(String(record.consultationId));
       const tmdbId = Number(record.tmdbId || title?.tmdbId);
       const mediaType = record.tmdbMediaType || title?.tmdbMediaType;
@@ -371,7 +379,7 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
       const eligibleCount = events.filter(event => canRetryEvent(event, allowNumberRetry)).length;
       if (eligibleCount === 0) continue;
       retryCount += eligibleCount;
-      retryRecords.push(record);
+      retryRecords.push(events.length === history.length ? record : { ...record, traktHistory: events });
       if (title) retryTitles.add(title);
     }
     return { unmappedCount, retryCount, retryRecords, retryTitles };

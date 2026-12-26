@@ -468,6 +468,45 @@ test('confirmed Ducklog remaps replace a wrong episode TMDB id and promote the e
   assert.equal(result.watchCheckins[0].source, 'Ducklog');
 });
 
+test('season 0 specials move into their own record without completing regular seasons', async () => {
+  const { mergeWatchImport } = await import('../lib/watch-import.js');
+  const existing = mappedFixture({ season: 1, episode: 1, at: 100, owner: 'ducklog:viewer' });
+  Object.assign(existing.consultations[0], {
+    source: 'Ducklog', platform: 'Ducklog', watchSourceAccountId: 'ducklog:viewer',
+    seasons: [{ id: 901, seasonNumber: 1, episodeCount: 2 }],
+    seasonProgress: { 1: [1] }, traktSeasonProgress: { 1: [1] }, status: '正在看',
+  });
+  const unmapped = {
+    id: 'trakt-tv-10-unmapped', consultationId: 'trakt-tv-10', tmdbId: 10, tmdbMediaType: 'tv', type: '综艺',
+    mode: 'trakt-unmapped', season: '', episodes: [], source: 'Ducklog',
+    traktHistory: [
+      { id: 'special-1', watchedAt: '2026-12-01T10:00:00.000Z', season: 0, episode: 1, episodeTmdbId: 501,
+        sourceAccountId: 'ducklog:viewer', sourceActive: true, sourceUpdatedAt: 100, mappingUpdatedAt: 100 },
+      { id: 'old-trakt', watchedAt: '2026-11-01T10:00:00.000Z', season: 1, episode: 41, episodeTmdbId: 999,
+        sourceAccountId: 'trakt:old', sourceActive: false, sourceUpdatedAt: 50, mappingUpdatedAt: 50 },
+    ],
+  };
+  existing.watchCheckins.push(unmapped);
+  const incoming = {
+    consultations: [structuredClone(existing.consultations[0])],
+    watchCheckins: [{ ...structuredClone(unmapped), traktHistory: [{ ...unmapped.traktHistory[0],
+      mappedSeason: 0, mappedEpisode: 1, mappingUpdatedAt: 200 }] }],
+    sourceSnapshot: { provider: 'ducklog', supportsRatings: false, accountId: 'ducklog:viewer',
+      complete: false, stable: false, partial: true, reason: 'metadata_remap' },
+  };
+  const result = mergeWatchImport(existing, incoming, 200);
+  const special = result.watchCheckins.find(item => item.mode === 'season' && item.season === '0');
+  assert.ok(special);
+  assert.deepEqual(special.episodes, [1]);
+  assert.equal(special.traktHistory[0].mappedSeason, 0);
+  assert.equal(special.traktHistory[0].mappedEpisode, 1);
+  const archived = result.watchCheckins.find(item => item.mode === 'trakt-unmapped');
+  assert.deepEqual(archived.traktHistory.map(event => event.id), ['old-trakt']);
+  assert.equal(archived.traktHidden, true);
+  assert.deepEqual(result.consultations[0].seasonProgress, { 1: [1], 0: [1] });
+  assert.equal(result.consultations[0].status, '正在看');
+});
+
 test('cloud copies with two confirmed mappings retain only the newest mapping globally', async () => {
   const { mergeTraktWatchHistory } = await import('../lib/watch-import.js');
   const old = mappedFixture().watchCheckins[0];

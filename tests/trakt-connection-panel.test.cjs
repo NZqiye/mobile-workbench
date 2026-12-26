@@ -310,6 +310,33 @@ test("Ducklog unmapped events without episode TMDB ids can retry by season and e
   h.unmount();
 });
 
+test("archived unmapped events are ignored while active season 0 specials remain retryable", async () => {
+  const ducklog = { ...connected, provider: "ducklog", providerName: "Ducklog", supportsRatings: false };
+  const title = { id: "trakt-tv-10", tmdbId: 10, tmdbMediaType: "tv", title: "Ducklog series", source: "Ducklog", platform: "Ducklog" };
+  const record = { id: "trakt-tv-10-unmapped", consultationId: title.id, tmdbId: 10, tmdbMediaType: "tv",
+    mode: "trakt-unmapped", season: "", episodes: [], traktHistory: [
+      { id: "special-1", season: 0, episode: 1, episodeTmdbId: 501, sourceAccountId: "ducklog:viewer", sourceActive: true },
+      { id: "archived-1", season: 1, episode: 41, episodeTmdbId: 999, sourceAccountId: "trakt:old", sourceActive: false },
+    ] };
+  const archivedOnly = await harness({ statuses: [ducklog], consultations: [title],
+    watchCheckins: [{ ...record, traktHistory: [record.traktHistory[1]] }] });
+  assert.doesNotMatch(textContent(archivedOnly.render().tree), /尝试映射/);
+  archivedOnly.unmount();
+
+  const payload = { consultations: [title], watchCheckins: [{ ...record, traktHistory: [
+    { ...record.traktHistory[0], mappedSeason: 0, mappedEpisode: 1 },
+  ] }], sourceSnapshot: { provider: "ducklog", complete: false, incremental: true } };
+  const h = await harness({ statuses: [ducklog], consultations: [title], watchCheckins: [record],
+    remapResult: { payload, summary: { mapped: 1, unmapped: 0 } }, applyResult: { localCacheSaved: true, unmapped: 0 } });
+  assert.equal(h.button("尝试映射（1）").props.disabled, false);
+  await h.button("尝试映射（1）").props.onClick();
+  const request = h.requests.find(item => item.url === "/api/trakt/remap");
+  const body = JSON.parse(request.options.body);
+  assert.deepEqual(body.watchCheckins[0].traktHistory.map(event => event.id), ["special-1"]);
+  assert.match(h.render().feedback, /匹配 1 次观看；当前仍有 0 条观看记录未匹配/);
+  h.unmount();
+});
+
 test("sync progress is visible only while the operation is running", async () => {
   let release;
   const gate = new Promise(resolve => { release = resolve; });
