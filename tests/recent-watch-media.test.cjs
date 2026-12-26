@@ -75,6 +75,64 @@ test("recent Trakt progress ignores excluded and inactive history events", async
   }], [{ id: "show", title: "示例剧", type: "电视剧", status: "正在看" }], "2026-12-12");
 
   assert.equal(record.episode, "8");
+  assert.equal(record.date, "2026-12-10");
+  assert.equal(record.time, "20:00:00");
+});
+
+test("Ducklog incremental watches outrank stale title progress and edit timestamps after a cloud merge", async () => {
+  const { convertTraktImport } = await import("../lib/trakt-import.js");
+  const { mergeWatchImport, mergeTraktWatchHistory } = await import("../lib/watch-import.js");
+  const { recentWatchedMedia } = await import("../lib/recent-watch-media.js");
+  const incoming = convertTraktImport({
+    provider: "ducklog", sourceAccountId: "ducklog:demo",
+    history: [{ id: 15, watched_at: "2026-12-26T11:15:00Z", type: "episode",
+      show: { title: "测试剧", ids: { tmdb: 42 } }, episode: { season: 1, number: 15, ids: { tmdb: 115 } } }],
+    seasons: { "42:1": { episodes: [{ id: 115, seasonNumber: 1, episodeNumber: 15 }] } },
+  });
+  const old = { id: "show", title: "测试剧", tmdbId: 42, tmdbMediaType: "tv", currentEpisode: "2",
+    watchedDate: "2026-12-23", time: "12/26 21:35", status: "正在看" };
+  const merged = mergeWatchImport({ consultations: [old] }, incoming);
+  const records = mergeTraktWatchHistory(merged.watchCheckins.map(item => ({ ...item, date: "2026-12-23", time: "23:22:00" })));
+  const [record] = recentWatchedMedia(records, merged.consultations, "2026-12-26");
+  assert.deepEqual([record.date, record.time, record.season, record.episode], ["2026-12-26", "19:15:00", "1", "15"]);
+});
+
+test("same-day title edits never replace a midnight rewatch and manual times sort as clocks", async () => {
+  const { recentWatchedMedia } = await import("../lib/recent-watch-media.js");
+  const checkins = [
+    { consultationId: "series", date: "2026-12-26", time: "00:00:00", mode: "season", season: "1", traktHistory: [
+      { watchedAt: "2026-12-25T16:00:00Z", mappedSeason: 1, mappedEpisode: 6 },
+      { watchedAt: "2026-12-25T23:50:00+08:00", mappedSeason: 1, mappedEpisode: 9 },
+    ] },
+    { id: "manual", title: "手动打卡", date: "2026-12-26", time: "12/26 08:09", episode: "3" },
+  ];
+  const titles = [{ id: "series", title: "重看", watchedDate: "2026-12-26", time: "12/26 21:20", currentEpisode: "3" }];
+  const before = structuredClone({ checkins, titles });
+  const records = recentWatchedMedia(checkins, titles, "2026-12-26");
+  assert.deepEqual(records.map(row => [row.title, row.time, row.episode]), [["手动打卡", "08:09", "3"], ["重看", "00:00:00", "6"]]);
+  assert.deepEqual({ checkins, titles }, before);
+});
+
+test("legacy episode groups and later manual check-ins retain their own date and progress", async () => {
+  const { recentWatchedMedia } = await import("../lib/recent-watch-media.js");
+  const titles = [{ id: "show", tmdbId: 42, title: "旧剧", watchedDate: "2026-12-26", currentEpisode: "1" }];
+  const checkin = { consultationId: "show", tmdbId: "", date: "2026-12-26", time: "12/26 19:30", mode: "season", season: "1",
+    traktHistory: [{ mappedEpisode: 4 }, { mappedEpisode: 9, sourceActive: false }] };
+  const records = recentWatchedMedia([checkin], titles, "2026-12-26");
+  assert.deepEqual(records.map(row => [row.time, row.episode]), [["19:30", "4"]]);
+  const mixed = { ...checkin, manualEpisodes: [5], traktHistory: [{ watchedAt: "2026-12-26T11:00:00Z", mappedEpisode: 4 }] };
+  assert.equal(recentWatchedMedia([mixed], titles, "2026-12-26")[0].episode, "5");
+});
+
+test("archived or excluded watches cannot put an expired title back in the recent list", async () => {
+  const { recentWatchedMedia } = await import("../lib/recent-watch-media.js");
+  const titles = [{ id: "show", title: "旧剧", status: "正在看", watchedDate: "2026-12-26" }];
+  const checkins = [{ consultationId: "show", date: "2026-12-26", mode: "season", season: "1", traktHistory: [
+    { watchedAt: "2026-12-19T15:59:59Z", mappedEpisode: 1 },
+    { watchedAt: "2026-12-26T06:00:00Z", mappedEpisode: 2, sourceActive: false },
+    { watchedAt: "2026-12-26T07:00:00Z", mappedEpisode: 3, excluded: true },
+  ] }];
+  assert.deepEqual(recentWatchedMedia(checkins, titles, "2026-12-26"), []);
 });
 
 for (const [today, firstDay, previousDay, nextDay] of [
