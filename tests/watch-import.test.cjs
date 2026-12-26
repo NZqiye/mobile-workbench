@@ -435,6 +435,39 @@ test('metadata remaps update watch status without changing Trakt rating ownershi
   assert.equal(result.watchCheckins.flatMap(item => item.traktHistory)[0].sourceAccountId, 'legacy');
 });
 
+test('confirmed Ducklog remaps replace a wrong episode TMDB id and promote the event to a season', async () => {
+  const { mergeWatchImport } = await import('../lib/watch-import.js');
+  const existing = mappedFixture({ owner: 'ducklog:viewer' });
+  existing.consultations[0].source = 'Ducklog';
+  existing.consultations[0].platform = 'Ducklog';
+  existing.consultations[0].watchSourceAccountId = 'ducklog:viewer';
+  const record = existing.watchCheckins[0];
+  record.source = 'Ducklog';
+  record.mode = 'trakt-unmapped';
+  record.season = '';
+  record.episodes = [];
+  record.traktHistory[0].episodeTmdbId = 999999;
+  delete record.traktHistory[0].mappedSeason;
+  delete record.traktHistory[0].mappedEpisode;
+  existing.consultations[0].seasonProgress = {};
+  existing.consultations[0].traktSeasonProgress = {};
+
+  const incoming = {
+    consultations: [structuredClone(existing.consultations[0])],
+    watchCheckins: [{ ...structuredClone(record), traktHistory: [{ ...record.traktHistory[0], episodeTmdbId: 101,
+      mappedSeason: 1, mappedEpisode: 1, mappingUpdatedAt: 200 }] }],
+    sourceSnapshot: { provider: 'ducklog', supportsRatings: false, accountId: 'ducklog:viewer',
+      complete: false, stable: false, partial: true, reason: 'metadata_remap' },
+  };
+  const result = mergeWatchImport(existing, incoming, 200);
+  const event = result.watchCheckins.flatMap(item => item.traktHistory)[0];
+  assert.equal(event.episodeTmdbId, 101);
+  assert.equal(event.mappedSeason, 1);
+  assert.equal(event.mappedEpisode, 1);
+  assert.equal(result.watchCheckins[0].mode, 'season');
+  assert.equal(result.watchCheckins[0].source, 'Ducklog');
+});
+
 test('cloud copies with two confirmed mappings retain only the newest mapping globally', async () => {
   const { mergeTraktWatchHistory } = await import('../lib/watch-import.js');
   const old = mappedFixture().watchCheckins[0];

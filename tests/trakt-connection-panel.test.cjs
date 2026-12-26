@@ -290,6 +290,46 @@ test("zero confirmed mappings keep all 266 unmatched Trakt history records and e
   h.unmount();
 });
 
+test("Ducklog unmapped events without episode TMDB ids can retry by season and episode number", async () => {
+  const ducklog = { ...connected, provider: "ducklog", providerName: "Ducklog", supportsRatings: false };
+  const title = { id: "trakt-tv-10", tmdbId: 10, tmdbMediaType: "tv", title: "Ducklog series", source: "Ducklog", platform: "Ducklog" };
+  const record = { id: "trakt-tv-10-unmapped", consultationId: title.id, tmdbId: 10, tmdbMediaType: "tv",
+    mode: "trakt-unmapped", season: "", episodes: [],
+    traktHistory: [{ id: "duck-event", season: 1, episode: 2, sourceAccountId: "ducklog:viewer" }] };
+  const payload = { consultations: [title], watchCheckins: [{ ...record, mode: "season", season: "1",
+    traktHistory: [{ ...record.traktHistory[0], episodeTmdbId: 102, mappedSeason: 1, mappedEpisode: 2 }] }],
+    sourceSnapshot: { provider: "ducklog", complete: false, incremental: true } };
+  const h = await harness({ statuses: [ducklog], consultations: [title], watchCheckins: [record],
+    remapResult: { payload, summary: { mapped: 1, unmapped: 0 } }, applyResult: { localCacheSaved: true, unmapped: 0 } });
+  assert.equal(h.button("尝试映射（1）").props.disabled, false);
+  await h.button("尝试映射（1）").props.onClick();
+  const request = h.requests.find(item => item.url === "/api/trakt/remap");
+  assert.equal(JSON.parse(request.options.body).provider, "ducklog");
+  assert.match(h.render().feedback, /匹配 1 次观看；当前仍有 0 条观看记录未匹配/);
+  assert.equal(h.render().summary.remapped, 1);
+  h.unmount();
+});
+
+test("sync progress is visible only while the operation is running", async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const h = await harness({
+    runSync: async options => {
+      options.onProgress("正在读取观看历史 · 第 1 页 / 2");
+      await gate;
+      return { imported: true, lastSyncedAt: "2026-12-06T00:00:00Z" };
+    },
+  });
+  const pending = h.button("增量更新").props.onClick();
+  await flush();
+  assert.match(textContent(h.render().tree), /正在读取观看历史 · 第 1 页 \/ 2/);
+  release();
+  await pending;
+  assert.doesNotMatch(textContent(h.render().tree), /正在读取观看历史/);
+  assert.equal(h.render().busy, "");
+  h.unmount();
+});
+
 test("a manual full sync forces a full import and uses its button label in partial feedback", async () => {
   const h = await harness({
     syncResult: { imported: true, partial: true, sourceSnapshot: { mode: "full", reason: "activity_check_unavailable" } },

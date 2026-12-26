@@ -266,6 +266,47 @@ test("Ducklog sync reads history only and records a non-rating source snapshot",
   assert.ok((await h.read()).document.syncWatermarks["ducklog:viewer"]);
 });
 
+test("Ducklog incremental sync reads the bounded history window even when activity timestamps stay unchanged", async () => {
+  const historyRequests = [];
+  const h = harness({
+    env: {
+      WATCH_PROVIDER: "ducklog", DUCKLOG_CLIENT_ID: "ducklog-client",
+      DUCKLOG_REDIRECT_URI: "https://workbench.test/api/trakt/callback",
+    },
+    fetch: async url => {
+      if (url.includes("/sync/last_activities")) return result({
+        movies: { watched_at: "2026-12-05T00:00:00Z" }, episodes: { watched_at: "2026-12-05T00:00:00Z" },
+      });
+      if (url.includes("/sync/history")) {
+        historyRequests.push(new URL(url));
+        return result([], 200, {
+          "X-Pagination-Page": "1", "X-Pagination-Page-Count": "0", "X-Pagination-Item-Count": "0",
+        });
+      }
+      throw new Error(`Unexpected Ducklog request: ${url}`);
+    },
+  });
+  await h.connected({ provider: "ducklog", accountId: "ducklog:viewer" });
+  const first = await (await h.context.traktSync(h.request("sync", { step: "start", verifyHistory: true }))).json();
+  assert.equal(first.mode, "full");
+  await readAllResources(h, first.syncId, {}, ["history"]);
+  assert.equal((await h.context.traktSync(h.request("sync", { step: "verify", syncId: first.syncId }))).status, 200);
+  assert.equal((await h.context.traktSync(h.request("sync", { step: "complete", syncId: first.syncId }))).status, 200);
+  historyRequests.length = 0;
+  const next = await (await h.context.traktSync(h.request("sync", { step: "start", verifyHistory: true }))).json();
+  assert.equal(next.unchanged, undefined);
+  assert.equal(next.mode, "incremental");
+  assert.ok(next.historyStartAt);
+  assert.ok(next.historyEndAt);
+  await readAllResources(h, next.syncId, {}, ["history"]);
+  const verified = await (await h.context.traktSync(h.request("sync", { step: "verify", syncId: next.syncId }))).json();
+  assert.equal(verified.sourceSnapshot.incremental, true);
+  assert.equal((await h.context.traktSync(h.request("sync", { step: "complete", syncId: next.syncId }))).status, 200);
+  const lastHistory = historyRequests.at(-1);
+  assert.equal(lastHistory.searchParams.get("start_at"), next.historyStartAt);
+  assert.equal(lastHistory.searchParams.get("end_at"), next.historyEndAt);
+});
+
 test("legacy Trakt credentials are never reported as a connected Ducklog account", async () => {
   const h = harness({ env: {
     WATCH_PROVIDER: "ducklog", DUCKLOG_CLIENT_ID: "ducklog-client",

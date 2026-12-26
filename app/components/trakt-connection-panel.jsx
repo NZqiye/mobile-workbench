@@ -11,8 +11,9 @@ function syncTime(value) {
     : "尚未同步";
 }
 
-function canRetryEvent(event) {
-  return event?.id != null && Number.isSafeInteger(Number(event.episodeTmdbId)) && Number(event.episodeTmdbId) > 0
+function canRetryEvent(event, allowNumber = false) {
+  return event?.id != null && (Number.isSafeInteger(Number(event.episodeTmdbId)) && Number(event.episodeTmdbId) > 0
+    || allowNumber && Number(event.season) > 0 && Number(event.episode) > 0)
     && !(Number(event.mappedSeason) > 0 && Number(event.mappedEpisode) > 0);
 }
 
@@ -348,6 +349,7 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
   const syncLabel = busy === "syncing" ? "更新中…" : "增量更新";
   const fullSyncAction = needsInitialSync ? "首次完整同步" : "完整同步";
   const fullSyncLabel = busy === "full-syncing" ? "同步中…" : fullSyncAction;
+  const allowNumberRetry = connection?.provider === "ducklog";
   const { unmappedCount, retryCount, retryRecords, retryTitles } = useMemo(() => {
     const consultationsById = new Map();
     for (const item of consultations) {
@@ -366,14 +368,14 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
       const tmdbId = Number(record.tmdbId || title?.tmdbId);
       const mediaType = record.tmdbMediaType || title?.tmdbMediaType;
       if (mediaType !== "tv" || !Number.isSafeInteger(tmdbId) || tmdbId <= 0) continue;
-      const eligibleCount = events.filter(canRetryEvent).length;
+      const eligibleCount = events.filter(event => canRetryEvent(event, allowNumberRetry)).length;
       if (eligibleCount === 0) continue;
       retryCount += eligibleCount;
       retryRecords.push(record);
       if (title) retryTitles.add(title);
     }
     return { unmappedCount, retryCount, retryRecords, retryTitles };
-  }, [consultations, watchCheckins]);
+  }, [consultations, watchCheckins, allowNumberRetry]);
   return <section className={`panel ${styles.panel}`} aria-label={`${providerName} 观影同步`} aria-busy={Boolean(busy) && !paused}>
     <div className="panel-head"><div><h2>{providerName} 观影同步</h2><p>播放器里记一次，观影记录自动带回来</p></div><span className={`tag ${connected ? styles.connected : ""}`}>{connected ? "已连接" : pending ? "等待授权" : "未连接"}</span></div>
     <p className={styles.description}>每天北京时间早上 7 点左右自动增量更新，首次同步会完整导入观影记录。</p>
@@ -389,7 +391,7 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
           </> : connected ? <>
             <button className={`chip-button ${needsInitialSync ? "" : styles.primary}`} type="button" disabled={Boolean(busy) || needsInitialSync} title={needsInitialSync ? "请先完成首次完整同步，再使用增量更新。" : undefined} onClick={() => synchronize(lifecycle.current.signal, false)}>{syncLabel}</button>
             <button className={`chip-button ${needsInitialSync ? styles.primary : ""}`} type="button" disabled={Boolean(busy)} onClick={() => synchronize(lifecycle.current.signal, true)}>{fullSyncLabel}</button>
-            {unmappedCount > 0 && <button className="chip-button" type="button" disabled={Boolean(busy) || retryCount === 0} title={retryCount ? "仅尝试带有单集 TMDB ID 的记录；匹配取决于 TMDB 是否能在对应剧集下找到相同单集 ID。" : "这些记录没有可用于精确映射的单集 TMDB ID。"} onClick={retryUnmapped}>{busy === "remapping" ? "映射中…" : `尝试映射（${retryCount}）`}</button>}
+            {unmappedCount > 0 && <button className="chip-button" type="button" disabled={Boolean(busy) || retryCount === 0} title={retryCount ? (allowNumberRetry ? "按季集编号或单集 TMDB ID 重新匹配；匹配取决于 TMDB 是否能找到对应剧集。" : "仅尝试带有单集 TMDB ID 的记录；匹配取决于 TMDB 是否能在对应剧集下找到相同单集 ID。") : "这些记录缺少可用于匹配的单集信息。"} onClick={retryUnmapped}>{busy === "remapping" ? "映射中…" : `尝试映射（${retryCount}）`}</button>}
           </>
             : <button className={`chip-button ${styles.primary}`} type="button" disabled={Boolean(busy) || !connection?.configured} onClick={connect}>{busy === "connecting" ? "准备授权…" : busy === "checking" ? "检查连接…" : pending ? `等待 ${providerName} 授权…` : connection?.needsAuthorization ? `重新授权 ${providerName}` : `连接 ${providerName}`}</button>}
           {!paused && !pending && (connected || connection?.pending) && <button className="chip-button" type="button" disabled={Boolean(busy)} onClick={() => setConfirmDisconnect(true)}>断开连接</button>}
@@ -398,6 +400,7 @@ export default function TraktConnectionPanel({ session, androidApp, onApply, onE
           {authorization?.authorizationUrl && <a className={styles.link} href={authorization.authorizationUrl} target="_blank" rel="noopener noreferrer" onClick={event => { if (androidApp) { event.preventDefault(); window.location.assign(authorization.authorizationUrl); } }}>打开 {providerName} 授权页</a>}
         </div>
         {confirmDisconnect && <div className={styles.confirm}><p>断开后停止同步，已经导入的记录会保留。</p><div className={styles.actions}><button className="chip-button" type="button" onClick={disconnect}>确认断开</button><button className="chip-button" type="button" onClick={() => setConfirmDisconnect(false)}>取消</button></div></div>}
+        {busy && feedback && <p className={styles.feedback} role="status">{feedback}</p>}
         {error && <p className={styles.error} role="alert">{error}</p>}
         {summary?.summary && <dl className={styles.results}>
           <div><dt>新增作品</dt><dd>{summary.summary.addedTitles} 部</dd></div>

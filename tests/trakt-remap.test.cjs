@@ -155,3 +155,35 @@ test('Ducklog remaps keep Ducklog provenance and never turn into a Trakt rating 
   assert.equal(result.payload.watchCheckins[0].traktHistory[0].mappedEpisode, 1);
 });
 
+test('Ducklog remaps fall back to season and episode numbers and correct the episode TMDB id', async () => {
+  const { buildTraktRemapPayload } = await import('../lib/trakt-remap.js');
+  const duckSource = { id: 'trakt-tv-10', tmdbId: 10, tmdbMediaType: 'tv', title: 'Ducklog series',
+    source: 'Ducklog', platform: 'Ducklog', watchSourceAccountId: 'ducklog:viewer' };
+  const result = await buildTraktRemapPayload({
+    consultations: [duckSource],
+    watchCheckins: [{ id: 'trakt-tv-10-unmapped', consultationId: 'trakt-tv-10', tmdbId: 10,
+      tmdbMediaType: 'tv', title: 'Ducklog series', mode: 'trakt-unmapped', season: '', episodes: [],
+      traktHistory: [
+        { id: 'duck-event-1', watchedAt: '2026-12-10T00:00:00Z', season: 1, episode: 2,
+          episodeTmdbId: 999999, sourceAccountId: 'ducklog:viewer' },
+        { id: 'duck-event-2', watchedAt: '2026-12-10T00:00:00Z', season: 1, episode: 1,
+          sourceAccountId: 'ducklog:viewer' },
+      ] }],
+    resolveDetails: async () => ({ seasons: [{ seasonNumber: 1, episodeCount: 2 }] }),
+    resolveSeason: async () => ({ episodes: [
+      { id: 101, seasonNumber: 1, episodeNumber: 1 },
+      { id: 102, seasonNumber: 1, episodeNumber: 2 },
+      { id: 999999, seasonNumber: 1, episodeNumber: 9 },
+    ] }),
+  }, 999);
+  assert.equal(result.summary.mapped, 2);
+  assert.equal(result.summary.unmapped, 0);
+  assert.equal(result.payload.source, 'ducklog');
+  const events = result.payload.watchCheckins[0].traktHistory;
+  assert.equal(events[0].episodeTmdbId, 102);
+  assert.equal(events[0].mappedSeason, 1);
+  assert.equal(events[0].mappedEpisode, 2);
+  assert.equal(events[1].episodeTmdbId, 101);
+  assert.equal(events[1].mappedEpisode, 1);
+});
+

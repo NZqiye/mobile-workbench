@@ -1,6 +1,6 @@
 # Ducklog 观影同步
 
-更新日期：2026-12-25。
+更新日期：2026-12-26。
 
 Ducklog 是工作台新增的观影来源，用来替代 Trakt 承担观看历史同步。切换后继续使用“设置 → 观影同步”卡片、每天北京时间 07:00 的定时任务和现有 TMDB 出口，不另建一套观影记录。Trakt 仍保留为可切换来源。
 
@@ -10,11 +10,12 @@ Ducklog 是工作台新增的观影来源，用来替代 Trakt 承担观看历�
 | --- | --- | --- |
 | 站点 / API | `https://ducklog.feifeiduck.cn` / `https://ducklog-api.feifeiduck.cn` | 服务端固定使用这两个域名 |
 | 授权 | OAuth 2 + PKCE S256，请求 `public offline_access` | 回调仍为 `/api/trakt/callback`，凭据仍单独加密保存 |
-| 观看历史 | `/sync/history`，读取电影和单集的 `watched_at` | 首次完整同步后按增量时间窗口更新 |
-| 活动检查 | `/sync/last_activities` | 只比较电影、单集观看时间 |
+| 观看历史 | `/sync/history`，读取电影和单集的 `watched_at` | 首次完整同步后按增量时间窗口更新；Ducklog 每次增量都读取窗口，不因活动时间戳未变而跳过 |
+| 活动检查 | `/sync/last_activities` | 只用于记录快照哈希与读取完整性校验，不作为 Ducklog 的“无变化”依据 |
 | 待看清单 | 支持 Trakt 兼容的 `/sync/watchlist` 子集 | 搜索后加入待看时写入当前来源 |
 | 评分、评论、收藏、自定义清单 | 不支持，或当前实现不调用相关接口 | 不读取 `/sync/ratings*`、`/users/settings`、`/sync/collection*`、`/comments*`、`/checkin` |
 | 作品 ID | 电影、剧集、季和单集的 `ids.trakt` 等于 TMDB ID | 缺少 `ids.tmdb` 时用 `ids.trakt` 作为 TMDB ID；新导入条目不写 Trakt ID |
+| 单集匹配 | 观看历史带季、集编号，部分单集 ID 与 TMDB 不一致 | Ducklog 单集优先按季、集编号匹配 TMDB，再按单集 ID 匹配；匹配后把事件修正为 TMDB 单集 ID |
 
 ## 切换后的数据规则
 

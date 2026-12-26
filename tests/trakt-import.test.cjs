@@ -273,3 +273,35 @@ test('Ducklog treats ids.trakt as TMDB IDs and keeps history separate from Trakt
   assert.equal(result.watchCheckins[0].traktHistory[0].episodeTraktId, '');
   assert.equal(result.importSummary.ratings, 0);
 });
+
+test('Ducklog maps episodes by season and episode number when the episode ids do not match TMDB', async () => {
+  const { buildTraktImportPage } = await import('../lib/trakt-import.js');
+  const result = await buildTraktImportPage({
+    provider: 'ducklog', sourceAccountId: 'ducklog:viewer',
+    history: [
+      { id: 502, action: 'scrobble', watched_at: '2026-12-01T12:00:00.000Z',
+        show: { title: 'Ducklog series', year: 2024, ids: { trakt: 10 } },
+        episode: { season: 2, number: 3, ids: { trakt: 999999 } } },
+      { id: 503, action: 'scrobble', watched_at: '2026-12-02T12:00:00.000Z',
+        show: { title: 'Ducklog series', year: 2024, ids: { trakt: 10 } },
+        episode: { season: 2, number: 1, ids: {} } },
+    ],
+    resolveDetails: async () => ({ title: 'Ducklog series', seasons: [{ id: 900, seasonNumber: 2, episodeCount: 3 }] }),
+    resolveSeason: async () => ({ episodes: [
+      { id: 201, seasonNumber: 2, episodeNumber: 1 },
+      { id: 999999, seasonNumber: 2, episodeNumber: 2 },
+      { id: 203, seasonNumber: 2, episodeNumber: 3 },
+    ] }),
+  }, 300);
+  assert.equal(result.importSummary.unresolvedEvents, 0);
+  const record = result.watchCheckins.find(item => item.mode === 'season');
+  assert.equal(record.season, '2');
+  assert.deepEqual(record.episodes, [1, 3]);
+  const events = record.traktHistory;
+  assert.equal(events[0].episodeTmdbId, 203);
+  assert.equal(events[0].mappedSeason, 2);
+  assert.equal(events[0].mappedEpisode, 3);
+  assert.equal(events[1].episodeTmdbId, 201);
+  assert.equal(events[1].mappedEpisode, 1);
+  assert.deepEqual(result.consultations[0].seasonProgress['2'], [1, 3]);
+});
