@@ -38,6 +38,8 @@ function isMovie(item) {
 
 function TicketDialog({ titleId, onDismiss, children }) {
   const dialogRef = useRef(null);
+  const dismissRef = useRef(onDismiss);
+  dismissRef.current = onDismiss;
   useEffect(() => {
     const dialog = dialogRef.current;
     const workArea = dialog.closest(".work-area");
@@ -46,7 +48,13 @@ function TicketDialog({ titleId, onDismiss, children }) {
     if (workArea) workArea.style.overflow = "hidden";
     document.body.style.overflow = "hidden";
     dialog.showModal();
+    const nativeBack = (event) => {
+      event.preventDefault();
+      dismissRef.current();
+    };
+    window.addEventListener("qiye-modal-back", nativeBack);
     return () => {
+      window.removeEventListener("qiye-modal-back", nativeBack);
       dialog.close();
       if (workArea) workArea.style.overflow = previousOverflow;
       document.body.style.overflow = bodyOverflow;

@@ -56,6 +56,7 @@ import "./components/app-motion.css";
 import "./components/workbench-polish.css";
 import "./components/readability.css";
 import "./components/glass-surfaces.css";
+import "./components/android-mobile.css";
 
 function hasChineseText(value) {
   return /[㐀-鿿]/.test(String(value || ""));
@@ -1423,14 +1424,33 @@ function PetCompanionCard({ supplies, action, onUse, onRest }) {
 }
 
 function SkillOverview({ open, skills, activePage, stats, session, onClose, onSelect }) {
+  const dialogRef = useRef(null);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!open || !dialog) return undefined;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const workArea = document.querySelector(".work-area");
+    const previousOverflow = workArea?.style.overflow;
+    const bodyOverflow = document.body.style.overflow;
+    if (workArea) workArea.style.overflow = "hidden";
+    document.body.style.overflow = "hidden";
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      if (workArea) workArea.style.overflow = previousOverflow;
+      document.body.style.overflow = bodyOverflow;
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, [open]);
   if (!open) return null;
   return (
+    <dialog ref={dialogRef} className="overview-dialog" aria-labelledby="skill-overview-title" onCancel={(event) => { event.preventDefault(); onClose(); }}>
     <section className="overview-drawer" aria-label="技能总览">
       <div className="overview-backdrop" onClick={onClose} />
       <div className="overview-panel">
         <div className="panel-head">
           <div>
-            <h2>技能总览</h2>
+            <h2 id="skill-overview-title">技能总览</h2>
             <p>从这里快速进入每个小技能</p>
           </div>
           <button className="chip-button" type="button" onClick={onClose}>关闭</button>
@@ -1441,8 +1461,8 @@ function SkillOverview({ open, skills, activePage, stats, session, onClose, onSe
             <strong>{pageNames[activePage]}</strong>
           </div>
           <div>
-            <span>待整理</span>
-            <strong>{stats.consultations}</strong>
+            <span>今日待办</span>
+            <strong>{stats.todayPending} 条</strong>
           </div>
           <div>
             <span>模式</span>
@@ -1469,6 +1489,7 @@ function SkillOverview({ open, skills, activePage, stats, session, onClose, onSe
         </div>
       </div>
     </section>
+    </dialog>
   );
 }
 
@@ -1945,6 +1966,22 @@ function useLiveClock() {
     return () => clearInterval(timer);
   }, []);
   return clock;
+}
+
+function useCalendarDay() {
+  const [day, setDay] = useState(() => todayKey());
+  useEffect(() => {
+    const refresh = () => setDay(todayKey());
+    const timer = setInterval(refresh, 30000);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, []);
+  return day;
 }
 
 function ClockText() {
@@ -2876,8 +2913,10 @@ function IndexTrackerBoard({ onItemsChange }) {
   async function loadTracker(force = false, targetItems = itemsRef.current) {
     const requestId = ++trackerRequestRef.current;
     const requestUrl = buildIndexTrackerUrl(targetItems);
-    const cache = readStorage("indexTrackerCache", null);
-    if (!force && cache?.version === indexTrackerCacheVersion && cache?.requestUrl === requestUrl && Date.now() - cache.savedAt < marketRefreshInterval) {
+    const saved = readStorage("indexTrackerCache", null);
+    const hasPrices = saved?.data?.markets?.length || saved?.data?.funds?.length;
+    const cache = hasPrices && saved.version === indexTrackerCacheVersion && saved.requestUrl === requestUrl ? saved : null;
+    if (!force && cache && Date.now() - cache.savedAt < marketRefreshInterval) {
       setTrackerData(cache.data);
       setStatus(`缓存追踪 · ${nowText(new Date(cache.savedAt))}`);
       return;
@@ -2887,11 +2926,21 @@ function IndexTrackerBoard({ onItemsChange }) {
     try {
       const response = await fetch(requestUrl);
       const data = await response.json();
+      const errors = Array.isArray(data?.errors) ? data.errors : [];
       if (requestId !== trackerRequestRef.current) return;
-      setTrackerData(data);
-      writeStorage("indexTrackerCache", { version: indexTrackerCacheVersion, requestUrl, savedAt: Date.now(), data });
-      const hasError = Array.isArray(data.errors) && data.errors.length > 0;
-      setStatus(`${hasError ? "部分数据已更新" : "指数追踪已更新"} · ${nowText()}`);
+      const missingSymbols = new Set(targetItems.map((item) => item.marketSymbol).filter(Boolean));
+      const missingCodes = new Set(targetItems.map((item) => item.fundCode).filter(Boolean));
+      const markets = (data.markets || []).filter((quote) => missingSymbols.delete(quote.symbol));
+      const funds = (data.funds || []).filter((quote) => missingCodes.delete(quote.code));
+      if (!response.ok || (!markets.length && !funds.length)) throw new Error(errors[0] || "指数追踪读取失败");
+      const partial = errors.length || missingSymbols.size || missingCodes.size;
+      const previousMarkets = (cache?.data?.markets || []).filter((quote) => missingSymbols.has(quote.symbol));
+      const previousFunds = (cache?.data?.funds || []).filter((quote) => missingCodes.has(quote.code));
+      const next = { ...data, markets: [...markets, ...previousMarkets], funds: [...funds, ...previousFunds] };
+      const savedAt = previousMarkets.length || previousFunds.length ? cache.savedAt : Date.now();
+      setTrackerData(next);
+      writeStorage("indexTrackerCache", { version: indexTrackerCacheVersion, requestUrl, savedAt, data: next });
+      setStatus(`${partial ? "部分数据已更新" : "指数追踪已更新"} · ${nowText()}`);
     } catch {
       if (requestId !== trackerRequestRef.current) return;
       if (cache?.data) {
@@ -3262,8 +3311,9 @@ function FundBoard({ onPortfolioChange }) {
     }
 
     const codes = savedPortfolio.map((item) => item.code).filter(Boolean).join(",");
-    const cache = readStorage("fundCache", null);
-    if (!force && cache?.version === fundCacheVersion && Date.now() - cache.savedAt < marketRefreshInterval) {
+    const saved = readStorage("fundCache", null);
+    const cache = saved?.version === fundCacheVersion && saved.quotes?.length ? saved : null;
+    if (!force && cache && Date.now() - cache.savedAt < marketRefreshInterval) {
       const nextFunds = mergeFundBoardData(cache.quotes || [], savedPortfolio);
       setFunds(nextFunds);
       setStatus(`缓存持仓 · ${nowText(new Date(cache.savedAt))}`);
@@ -3280,11 +3330,17 @@ function FundBoard({ onPortfolioChange }) {
       const response = await fetch(`/api/fund-quotes?codes=${encodeURIComponent(codes)}`);
       const data = await response.json();
       const quotes = Array.isArray(data.quotes) ? data.quotes : [];
-      const nextFunds = mergeFundBoardData(quotes, savedPortfolio);
+      const errors = Array.isArray(data.errors) ? data.errors : [];
+      if (!response.ok || !quotes.length) throw new Error(errors[0] || "基金估值读取失败");
       if (requestId !== fundRequestRef.current) return;
+      const returnedCodes = new Set(quotes.map((quote) => quote.code));
+      const heldCodes = new Set(savedPortfolio.map((item) => item.code));
+      const previousQuotes = (cache?.quotes || []).filter((quote) => heldCodes.has(quote.code) && !returnedCodes.has(quote.code));
+      const nextQuotes = [...quotes, ...previousQuotes];
+      const nextFunds = mergeFundBoardData(nextQuotes, savedPortfolio);
       setFunds(nextFunds);
-      writeStorage("fundCache", { version: fundCacheVersion, savedAt: Date.now(), quotes });
-      setStatus(`${nextFunds.length ? "基金持仓已更新" : "还没有基金持仓"} · ${nowText()}`);
+      writeStorage("fundCache", { version: fundCacheVersion, savedAt: previousQuotes.length && cache?.savedAt ? cache.savedAt : Date.now(), quotes: nextQuotes });
+      setStatus(`${nextFunds.length ? (errors.length || previousQuotes.length ? "部分估值已更新" : "基金持仓已更新") : "还没有基金持仓"} · ${nowText()}`);
     } catch {
       if (requestId !== fundRequestRef.current) return;
       if (cache?.quotes) {
@@ -5054,7 +5110,7 @@ async function fetchTmdbResults(keyword) {
   return Array.isArray(data.results) ? data.results : [];
 }
 
-function WatchSchedule({ items = [], compact = false, activeView = "today", tmdbResults = [], tmdbStatus, tmdbSections = [], tmdbRecommendationStatus, animeRecommendationInfo, onSearchTmdb, onImportTmdb, onLoadRecommendations, onSyncTmdbWatchlist, onRefreshTmdbTracked, onDeleteItem, onWatchCheckin, onSyncTmdbRating, onRemoveCheckin, onRefreshWatchCheckins, syncStatus = "", watchCheckins = [] }) {
+function WatchSchedule({ items = [], compact = false, activeView = "today", tmdbResults = [], tmdbStatus, tmdbSections = [], tmdbRecommendationStatus, animeRecommendationInfo, onSearchTmdb, onImportTmdb, onLoadRecommendations, onSyncTmdbWatchlist, onRefreshTmdbTracked, onDeleteItem, onWatchCheckin, onSyncTmdbRating, onRemoveCheckin, onRefreshWatchCheckins, syncStatus = "", watchCheckins = [], recentWatched: providedRecentWatched }) {
   const today = new Date();
   const [expanded, setExpanded] = useState(false);
   const [tmdbQuery, setTmdbQuery] = useState("");
@@ -5068,7 +5124,7 @@ function WatchSchedule({ items = [], compact = false, activeView = "today", tmdb
   const [recommendationMode, setRecommendationMode] = useState("hot");
   const [recommendationExpanded, setRecommendationExpanded] = useState(false);
   const allItems = Array.isArray(items) ? items : [];
-  const recentWatched = recentWatchedMedia(watchCheckins, allItems, todayKey());
+  const recentWatched = providedRecentWatched ?? recentWatchedMedia(watchCheckins, allItems, todayKey());
   const managedWatchItems = allItems.filter((item) => item.status !== "已归档");
   const watchListKeyword = watchListQuery.trim();
   const hasActiveWatchFilter = Boolean(watchListKeyword) || watchListStatus !== "all";
@@ -5219,11 +5275,29 @@ function WatchSchedule({ items = [], compact = false, activeView = "today", tmdb
     if (!onDeleteItem) return;
     if (window.confirm(`确定把《${item.title}》移出片单吗？`)) onDeleteItem(item.id);
   }
-  function itemsForDate(dateKey) {
-    return watchEntriesForDate(allItems.filter((item) => !["看过的剧", "暂停/弃剧", "已归档"].includes(item.status)), dateKey);
-  }
+  const todayDateKey = toDateKey(today);
+  const calendarEntries = useMemo(() => {
+    const byDate = new Map();
+    const add = (dateKey, entry) => {
+      if (!dateKey) return;
+      if (!byDate.has(dateKey)) byDate.set(dateKey, []);
+      byDate.get(dateKey).push(entry);
+    };
+    for (const item of allItems) {
+      if (["看过的剧", "暂停/弃剧", "已归档"].includes(item.status)) continue;
+      if (Array.isArray(item.episodeSchedule) && item.episodeSchedule.length) {
+        for (const episode of item.episodeSchedule) {
+          add(episode.date, { ...item, nextAirDate: episode.date, updateEpisode: episode.episode, episodeTitle: episode.title || "", season: episode.season || item.season });
+        }
+      } else if (item.nextAirDate) {
+        for (const entry of watchEntriesForDate([item], item.nextAirDate)) add(item.nextAirDate, entry);
+      }
+    }
+    return byDate;
+  }, [allItems]);
+  const itemsForDate = (dateKey) => calendarEntries.get(dateKey) || [];
 
-  const week = Array.from({ length: 7 }, (_, index) => {
+  const week = useMemo(() => Array.from({ length: 7 }, (_, index) => {
     const date = new Date(today);
     date.setDate(today.getDate() + index);
     const dateKey = toDateKey(date);
@@ -5232,12 +5306,12 @@ function WatchSchedule({ items = [], compact = false, activeView = "today", tmdb
       dateKey,
       updates: itemsForDate(dateKey),
     };
-  });
+  }), [todayDateKey, calendarEntries]);
   const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
   const monthGridStart = new Date(monthStart);
   const mondayOffset = (monthStart.getDay() + 6) % 7;
   monthGridStart.setDate(monthStart.getDate() - mondayOffset);
-  const monthDays = Array.from({ length: 42 }, (_, index) => {
+  const monthDays = useMemo(() => Array.from({ length: 42 }, (_, index) => {
     const date = new Date(monthGridStart);
     date.setDate(monthGridStart.getDate() + index);
     const dateKey = toDateKey(date);
@@ -5247,10 +5321,12 @@ function WatchSchedule({ items = [], compact = false, activeView = "today", tmdb
       inMonth: date.getMonth() === today.getMonth(),
       updates: itemsForDate(dateKey),
     };
-  });
+  }), [todayDateKey, calendarEntries]);
   const calendarDays = expanded ? monthDays : week;
-  const [selectedDate, setSelectedDate] = useState(week[0].dateKey);
-  const selected = monthDays.find((day) => day.dateKey === selectedDate) || week[0];
+  const [selectedDate, setSelectedDate] = useState(todayDateKey);
+  useEffect(() => { setSelectedDate(todayDateKey); }, [todayDateKey]);
+  const selected = calendarDays.find((day) => day.dateKey === selectedDate) || week[0];
+  const visibleSelectedDate = selected.dateKey;
   const selectedSummary = dayUpdateSummary(selected.updates);
   const timeline = selected.updates
     .flatMap((item) => {
@@ -5307,7 +5383,7 @@ function WatchSchedule({ items = [], compact = false, activeView = "today", tmdb
               {calendarDays.map((day) => {
                 const summary = dayUpdateSummary(day.updates);
                 return (
-                  <button className={watchCalendarStyles.day} type="button" key={day.dateKey} data-outside-month={day.inMonth === false} aria-label={`${day.dateKey} · ${summary.shows ? `${summary.shows} 部剧，${summary.episodes} 集更新` : "暂无更新"}`} aria-current={day.dateKey === week[0].dateKey ? "date" : undefined} aria-pressed={day.dateKey === selectedDate} aria-controls="watch-calendar-updates" title={day.updates.map((item) => `${mediaTitle(item)}${item.updateEpisode ? ` · 第${item.updateEpisode}集` : ""}`).join("\n")} onClick={() => setSelectedDate(day.dateKey)}>
+                  <button className={watchCalendarStyles.day} type="button" key={day.dateKey} data-outside-month={day.inMonth === false} aria-label={`${day.dateKey} · ${summary.shows ? `${summary.shows} 部剧，${summary.episodes} 集更新` : "暂无更新"}`} aria-current={day.dateKey === week[0].dateKey ? "date" : undefined} aria-pressed={day.dateKey === visibleSelectedDate} aria-controls="watch-calendar-updates" title={day.updates.map((item) => `${mediaTitle(item)}${item.updateEpisode ? ` · 第${item.updateEpisode}集` : ""}`).join("\n")} onClick={() => setSelectedDate(day.dateKey)}>
                     {!expanded && <span className={watchCalendarStyles.weekday}>{weekdayText(day.date)}</span>}
                     <strong>{day.date.getDate()}</strong>
                     <i className={watchCalendarStyles.indicator} data-level={summary.level} aria-hidden="true" />
@@ -6084,7 +6160,7 @@ function formatWeight(value) {
   return Number.isFinite(number) && number > 0 ? number.toFixed(2) : '--';
 }
 
-function ExerciseTracker({ view = "weight", records, weightRecords, onAdd, onDelete, onAddWeight, onDeleteWeight }) {
+function ExerciseTracker({ view = "weight", records, weightRecords, onAdd, onDelete, onAddWeight, onDeleteWeight, today = todayKey() }) {
   const [trendMetric, setTrendMetric] = useState('minutes');
   const [exerciseType, setExerciseType] = useState('running');
   const [distanceKm, setDistanceKm] = useState('');
@@ -6092,9 +6168,11 @@ function ExerciseTracker({ view = "weight", records, weightRecords, onAdd, onDel
   const [calories, setCalories] = useState('');
   const [opponent, setOpponent] = useState('');
   const [score, setScore] = useState('');
-  const [exerciseDate, setExerciseDate] = useState(todayKey());
+  const [exerciseDateOverride, setExerciseDateOverride] = useState('');
   const [weightInput, setWeightInput] = useState('');
-  const [weightDate, setWeightDate] = useState(todayKey());
+  const [weightDateOverride, setWeightDateOverride] = useState('');
+  const exerciseDate = exerciseDateOverride || today;
+  const weightDate = weightDateOverride || today;
   const selectedExerciseType = exerciseTypes.find((item) => item.id === exerciseType) || legacyExerciseTypes[exerciseType];
   const distanceValue = Number(distanceKm);
   const durationValue = Number(duration);
@@ -6102,7 +6180,7 @@ function ExerciseTracker({ view = "weight", records, weightRecords, onAdd, onDel
     ? Math.round(durationValue * (selectedExerciseType?.calPerMin || 6))
     : 0;
   const liveTableTennisScore = isTableTennisType(exerciseType) ? parseTableTennisScore(score) : null;
-  const todayRecords = records.filter((item) => item.date === todayKey());
+  const todayRecords = records.filter((item) => item.date === today);
   const todayTableTennisRecords = todayRecords.filter(isTableTennisRecord);
   const todayOtherExerciseRecords = todayRecords.filter((item) => !isTableTennisRecord(item));
   const todayMatchStats = tableTennisStats(todayRecords);
@@ -6178,7 +6256,7 @@ function ExerciseTracker({ view = "weight", records, weightRecords, onAdd, onDel
       duration: dur,
       calories: cal,
     };
-    if (isTableTennisType(exerciseType)) item.date = exerciseDate || todayKey();
+    if (isTableTennisType(exerciseType)) item.date = exerciseDate || today;
     if (exerciseType === 'running' || exerciseType === 'walking') {
       if (Number.isFinite(distanceValue) && distanceValue > 0) item.distanceKm = Math.round(distanceValue * 10) / 10;
     }
@@ -6193,7 +6271,7 @@ function ExerciseTracker({ view = "weight", records, weightRecords, onAdd, onDel
     setCalories('');
     setOpponent('');
     setScore('');
-    setExerciseDate(todayKey());
+    setExerciseDateOverride('');
   }
 
   function selectExerciseType(typeId) {
@@ -6208,19 +6286,19 @@ function ExerciseTracker({ view = "weight", records, weightRecords, onAdd, onDel
   function submitWeight(event) {
     event.preventDefault();
     const value = Number(weightInput);
-    const date = String(weightDate || todayKey()).trim();
-    if (!Number.isFinite(value) || value < 0) return;
+    const date = String(weightDate || today).trim();
+    if (!Number.isFinite(value) || value <= 0) return;
     onAddWeight({
       id: selectedWeightRecord?.id || undefined,
       date,
       weight: Math.round(value * 100) / 100,
     });
     setWeightInput('');
-    setWeightDate(todayKey());
+    setWeightDateOverride('');
   }
 
   function selectWeightDay(day) {
-    setWeightDate(day.dateKey);
+    setWeightDateOverride(day.dateKey === today ? '' : day.dateKey);
     setWeightInput(day.weightRecord?.weight > 0 ? String(day.weightRecord.weight) : '');
   }
 
@@ -6264,8 +6342,8 @@ function ExerciseTracker({ view = "weight", records, weightRecords, onAdd, onDel
         </div>
         <form className="weight-form" onSubmit={submitWeight}>
           <label>
-            <span>{weightDate === todayKey() ? '今日体重(kg)' : `${weightDate} 体重(kg)`}</span>
-            <input name="weight" type="number" min="0" step="0.01" inputMode="decimal" value={weightInput} onChange={(event) => {
+            <span>{weightDate === today ? '今日体重(kg)' : `${weightDate} 体重(kg)`}</span>
+            <input name="weight" type="number" min="0.01" step="0.01" inputMode="decimal" required value={weightInput} onChange={(event) => {
               const nextValue = event.target.value;
               if (/^\d*(?:\.\d{0,2})?$/.test(nextValue)) setWeightInput(nextValue);
             }} placeholder={'如 65.50'} />
@@ -6305,7 +6383,7 @@ function ExerciseTracker({ view = "weight", records, weightRecords, onAdd, onDel
           {isTableTennisType(exerciseType) && (
             <label>
               <span>对战日期</span>
-              <input name="exerciseDate" type="date" value={exerciseDate} max={todayKey()} onChange={(e) => setExerciseDate(e.target.value)} required />
+              <input name="exerciseDate" type="date" value={exerciseDate} max={today} onChange={(e) => setExerciseDateOverride(e.target.value === today ? '' : e.target.value)} required />
             </label>
           )}
           {(exerciseType === 'running' || exerciseType === 'walking') && (
@@ -6385,7 +6463,7 @@ function ExerciseTracker({ view = "weight", records, weightRecords, onAdd, onDel
                 <span className="table-tennis-result-badge">{exerciseResultLabel(result) || '—'}</span>
                 <div className="table-tennis-match-main">
                   <strong>{item.opponent ? `对 ${item.opponent}` : '未填写对手'}</strong>
-                  <small>{item.date === todayKey() ? '今天' : String(item.date || '').slice(5).replace('-', '/')} · {item.score ? `比分 ${item.score}` : '未填写比分'} · {item.duration || 0} 分钟 · {item.time || ''}</small>
+                  <small>{item.date === today ? '今天' : String(item.date || '').slice(5).replace('-', '/')} · {item.score ? `比分 ${item.score}` : '未填写比分'} · {item.duration || 0} 分钟 · {item.time || ''}</small>
                 </div>
                 <button type="button" onClick={() => onDelete(item.id)}>删除</button>
               </div>
@@ -6589,6 +6667,7 @@ export default function Workbench() {
   const [waterTarget, setWaterTarget] = useState(defaultWaterTarget);
   const [habits, setHabits] = useState([]);
   const [done, setDone] = useState({});
+  const doneDayRef = useRef("");
   const [session, setSession] = useState(null);
   const currentSession = useRef(session);
   currentSession.current = session;
@@ -6602,6 +6681,7 @@ export default function Workbench() {
   const [displayMode, setDisplayMode] = useState("mobile");
   const [androidApp, setAndroidApp] = useState(false);
   const [storageLoaded, setStorageLoaded] = useState(false);
+  const widgetDate = useCalendarDay();
   const [nativeConnection, setNativeConnection] = useState(0);
   const [ponyTheme, setPonyTheme] = useState("jade");
   const [tmdbResults, setTmdbResults] = useState([]);
@@ -6949,7 +7029,10 @@ export default function Workbench() {
     setBookShelf(readStorage("bookShelf", []));
     setWaterTarget(readStorage("waterTarget", defaultWaterTarget));
     setHabits(readStorage("habits", readStorage("checkins", [])));
-    setDone(readStorage(`done:${todayKey()}`, {}));
+    const bootDate = todayKey();
+    const savedDone = readStorage(`done:${bootDate}`, {});
+    doneDayRef.current = bootDate;
+    setDone(savedDone);
     setPetSupplies({ ...defaultPetSupplies, ...readStorage("petSupplies", defaultPetSupplies) });
     setStorageLoaded(true);
     const applyResponsiveMode = () => {
@@ -6993,7 +7076,13 @@ export default function Workbench() {
     loadTmdbRecommendations();
   }, [activePage, storageLoaded]);
 
-  const widgetDate = todayKey();
+  useLayoutEffect(() => {
+    if (!storageLoaded || doneDayRef.current === widgetDate) return;
+    const next = readStorage(`done:${widgetDate}`, {});
+    doneDayRef.current = widgetDate;
+    setDone(next);
+  }, [storageLoaded, widgetDate]);
+
   useEffect(() => {
     if (!storageLoaded || (activePage !== "consultations" && !androidApp)) return;
     if (!consultations.some((item) => item.tmdbId && (item.tmdbMediaType || "tv") !== "movie")) return;
@@ -7006,21 +7095,27 @@ export default function Workbench() {
 
   const stats = useMemo(() => {
     const finishedHabits = habits.filter((item) => done[item.id]).length;
-    const todayPlans = plans.filter((plan) => plan.date === todayKey());
+    const todayPlans = plans.filter((plan) => plan.date === widgetDate);
     const finishedPlans = todayPlans.filter((plan) => plan.status === "已完成").length;
     return {
       checkin: `${finishedHabits}/${habits.length}`,
       plans: `${finishedPlans}/${todayPlans.length}`,
       pendingTasks: plans.filter((plan) => plan.status !== "已完成").length,
+      todayPending: todayPlans.filter((plan) => plan.status !== "已完成").length,
       notes: `${notes.length} 条`,
-      dietToday: dietRecords.filter((item) => item.date === todayKey()).length,
+      dietToday: dietRecords.filter((item) => item.date === widgetDate).length,
       consultations: visibleConsultations.filter((item) => item.status !== "已归档").length,
-      exerciseToday: exerciseRecords.filter((item) => item.date === todayKey()).length,
+      exerciseToday: exerciseRecords.filter((item) => item.date === widgetDate).length,
     };
-  }, [visibleConsultations, dietRecords, exerciseRecords, done, habits, notes, plans]);
+  }, [visibleConsultations, dietRecords, exerciseRecords, done, habits, notes, plans, widgetDate]);
 
-  const recentWatched = recentWatchedMedia(visibleWatchCheckins, visibleConsultations, todayKey()).slice(0, 3);
-  const todayPlans = plans.filter((plan) => plan.date === todayKey() && plan.status !== "已完成").slice(0, 3);
+  const recentWatched = useMemo(() => (
+    activePage === "today" || (activePage === "consultations" && consultationView === "recent")
+      ? recentWatchedMedia(visibleWatchCheckins, visibleConsultations, widgetDate)
+      : []
+  ), [activePage, consultationView, visibleWatchCheckins, visibleConsultations, widgetDate]);
+  const pendingTodayPlans = plans.filter((plan) => plan.date === widgetDate && plan.status !== "已完成");
+  const todayPlans = pendingTodayPlans.slice(0, 3);
 
   useEffect(() => {
     bottomNavRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({
@@ -7030,12 +7125,13 @@ export default function Workbench() {
     });
   }, [activePage, displayMode]);
 
-  function switchPage(page) {
+  function switchPage(page, watchView = "today") {
     setActivePage(page);
-    if (page === "consultations") setConsultationView("today");
+    if (page === "consultations") setConsultationView(watchView);
     try { localStorage.setItem(key("activePage"), page); } catch {}
     setMenuOpen(false);
-    if (androidApp) document.querySelector(".work-area")?.scrollTo({ top: 0 });
+    document.querySelector(".work-area")?.scrollTo({ top: 0 });
+    document.querySelector(".content")?.scrollTo({ top: 0 });
   }
 
   useEffect(() => {
@@ -7102,6 +7198,7 @@ export default function Workbench() {
     if (!androidApp) return;
     const back = () => {
       if (!window.dispatchEvent(new Event("qiye-reader-back", { cancelable: true }))) return true;
+      if (!window.dispatchEvent(new Event("qiye-modal-back", { cancelable: true }))) return true;
       if (menuOpen) { setMenuOpen(false); return true; }
       if (overviewOpen) { setOverviewOpen(false); return true; }
       if (editing) { cancelEditing(); return true; }
@@ -7716,26 +7813,31 @@ export default function Workbench() {
   }
 
   function toggleHabit(id) {
-    const completed = !done[id];
-    const next = { ...done, [id]: !done[id] };
+    const date = todayKey();
+    const current = doneDayRef.current === date ? done : readStorage(`done:${date}`, {});
+    const completed = !current[id];
+    const next = { ...current, [id]: completed };
+    doneDayRef.current = date;
     setDone(next);
-    persist(`done:${todayKey()}`, next);
-    if (completed) rewardPetOnce(`habit:${todayKey()}:${id}`, "toy", 1, "打卡完成，加油互动 +1。");
+    persist(`done:${date}`, next);
+    if (completed) rewardPetOnce(`habit:${date}:${id}`, "toy", 1, "打卡完成，加油互动 +1。");
   }
 
   function deleteHabit(id) {
     const nextHabits = habits.filter((item) => item.id !== id);
-    const nextDone = { ...done };
+    const date = todayKey();
+    const nextDone = { ...(doneDayRef.current === date ? done : readStorage(`done:${date}`, {})) };
     const nextDeletedHabitIds = uniqueIds([...readStorage("deletedHabitIds", []), id]);
     const nextLegacyCheckins = readStorage("checkins", []).filter((item) => item.id !== id);
     markDeleted("habits", id);
     delete nextDone[id];
     setHabits(nextHabits);
+    doneDayRef.current = date;
     setDone(nextDone);
     persist("habits", nextHabits);
     persist("deletedHabitIds", nextDeletedHabitIds);
     writeStorage("checkins", nextLegacyCheckins);
-    persist(`done:${todayKey()}`, nextDone);
+    persist(`done:${date}`, nextDone);
   }
 
   function addTask(event) {
@@ -8701,11 +8803,11 @@ export default function Workbench() {
     { id: "notes", name: "想法笔记", icon: "notes", badge: "笔记", summary: `${notes.length} 条记录` },
     { id: "consultations", name: "观影记录", icon: "chat", badge: "观影", summary: `${stats.consultations} 条` },
     { id: "market", name: "股市行情", icon: "trend", badge: "行情", summary: "金价、指数、自选股" },
-    { id: "diet", name: "饮食记录", icon: "food", badge: "饮食", summary: `${dietRecords.filter((item) => item.date === todayKey()).length} 条` },
+    { id: "diet", name: "饮食记录", icon: "food", badge: "饮食", summary: `${dietRecords.filter((item) => item.date === widgetDate).length} 条` },
     { id: "news", name: "热榜时讯", icon: "news", badge: "热榜", summary: "微博B站抖音" },
-    { id: "plans", name: "每日安排", icon: "checklist", badge: "安排", summary: `${todayPlans.length} 条任务` },
+    { id: "plans", name: "每日安排", icon: "checklist", badge: "安排", summary: `${pendingTodayPlans.length} 条待办` },
     { id: "assets", name: "资产记录", icon: "diamond", badge: "资产", summary: `¥${(assetItems || []).filter((item) => item.status === "服役中").reduce((s, i) => s + (Number(i.price) || 0), 0).toLocaleString()}` },
-    { id: "exercise", name: "运动记录", icon: "exercise", badge: "运动", summary: `${exerciseRecords.filter((item) => item.date === todayKey()).length} 条` },
+    { id: "exercise", name: "运动记录", icon: "exercise", badge: "运动", summary: `${exerciseRecords.filter((item) => item.date === widgetDate).length} 条` },
     { id: "life", name: "星光计划", icon: "life", badge: "目标", summary: `${lifeGoals.length} 个目标` },
     { id: "bookShelf", name: "七夜书屋", icon: "books", badge: "书架", summary: `${bookShelf.length} 本藏书` },
     { id: "settings", name: "数据设置", icon: "settings", badge: "备份", summary: session ? "云同步在线" : "本地模式" },
@@ -8721,6 +8823,24 @@ export default function Workbench() {
           <span>{plan.priority}</span><strong>{plan.title}</strong><small>{plan.status}</small>
         </button>
       ))}
+    </div>
+  </section>;
+  const todayStatsPanel = <section className="stats-grid">
+    <StatButton label={androidApp ? "运动记录" : "想法笔记"} value={androidApp ? `${exerciseRecords.filter((item) => item.date === widgetDate).length} 条` : `${notes.length} 条`} onClick={() => switchPage(androidApp ? "exercise" : "notes")} />
+    <StatButton label={androidApp ? "资产记录" : "计划安排"} value={androidApp ? `${assetItems.length} 件` : `${stats.pendingTasks} 条`} onClick={() => { if (!androidApp) setArrangementView("tasks"); switchPage(androidApp ? "assets" : "plans"); }} />
+    <StatButton label="饮食记录" value={`${stats.dietToday} 条`} onClick={() => switchPage("diet")} />
+    <StatButton label="观影记录" value={`${stats.consultations} 条`} onClick={() => switchPage("consultations")} />
+  </section>;
+  const todayOverviewStrip = <section className="dashboard-strip" aria-label="今日概览">
+    <div className="dashboard-tile">
+      <span>打卡任务</span>
+      <strong>{stats.checkin}</strong>
+      <small>已完成 / 总数</small>
+    </div>
+    <div className="dashboard-tile">
+      <span>今日饮食</span>
+      <strong>{stats.dietToday}</strong>
+      <small>饮食与饮水记录</small>
     </div>
   </section>;
 
@@ -8832,6 +8952,9 @@ export default function Workbench() {
           {activePage === "today" && (
             <>
               <TodayTimePanel />
+              {androidApp && todayStatsPanel}
+              {androidApp && todayOverviewStrip}
+              {androidApp && todayTasksPanel}
               <DailyQuoteCard />
               {androidApp && <NativeNotificationPanel compact onSettings={() => switchPage("settings")} />}
               <WeatherCard compact clock={clock} phoneApp={androidApp} />
@@ -8846,36 +8969,20 @@ export default function Workbench() {
                 {recentIdeas.length > 0 && <details className="quick-note-disclosure"><summary><span>最近想法</span><span className="quick-note-expand">展开</span><span className="quick-note-collapse">收起</span><SelectChevron /></summary><div className="quick-note-recent" aria-label="最近想法">{recentIdeas.map((note) => <button type="button" key={note.id} onClick={() => editNote(note)}><span>{note.title}</span><small>{note.date}</small></button>)}</div></details>}
               </section>
               <PetCompanionCard supplies={petSupplies} action={petAction} onUse={usePetSupply} onRest={(text) => setPetAction((current) => current.startedAt === petAction.startedAt && current.type === petAction.type ? { type: "idle", text: text || "等你来陪我玩。" } : current)} />
-              <section className="dashboard-strip" aria-label="今日概览">
-                <div className="dashboard-tile">
-                  <span>打卡任务</span>
-                  <strong>{stats.checkin}</strong>
-                  <small>已完成 / 总数</small>
-                </div>
-                <div className="dashboard-tile">
-                  <span>今日饮食</span>
-                  <strong>{stats.dietToday}</strong>
-                  <small>饮食与饮水记录</small>
-                </div>
-              </section>
+              {!androidApp && todayOverviewStrip}
               <section className="panel today-subscriptions">
                 <div className="panel-head"><div><h2>订阅与话费提醒</h2><p>未来 30 天到期或需充值</p></div><button className="chip-button" type="button" onClick={() => { setAssetSection("subscriptions"); switchPage("assets"); }}>管理订阅</button></div>
                 {expiringSubscriptions.length === 0 ? <p className="empty">未来 30 天暂无到期订阅或需充值的话费。</p> : <div className="subscription-expiry-list">{expiringSubscriptions.map((item) => <button className="subscription-expiry-row" type="button" key={item.id} onClick={() => { setAssetSection("subscriptions"); switchPage("assets"); }}><AssetIcon name={item.icon || "thiings-subscribe:credit-card"} size={36} /><span><strong>{item.title}</strong><small>{item.endDate} {item.purchaseType === "手机话费" ? "扣费前充值" : "到期"}{item.billingCycle ? ` · ${item.billingCycle}` : ""}</small></span><b className={item.daysRemaining <= 7 ? "urgent" : ""}>{item.purchaseType === "手机话费" && item.daysRemaining <= 0 ? "需充值" : item.daysRemaining === 0 ? "今天到期" : `剩 ${item.daysRemaining} 天`}</b></button>)}</div>}
               </section>
-              <section className="stats-grid">
-                <StatButton label={androidApp ? "运动记录" : "今日速看"} value={androidApp ? `${exerciseRecords.filter((item) => item.date === todayKey()).length} 条` : "看板"} onClick={() => switchPage(androidApp ? "exercise" : "today")} />
-                <StatButton label={androidApp ? "资产记录" : "计划安排"} value={androidApp ? `${assetItems.length} 件` : `${stats.pendingTasks} 条`} onClick={() => { if (!androidApp) setArrangementView("tasks"); switchPage(androidApp ? "assets" : "plans"); }} />
-                <StatButton label="饮食记录" value={`${stats.dietToday} 条`} onClick={() => switchPage("diet")} />
-                <StatButton label="观影记录" value={`${stats.consultations} 条`} onClick={() => switchPage("consultations")} />
-              </section>
-              {todayTasksPanel}
+              {!androidApp && todayStatsPanel}
+              {!androidApp && todayTasksPanel}
               <MarketBoard compact onAssetsChange={syncAssetsToCloud} />
               <section className="panel">
                 <div className="panel-head"><h2>最近观看</h2><span className="tag">近 7 天</span></div>
                 <div className="timeline">
                   {recentWatched.length === 0 && <p className="empty">最近 7 天还没有观看记录。</p>}
-                  {recentWatched.map((record) => (
-                    <button className="timeline-row" type="button" key={record.id} onClick={() => switchPage("consultations")}>
+                  {recentWatched.slice(0, 3).map((record) => (
+                    <button className="timeline-row" type="button" key={record.id} onClick={() => switchPage("consultations", "recent")}>
                       <span>{record.type}</span><strong>{record.title}</strong><small>{record.date}</small>
                     </button>
                   ))}
@@ -8958,6 +9065,7 @@ export default function Workbench() {
                 onSyncTmdbWatchlist={syncTmdbWatchlist}
                 onRefreshTmdbTracked={refreshTmdbTrackedItems}
                 watchCheckins={visibleWatchCheckins}
+                recentWatched={recentWatched}
                 onDeleteItem={deleteConsultation}
                 onWatchCheckin={checkinWatchItem}
                 onSyncTmdbRating={syncTmdbRating}
@@ -9001,7 +9109,7 @@ export default function Workbench() {
           )}
 
           {activePage === "exercise" && (
-            <ExerciseTracker view={exerciseView} records={exerciseRecords} weightRecords={weightRecords} onAdd={addExercise} onDelete={deleteExerciseRecord} onAddWeight={addWeight} onDeleteWeight={deleteWeightRecord} />
+            <ExerciseTracker view={exerciseView} records={exerciseRecords} weightRecords={weightRecords} onAdd={addExercise} onDelete={deleteExerciseRecord} onAddWeight={addWeight} onDeleteWeight={deleteWeightRecord} today={widgetDate} />
           )}
 
           {activePage === "news" && <NewsBoard />}
@@ -9085,7 +9193,7 @@ export default function Workbench() {
           </button>
         ))}
       </nav>
-      <MobileNavigation open={menuOpen} pages={pages} activePage={activePage} onClose={() => setMenuOpen(false)} onSelect={switchPage} renderIcon={(name) => <CrewNavIcon name={name} />} />
+      <MobileNavigation open={menuOpen} pages={pages} activePage={activePage} currentName={pageNames[activePage]} onClose={() => setMenuOpen(false)} onSelect={switchPage} renderIcon={(name) => <CrewNavIcon name={name} />} />
       <SkillOverview
         open={overviewOpen}
         skills={skillSummaries}

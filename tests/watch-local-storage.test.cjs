@@ -336,6 +336,7 @@ test("startup rebuilds holidays and restores the signed account when the origin 
     readAssetRecords: () => [],
     normalizeAssetOrder: value => value,
     readDeletedIds: () => [],
+    doneDayRef: { current: "" },
     setInterval: () => 1,
     clearInterval: () => {},
     fetch: async url => {

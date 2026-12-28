@@ -411,3 +411,112 @@ test("an externally updated list cancels dragging before loading its new members
   assert.equal(h.assets(), D);
   assert.equal(h.savedOrders.length, 0);
 });
+
+test("FundBoard: failed refresh keeps the previous cache and reports stale data", async () => {
+  const cacheKey = "qiyeworkbench:fundCache";
+  const previous = { version: 2, savedAt: START - 2 * HOUR, quotes: [{ code: "000001", nav: 1.5 }] };
+  const storage = new Map([[cacheKey, JSON.stringify(previous)]]);
+  const h = harness("FundBoard", { storage });
+  await h.respond(0, { quotes: [], errors: ["000001 没有可用估值"] });
+  const view = h.render();
+  assert.deepEqual(JSON.parse(storage.get(cacheKey)), previous);
+  assert.equal(view.funds[0].nav, 1.5);
+  assert.match(view.status, /显示上次数据/);
+});
+
+test("FundBoard: first refresh failure without cache reports unavailable and writes no empty cache", async () => {
+  const h = harness("FundBoard");
+  await h.respond(0, { error: "本地演示，暂时无法获取" }, false);
+  assert.equal(h.storage.get("qiyeworkbench:fundCache"), undefined);
+  assert.match(h.render().status, /基金持仓暂时不可用/);
+});
+
+test("FundBoard: partial refresh updates returned quotes and keeps previous quotes for the rest", async () => {
+  const cacheKey = "qiyeworkbench:fundCache";
+  const storage = new Map([
+    ["qiyeworkbench:fundPortfolio", JSON.stringify([{ code: "000001", trades: [] }, { code: "000002", trades: [] }])],
+    [cacheKey, JSON.stringify({ version: 2, savedAt: START - 2 * HOUR, quotes: [{ code: "000001", nav: 1.5 }, { code: "000002", nav: 1.2 }] })],
+  ]);
+  const h = harness("FundBoard", { storage });
+  await h.respond(0, { quotes: [{ code: "000001", nav: 2.0 }], errors: ["000002 没有可用估值"] });
+  const saved = JSON.parse(storage.get(cacheKey));
+  assert.equal(saved.quotes.find((quote) => quote.code === "000001").nav, 2.0);
+  assert.equal(saved.quotes.find((quote) => quote.code === "000002").nav, 1.2);
+  assert.match(h.render().status, /部分估值已更新/);
+});
+
+test("IndexTrackerBoard: failed refresh keeps the previous cache and reports stale data", async () => {
+  const cacheKey = "qiyeworkbench:indexTrackerCache";
+  const previous = { version: 2, requestUrl: `/api/index-tracker?symbols=${A}`, savedAt: START - 2 * HOUR, data: { markets: quotes(), funds: [] } };
+  const storage = new Map([[cacheKey, JSON.stringify(previous)]]);
+  const h = harness("IndexTrackerBoard", { storage });
+  assert.equal(h.requests[0].url, previous.requestUrl);
+  await h.respond(0, { error: "本地演示，暂时无法获取" }, false);
+  const view = h.render();
+  assert.deepEqual(JSON.parse(storage.get(cacheKey)), previous);
+  assert.equal(view.trackerData.markets.length, symbols.length);
+  assert.match(view.status, /显示上次数据/);
+});
+
+test("IndexTrackerBoard: first refresh failure without cache reports unavailable and writes no error payload", async () => {
+  const h = harness("IndexTrackerBoard");
+  await h.respond(0, { error: "本地演示，暂时无法获取" }, false);
+  assert.equal(h.storage.get("qiyeworkbench:indexTrackerCache"), undefined);
+  assert.equal(h.render().trackerData, null);
+  assert.match(h.render().status, /指数追踪暂时不可用/);
+});
+
+test("IndexTrackerBoard: partial refresh reports partial data", async () => {
+  const h = harness("IndexTrackerBoard");
+  const payload = { markets: quotes([A]), funds: [], errors: ["指数代理基金读取失败"] };
+  await h.respond(0, payload);
+  const view = h.render();
+  assert.equal(view.trackerData.markets.length, 1);
+  assert.match(view.status, /部分数据已更新/);
+  assert.deepEqual(JSON.parse(h.storage.get("qiyeworkbench:indexTrackerCache")).data, payload);
+});
+
+test("IndexTrackerBoard: partial responses retain missing symbols and funds without making stale quotes fresh", async () => {
+  const storage = new Map([["qiyeworkbench:indexTrackerItems", JSON.stringify([{ marketSymbol: A }, { marketSymbol: B, fundCode: "513500" }])]]);
+  const h = harness("IndexTrackerBoard", { storage });
+  const fund = { code: "513500", nav: 1.1 };
+  await h.respond(0, { markets: quotes([A, B]), funds: [fund] });
+  h.tick(START + HOUR);
+  await h.respond(1, { markets: quotes([A], 20), funds: [], errors: ["代理基金读取失败"] });
+  const saved = h.readStorage("indexTrackerCache");
+  assert.deepEqual(saved.data.markets, [...quotes([A], 20), ...quotes([B])]);
+  assert.deepEqual(saved.data.funds, [fund]);
+  assert.equal(saved.savedAt, START);
+  assert.equal(h.render().trackerData.funds[0].nav, 1.1);
+  assert.match(h.render().status, /部分数据已更新/);
+});
+
+test("IndexTrackerBoard: unrelated default quotes cannot replace missing requested prices", async () => {
+  const h = harness("IndexTrackerBoard");
+  await h.respond(0, { markets: quotes([A]), funds: [] });
+  const previous = h.readStorage("indexTrackerCache");
+  h.tick(START + HOUR);
+  await h.respond(1, { markets: [], funds: [{ code: "513500", nav: 1.2 }], errors: [] });
+  assert.deepEqual(h.readStorage("indexTrackerCache"), previous);
+  assert.match(h.render().status, /显示上次数据/);
+});
+
+test("FundBoard: an empty response without errors is not a successful update", async () => {
+  const h = harness("FundBoard");
+  await h.respond(0, { quotes: [], errors: [] });
+  assert.equal(h.storage.has("qiyeworkbench:fundCache"), false);
+  assert.match(h.render().status, /暂时不可用/);
+});
+
+test("quote boards retry immediately when the previous version cached an error", async () => {
+  const storage = new Map([
+    ["qiyeworkbench:indexTrackerCache", JSON.stringify({ version: 2, requestUrl: "/api/index-tracker?symbols=" + A, savedAt: START, data: { error: "failed" } })],
+    ["qiyeworkbench:fundCache", JSON.stringify({ version: 2, savedAt: START, quotes: [] })],
+  ]);
+  for (const board of ["FundBoard", "IndexTrackerBoard"]) {
+    const h = harness(board, { storage });
+    assert.equal(h.requests.length, 1, board);
+    await h.respond(0, { error: "failed" }, false);
+    assert.match(h.render().status, /暂时不可用/);
+  }
+});

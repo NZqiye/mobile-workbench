@@ -8,7 +8,9 @@ export default function useAppMotion(shellRef, view) {
   useLayoutEffect(() => {
     if (previousView.current === view) return;
     previousView.current = view;
+    shellRef.current?.querySelector(".work-area")?.scrollTo({ top: 0 });
     const surface = shellRef.current?.querySelector(".content");
+    surface?.scrollTo({ top: 0 });
     if (!surface?.animate) return;
     const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
     const animation = surface.animate(

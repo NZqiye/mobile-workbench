@@ -55,6 +55,8 @@
   min-width: 0;
   padding: 14px 0;
   border-top: 1px solid color-mix(in srgb, var(--ios-separator, #ddd) 72%, transparent);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 86px;
 }
 
 .row:first-child {
@@ -132,6 +134,19 @@
   font-size: 13px;
   line-height: 1.65;
   text-align: center;
+}
+
+.more {
+  min-height: 46px;
+  margin-top: 12px;
+  padding: 0 16px;
+  border: 1px solid color-mix(in srgb, var(--ios-blue, #9b2638) 22%, transparent);
+  border-radius: 14px;
+  color: var(--ios-blue, #9b2638);
+  background: color-mix(in srgb, var(--ios-blue, #9b2638) 8%, transparent);
+  font-size: 14px;
+  font-weight: 650;
+  touch-action: manipulation;
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {

@@ -1,7 +1,10 @@
 "use client";
 
+import { useState } from "react";
 import MediaPoster from "./media-poster";
 import styles from "./recent-watch.module.css";
+
+const PAGE_SIZE = 30;
 
 function dateLabel(value) {
   const [, month, day] = String(value || "").split("-").map(Number);
@@ -18,6 +21,9 @@ function progressLabel(record) {
 }
 
 export default function RecentWatch({ records = [] }) {
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const visibleRecords = records.slice(0, visibleCount);
+  const remaining = records.length - visibleRecords.length;
   return (
     <section className={styles.panel} aria-labelledby="recent-watch-title">
       <header className={styles.header}>
@@ -31,7 +37,7 @@ export default function RecentWatch({ records = [] }) {
         <p className={styles.empty}>最近 7 天还没有观看记录。</p>
       ) : (
         <div className={styles.list}>
-          {records.map((record) => (
+          {visibleRecords.map((record) => (
             <article className={styles.row} key={record.id}>
               <div className={styles.poster}><MediaPoster item={record.item} /></div>
               <div className={styles.copy}>
@@ -44,6 +50,11 @@ export default function RecentWatch({ records = [] }) {
               </div>
             </article>
           ))}
+          {remaining > 0 && (
+            <button className={styles.more} type="button" onClick={() => setVisibleCount((count) => count + PAGE_SIZE)}>
+              显示更多（还剩 {remaining} 部）
+            </button>
+          )}
         </div>
       )}
     </section>
