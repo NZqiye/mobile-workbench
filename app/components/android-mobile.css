@@ -12,14 +12,30 @@
 .android-app-shell.phone-shell .work-area::-webkit-scrollbar {
   display: none;
 }
-.android-app-shell.phone-shell .stats-grid {
+.android-app-shell.phone-shell.page-today .stats-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: var(--ui-gap);
 }
-.android-app-shell.phone-shell .stats-grid .stat-card {
+.android-app-shell.phone-shell.page-today :is(.stat-card, .dashboard-tile) {
   min-height: 88px;
-  justify-content: center;
-  border-radius: 20px;
+  align-content: start;
+  gap: 2px;
+  padding: 14px 10px 6px;
+  border-radius: var(--ui-radius);
+  text-align: center;
+}
+.android-app-shell.phone-shell.page-today :is(.stat-card, .dashboard-tile) span {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+}
+.android-app-shell.phone-shell.page-today :is(.stat-card, .dashboard-tile) strong {
+  margin-top: 4px;
+  font-size: 20px;
+  line-height: 24px;
+}
+.android-app-shell.phone-shell.page-today .dashboard-tile small {
+  line-height: 16px;
 }
 .android-app-shell.phone-shell .account-status-link {
   justify-content: center;
