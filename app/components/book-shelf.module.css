@@ -165,6 +165,8 @@
 }
 
 @media (max-width: 540px) {
+  .filters { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
+  .filters button { justify-content: center; flex-wrap: wrap; align-content: center; gap: 0 4px; padding: 3px 2px; }
   .coverCandidateList { grid-template-columns: minmax(0, 1fr); }
 }
 
@@ -176,6 +178,7 @@
 }
 
 @media (max-width: 370px) {
+  .filters button { flex-direction: column; }
   .selectedBook { padding: 10px; }
   .timerButton { gap: 4px; padding-inline: 8px; font-size: 10px; }
   .optionalGrid { grid-template-columns: minmax(0, 1fr); }

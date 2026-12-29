@@ -83,6 +83,7 @@
 
 .meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-width: 0;
@@ -108,21 +109,17 @@
 }
 
 .copy > strong {
-  overflow: hidden;
+  overflow-wrap: anywhere;
   font-size: 16px;
   line-height: 1.4;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .copy > p {
-  overflow: hidden;
+  overflow-wrap: anywhere;
   margin: 0;
   color: var(--ios-muted, #526071);
   font-size: 12px;
   line-height: 1.5;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .empty {

@@ -34,7 +34,7 @@ test("plan and life-goal changes survive merging cloud records newer than the pr
     plans: [{ id: "plan", status: "未完成", updatedAt: 100 }],
     lifeGoals: [{ id: "goal", items: [], updatedAt: 100 }],
     FormData: class { get() { return "Read"; } },
-    setPlans() {}, setLifeGoals() {}, rewardPetOnce() {}, mergeDeletedIds: () => [],
+    setPlans() {}, setPlanError() {}, setLifeGoals() {}, rewardPetOnce() {}, mergeDeletedIds: () => [],
     persist(name, items) {
       const cloud = [{ ...context[name][0], updatedAt: now - 1 }];
       assert.equal(items[0].updatedAt, now);
@@ -57,6 +57,27 @@ test("plan and life-goal changes survive merging cloud records newer than the pr
   assert.equal(context.lifeGoals[0].items[0].completed, true);
   context.deleteLifeItem("goal", "step");
   assert.equal(context.lifeGoals[0].items.length, 0);
+});
+
+test("a failed task write keeps the task and its reward unchanged, and undo restores the previous status", () => {
+  let fail = true, rewards = 0;
+  const context = vm.createContext({
+    plans: [{ id: "p", status: "待完成" }], stampItem: item => item,
+    persist() { if (fail) throw Error("quota"); }, setPlans(items) { context.plans = items; },
+    setPlanError(message) { context.error = message; }, rewardPetOnce() { rewards++; },
+  });
+  vm.runInContext(functionSource("togglePlan"), context);
+  assert.equal(context.togglePlan("p"), false);
+  assert.match(context.error, /未更新/);
+  assert.equal(context.plans[0].status, "待完成");
+  assert.equal(rewards, 0);
+  fail = false;
+  assert.equal(context.togglePlan("p"), true);
+  assert.equal(context.error, "");
+  assert.equal(context.plans[0].status, "已完成");
+  assert.equal(context.togglePlan("p", "待完成"), true);
+  assert.equal(context.plans[0].status, "待完成");
+  assert.equal(rewards, 1);
 });
 
 test("asset icon clears its failed-load state when the icon changes", () => {

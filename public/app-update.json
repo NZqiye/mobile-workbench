@@ -1,7 +1,7 @@
 {
-  "version": "1.2.0",
-  "versionCode": 33,
-  "url": "https://github.com/NZqiye/mobile-workbench/releases/download/android-v1.2.0/qiyeonline-1.2.0.apk",
-  "sha256": "2be30a67663bafe0642e22c7ebaeb7e91be797f2d76e95dc027aea79debf5526",
-  "notes": "修复 Trakt 首次完整同步长期停留在更新中、手机存储写入失败和最近追更状态未更新；提供首次完整同步与增量更新入口，支持 TMDB 未匹配记录安全重试；观影记录的电视剧推荐默认纵向显示前 20 部，更多条目可展开。保留已有提醒与个人记录，可直接覆盖安装。"
+  "version": "1.3.0",
+  "versionCode": 34,
+  "url": "https://github.com/NZqiye/mobile-workbench/releases/download/android-v1.3.0/qiyeonline-1.3.0.apk",
+  "sha256": "bc7c22e4b01b5cf9757b12b4a46178d01b6038622bab7e9c06c0f25cc92d97b3",
+  "notes": "首页六张卡片可直达各栏目，任务可以直接完成和撤销。快捷记录支持点选示例和多行输入，简化了重试与保存。点首页观影记录直达最近追更，长片名和集数可换行。更多菜单支持下拉关闭。我的订阅新增 Infuse 图标，支持在当前记录内展开编辑。"
 }

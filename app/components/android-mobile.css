@@ -14,29 +14,61 @@
 }
 .android-app-shell.phone-shell.page-today .stats-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
   gap: var(--ui-gap);
 }
-.android-app-shell.phone-shell.page-today :is(.stat-card, .dashboard-tile) {
+.android-app-shell.phone-shell.page-today .stat-card {
   min-height: 88px;
-  align-content: start;
+  align-content: center;
   gap: 2px;
-  padding: 14px 10px 6px;
+  padding: 10px 8px;
   border-radius: var(--ui-radius);
   text-align: center;
+  font-variant-numeric: tabular-nums;
 }
-.android-app-shell.phone-shell.page-today :is(.stat-card, .dashboard-tile) span {
+.android-app-shell.phone-shell.page-today .stat-card span {
   font-size: 13px;
   font-weight: 600;
   line-height: 18px;
 }
-.android-app-shell.phone-shell.page-today :is(.stat-card, .dashboard-tile) strong {
-  margin-top: 4px;
+.android-app-shell.phone-shell.page-today .stat-card strong {
+  margin-top: 0;
   font-size: 20px;
   line-height: 24px;
 }
-.android-app-shell.phone-shell.page-today .dashboard-tile small {
+.android-app-shell.phone-shell.page-today .stat-card small {
+  color: var(--ios-muted);
+  font-size: 12px;
+  font-weight: 450;
   line-height: 16px;
 }
+.android-app-shell .today-task-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  color: var(--ios-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.android-app-shell .today-task-row + .today-task-row {
+  border-top: 1px solid var(--ios-separator);
+  padding-top: 8px;
+}
+.android-app-shell .today-task-title {
+  display: grid;
+  align-content: center;
+  min-height: 44px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ios-ink);
+  text-align: left;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.android-app-shell .today-task-title strong { font-weight: 550; }
+.android-app-shell .today-task-title small { color: var(--ios-muted); }
 .android-app-shell.phone-shell .account-status-link {
   justify-content: center;
   min-width: 64px;

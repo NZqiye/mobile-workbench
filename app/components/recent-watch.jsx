@@ -29,7 +29,7 @@ export default function RecentWatch({ records = [] }) {
       <header className={styles.header}>
         <div>
           <h2 id="recent-watch-title">最近追更</h2>
-          <p>最近 7 天看过的电视剧、电影、综艺和动漫</p>
+          <p>近 7 天 · 按观看时间排序</p>
         </div>
         {records.length > 0 && <span>{records.length} 部</span>}
       </header>

@@ -23,26 +23,26 @@
 
 .android-app-shell.phone-shell.mobile-shell.page-today .today-time-panel {
   display: flex;
-  justify-content: center;
+  justify-content: space-between;
   align-items: center;
-  gap: 22px;
-  min-height: 132px;
+  gap: 12px;
+  min-height: 100px;
   margin: 0;
   padding: 16px;
   border-radius: 16px;
   box-shadow: none;
 }
-.android-app-shell.phone-shell .today-time-panel .clock-dial { flex-shrink: 0; width: 96px; height: 96px; filter: drop-shadow(0 4px 5px rgba(30, 40, 50, .10)); }
-.android-app-shell.phone-shell .today-time-panel .clock-copy { display: grid; min-width: 0; gap: 10px; }
-.android-app-shell.phone-shell .today-time-panel .clock-digital strong { font-size: 44px; line-height: 1; font-weight: 700; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.android-app-shell.phone-shell .today-time-panel .clock-dial { flex-shrink: 0; width: 72px; height: 72px; filter: drop-shadow(0 4px 5px rgba(30, 40, 50, .10)); }
+.android-app-shell.phone-shell .today-time-panel .clock-copy { display: grid; min-width: 0; gap: 6px; }
+.android-app-shell.phone-shell .today-time-panel .clock-digital strong { font-size: 38px; line-height: 1; font-weight: 700; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
 .android-app-shell.phone-shell .today-time-panel .clock-calendar { display: block; color: var(--ios-muted-strong) !important; font-size: 12px; font-weight: 650; line-height: 1.5; white-space: nowrap; }
 .android-app-shell.phone-shell .today-time-panel .clock-digital { display: flex; align-items: baseline; justify-content: start; gap: 8px; }
 .android-app-shell.phone-shell .today-time-panel .clock-seconds { display: inline; padding: 0; min-height: 0; border: 0; border-radius: 0; color: var(--ios-blue) !important; background: transparent; font-size: 24px; line-height: 1; font-weight: 700; letter-spacing: 0; font-variant-numeric: tabular-nums; }
 .android-app-shell .clock-seconds::before { content: none; }
 @media (max-width: 359px) {
-  .android-app-shell.phone-shell.mobile-shell.page-today .today-time-panel { gap: 16px; min-height: 116px; padding: 12px; }
-  .android-app-shell.phone-shell .today-time-panel .clock-dial { width: 80px; height: 80px; }
-  .android-app-shell.phone-shell .today-time-panel .clock-digital strong { font-size: 36px; }
+  .android-app-shell.phone-shell.mobile-shell.page-today .today-time-panel { gap: 8px; min-height: 88px; padding: 12px; }
+  .android-app-shell.phone-shell .today-time-panel .clock-dial { width: 60px; height: 60px; }
+  .android-app-shell.phone-shell .today-time-panel .clock-digital strong { font-size: 32px; }
   .android-app-shell.phone-shell .today-time-panel .clock-seconds { font-size: 20px; }
   .android-app-shell.phone-shell .today-time-panel .clock-calendar { font-size: 11px; }
 }
@@ -120,13 +120,11 @@
 .android-app-shell .bottom-nav-item small { font-size: 12px; }
 .android-app-shell .quick-record-panel button { min-height: 48px; }
 .android-app-shell .quick-record-panel textarea { resize: none; }
-.android-app-shell.phone-shell .quick-record-panel > div:first-child > button {
-  color: #fff;
-  background: var(--ios-blue);
-  border-color: transparent;
-  font-size: 14px;
-}
-.android-app-shell.phone-shell .quick-record-panel > div:first-child > button[aria-pressed="true"] { background: var(--red); }
+.android-app-shell.page-record .module-head p, .android-app-shell.page-consultations .module-head p { display: none; }
+.android-app-shell.page-record .module-head, .android-app-shell.page-consultations .module-head { padding-block: 12px; }
+html.android-keyboard .android-app-shell.page-record .module-head { display: none; }
+html.android-keyboard .android-app-shell.page-record .work-area { scroll-padding-block: 6px; }
+html.android-keyboard .android-app-shell.page-record .content { padding-top: 6px; }
 .android-app-shell .quick-record-panel summary { min-height: 44px; padding-block: 12px; }
 .android-app-shell.phone-shell .pony-theme-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .android-app-shell.phone-shell .pony-theme-card { min-width: 0; min-height: 116px; padding: 12px; }

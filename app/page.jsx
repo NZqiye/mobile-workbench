@@ -1389,11 +1389,12 @@ async function saveMergedCloudCollection(session, name, value) {
   return saved.items[name];
 }
 
-function StatButton({ label, value, onClick }) {
+function StatButton({ label, value, detail, onClick }) {
   return (
     <button className="stat-card" type="button" onClick={onClick}>
       <span>{label}</span>
       <strong>{value}</strong>
+      {detail && <small>{detail}</small>}
     </button>
   );
 }
@@ -1988,7 +1989,7 @@ function ClockText() {
   return useLiveClock();
 }
 
-function TodayTimePanel() {
+function TodayTimePanel({ onOverview }) {
   const clock = useLiveClock();
   const [hour, minute, second] = String(clock || "").split(":").map(Number);
   const safeHour = Number.isFinite(hour) ? hour % 12 : 0;
@@ -2042,6 +2043,7 @@ function TodayTimePanel() {
         <time className="clock-digital" aria-label={clock}><strong>{timeParts[0]}:{timeParts[1]}</strong><span className="clock-seconds">{timeParts[2]}</span></time>
         <span className="clock-calendar">{visibleTodayDisplay(clock)}</span>
       </div>
+      {onOverview && <button className="ios-intro-action" type="button" onClick={onOverview} aria-label="打开工作台总览">总览</button>}
     </section>
   );
 }
@@ -4026,6 +4028,7 @@ const subscriptionIconCategories = [{
     "thiings-subscribe:disney-plus",
     "thiings-subscribe:apple-tv",
     "thiings-subscribe:emby",
+    "thiings-subscribe:infuse",
     "thiings-subscribe:netease-music",
     "thiings-subscribe:reading",
     "thiings-subscribe:openai",
@@ -5125,7 +5128,7 @@ function WatchSchedule({ items = [], compact = false, activeView = "today", tmdb
   const [recommendationExpanded, setRecommendationExpanded] = useState(false);
   const allItems = Array.isArray(items) ? items : [];
   const recentWatched = providedRecentWatched ?? recentWatchedMedia(watchCheckins, allItems, todayKey());
-  const managedWatchItems = allItems.filter((item) => item.status !== "已归档");
+  const managedWatchItems = activeView === "today" || activeView === "rating" ? allItems.filter((item) => item.status !== "已归档") : [];
   const watchListKeyword = watchListQuery.trim();
   const hasActiveWatchFilter = Boolean(watchListKeyword) || watchListStatus !== "all";
   const filteredWatchItems = managedWatchItems.filter((item) => {
@@ -5146,20 +5149,21 @@ function WatchSchedule({ items = [], compact = false, activeView = "today", tmdb
     .filter((item) => item.count > 0);
   const managedWatchCount = countUniqueWatchItems(managedWatchItems);
   const searchResults = Array.isArray(tmdbResults) ? tmdbResults : [];
-  const recommendationSections = Array.isArray(tmdbSections) ? tmdbSections : [];
+  const showRecommendations = ["tv", "movies", "variety", "anime"].includes(activeView);
+  const recommendationSections = showRecommendations && Array.isArray(tmdbSections) ? tmdbSections : [];
   const watchedIds = new Set(
-    allItems
+    showRecommendations ? allItems
       .filter((item) => item.status === "看过的剧")
       .map((item) => tmdbItemKey(item))
-      .filter(Boolean),
+      .filter(Boolean) : [],
   );
   const watchedTitles = new Set(
-    [
+    showRecommendations ? [
       ...allItems.filter((item) => item.status === "看过的剧").map((item) => mediaTitle(item)),
       ...(Array.isArray(watchCheckins) ? watchCheckins.map((record) => record.title) : []),
     ]
       .map((title) => String(title || "").trim().toLowerCase())
-      .filter(Boolean),
+      .filter(Boolean) : [],
   );
   const isAlreadyWatched = (item) => {
     const itemId = tmdbItemKey(item);
@@ -5253,6 +5257,7 @@ function WatchSchedule({ items = [], compact = false, activeView = "today", tmdb
   } : null;
   const selectedRecommendationItems = personalItems;
   const selectedRecommendationCount = selectedRecommendationItems.length;
+  const loadingRecommendations = activeView === "anime" ? animeRecommendationInfo?.loading : tmdbRecommendationStatus === "loading";
   const visibleRecommendationItems = recommendationExpanded ? selectedRecommendationItems : selectedRecommendationItems.slice(0, 20);
   const selectedRecommendationIcon = activeView === "anime" ? "spark" : activeView === "variety" ? "screen" : selectedRecommendationSection?.id?.startsWith("movie") ? "movie" : "tv";
   useEffect(() => {
@@ -5264,6 +5269,7 @@ function WatchSchedule({ items = [], compact = false, activeView = "today", tmdb
     if (activeView === "variety") setVarietySectionId(id);
     if (activeView === "anime") setAnimeSectionId(id);
     if (activeView === "anime") setRecommendationMode({ animeHot: "hot", animeHistory: "high", animeToday: "rising", animeSeason: "personal" }[id] || "hot");
+    else setRecommendationMode(id.endsWith("History") ? "high" : id.endsWith("Upcoming") ? "rising" : "hot");
   }
   useEffect(() => {
     if (activeView !== "anime") return undefined;
@@ -5276,8 +5282,10 @@ function WatchSchedule({ items = [], compact = false, activeView = "today", tmdb
     if (window.confirm(`确定把《${item.title}》移出片单吗？`)) onDeleteItem(item.id);
   }
   const todayDateKey = toDateKey(today);
+  const showCalendar = activeView === "today";
   const calendarEntries = useMemo(() => {
     const byDate = new Map();
+    if (!showCalendar) return byDate;
     const add = (dateKey, entry) => {
       if (!dateKey) return;
       if (!byDate.has(dateKey)) byDate.set(dateKey, []);
@@ -5294,7 +5302,7 @@ function WatchSchedule({ items = [], compact = false, activeView = "today", tmdb
       }
     }
     return byDate;
-  }, [allItems]);
+  }, [allItems, showCalendar]);
   const itemsForDate = (dateKey) => calendarEntries.get(dateKey) || [];
 
   const week = useMemo(() => Array.from({ length: 7 }, (_, index) => {
@@ -5501,7 +5509,7 @@ function WatchSchedule({ items = [], compact = false, activeView = "today", tmdb
                 {activeRecommendationOptions.map((section) => <option value={section.id} key={section.id}>{section.title}</option>)}
               </WorkbenchSelect>
               <span className="recommendation-count">{selectedRecommendationCount} 条</span>
-              <button className="chip-button" type="button" onClick={() => onLoadRecommendations({ refreshAnime: true, animeOnly: activeView === "anime" })} disabled={activeView === "anime" && animeRecommendationInfo?.loading}>刷新片单</button>
+              <button className="chip-button" type="button" onClick={() => onLoadRecommendations({ refreshAnime: true, animeOnly: activeView === "anime" })} disabled={loadingRecommendations}>{loadingRecommendations ? "加载中…" : "刷新片单"}</button>
             </div>
           </div>
           {activeView === "anime" && <p className="media-updates-scale" role="status">
@@ -5511,9 +5519,10 @@ function WatchSchedule({ items = [], compact = false, activeView = "today", tmdb
             {animeRecommendationInfo?.warnings?.length > 0 && ` · ${animeRecommendationInfo.warnings.join("；")}`}
             {recommendationMode === "rising" && " · 放送排期不代表播放平台已更新"}
           </p>}
+          {activeView !== "anime" && !loadingRecommendations && tmdbRecommendationStatus && <p className="media-updates-scale" role="status">{tmdbRecommendationStatus}</p>}
           <div className="tmdb-section">
             <div className="tmdb-feed" key={`${activeView}-${recommendationMode}-${selectedRecommendationId}`}>
-              {(Array.isArray(selectedRecommendationSection.items) ? selectedRecommendationSection.items : []).length === 0 && <p className="empty">{activeView === "anime" && recommendationMode === "rising" && !animeRecommendationInfo?.loading && !animeRecommendationInfo?.error && !animeRecommendationInfo?.warnings?.length ? "今日暂无放送排期。" : "暂无片单，稍后点刷新片单重试。"}</p>}
+              {!selectedRecommendationCount && !loadingRecommendations && !(activeView === "anime" ? animeRecommendationInfo?.error : tmdbRecommendationStatus) && <p className="empty">{activeView === "anime" && recommendationMode === "rising" && !animeRecommendationInfo?.warnings?.length ? "今日暂无放送排期。" : "暂无片单，稍后点刷新片单重试。"}</p>}
               {visibleRecommendationItems.map((item) => (
                 <div className="media-feed-card" role="button" tabIndex={0} key={`${selectedRecommendationSection.id}-${item.tmdbId || item.id || item.title}`} onClick={() => onImportTmdb(item)} onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); onImportTmdb(item); } }}>
                   <MediaGallery item={item} posterOnly={compact || (activeView === "tv" && recommendationMode === "personal")} />
@@ -5879,6 +5888,8 @@ function exerciseTypeForRecord(record) {
 function SubscriptionBoard({ items = [], onAdd, onUpdate, onDelete }) {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
+  const formHeadingRef = useRef(null);
+  const editButtonRef = useRef(null);
   const [title, setTitle] = useState("");
   const [price, setPrice] = useState("");
   const [purchaseType, setPurchaseType] = useState("订阅会员");
@@ -5896,6 +5907,20 @@ function SubscriptionBoard({ items = [], onAdd, onUpdate, onDelete }) {
   const totalAmount = records.filter((item) => item.purchaseType !== "手机话费").reduce((sum, item) => sum + (Number(item.price) || 0), 0);
   const isPhoneFee = purchaseType === "手机话费";
   const draftProjection = isPhoneFee ? phoneFeeProjection({ price, balance: balance === "" ? NaN : balance, billingDay, purchaseDate }, todayKey()) : null;
+  const formTitle = isPhoneFee ? (editingId ? "编辑话费" : "添加话费计算") : (editingId ? "编辑订阅" : "添加订阅");
+
+  useLayoutEffect(() => {
+    if (showForm) {
+      formHeadingRef.current?.focus({ preventScroll: true });
+      formHeadingRef.current?.scrollIntoView({ block: "center", behavior: "auto" });
+    } else {
+      if (editButtonRef.current?.isConnected) {
+        editButtonRef.current.focus({ preventScroll: true });
+        editButtonRef.current.closest(".subscription-row")?.scrollIntoView({ block: "center", behavior: "auto" });
+      }
+      editButtonRef.current = null;
+    }
+  }, [showForm, editingId]);
 
   function resetForm() {
     setShowForm(false);
@@ -5913,7 +5938,8 @@ function SubscriptionBoard({ items = [], onAdd, onUpdate, onDelete }) {
     setShowIconPicker(false);
   }
 
-  function startEdit(item) {
+  function startEdit(item, button) {
+    editButtonRef.current = button;
     setEditingId(item.id);
     setTitle(item.title || "");
     setPrice(item.price == null ? "" : String(item.price));
@@ -5968,48 +5994,17 @@ function SubscriptionBoard({ items = [], onAdd, onUpdate, onDelete }) {
   const permanentItems = records.filter((item) => item.purchaseType === "永久会员").sort(sortPermanentRecords);
   const phoneItems = records.filter((item) => item.purchaseType === "手机话费");
 
-  function renderSubscriptionRow(item) {
-    const phone = item.purchaseType === "手机话费" ? phoneFeeProjection(item, todayKey()) : null;
-    return (
-      <div className="subscription-row" key={item.id}>
-        <span className="subscription-icon"><AssetIcon name={item.icon || "thiings-subscribe:credit-card"} size={32} /></span>
-        <div className="subscription-info">
-          <strong>{item.title}</strong>
-          <small>{phone ? `预计余额 ¥${phone.estimatedBalance.toFixed(2)} · 每月 ${item.billingDay} 日扣费` : `${item.purchaseType}${item.billingCycle ? ` · ${item.billingCycle}` : ""} · 购买于 ${item.purchaseDate}`}</small>
-          <span>{phone ? `${phone.daysRemaining < 0 ? "已到充值时间" : phone.daysRemaining === 0 ? "今天需充值" : `距充值 ${phone.daysRemaining} 天`} · ${phone.rechargeDate} 扣费前充值` : item.purchaseType === "手机话费" ? "请补全话费余额与套餐信息" : `${subscriptionStatus(item)}${item.endDate ? ` · ${item.endDate}` : ""}`}</span>
-          {phone && <small>余额确认于 {item.purchaseDate} · 充值后请更新余额</small>}
-          {item.usageNote && <small className="subscription-note">{item.usageNote}</small>}
-        </div>
-        <div className="subscription-price">¥{Number(item.price || 0).toLocaleString()}{item.purchaseType === "手机话费" && <small> / 月</small>}</div>
-        <div className="subscription-actions">
-          <button type="button" onClick={() => startEdit(item)}>编辑</button>
-          <button type="button" onClick={() => { if (window.confirm(`确定删除${item.title}？`)) onDelete(item.id); }}>删除</button>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <section className="subscription-board">
-      <div className="subscription-summary">
-        <div><span>订阅会员</span><strong>{subscriptionCount}</strong><small>项</small></div>
-        <div><span>永久会员</span><strong>{permanentCount}</strong><small>项</small></div>
-        <div><span>订阅总金额</span><strong>¥{totalAmount.toLocaleString()}</strong></div>
-        <div><span>累计记录</span><strong>{records.length}</strong><small>项</small></div>
-      </div>
-      <button className="asset-add-btn" type="button" onClick={() => { resetForm(); setShowForm(true); }}>+ 添加订阅记录</button>
-      <button className="asset-add-btn" type="button" onClick={() => { resetForm(); setPurchaseType("手机话费"); setTitle("手机话费"); setFormIcon("thiings-subscribe:sim-card"); setShowForm(true); }}>+ 添加话费计算</button>
-      {showForm && (
-        <form className="asset-form subscription-form" onSubmit={handleSubmit}>
+  const subscriptionForm = showForm && (
+        <form className="asset-form subscription-form" aria-label={formTitle} onSubmit={handleSubmit}>
           <div className="asset-form-head">
-            <h3>{isPhoneFee ? editingId ? "编辑话费" : "添加话费计算" : editingId ? "编辑订阅" : "添加订阅"}</h3>
+            <h3 ref={formHeadingRef} tabIndex={-1}>{formTitle}</h3>
             <button type="button" onClick={resetForm}>取消</button>
           </div>
           <label className="subscription-field">
             <span>标题</span>
             <div className="asset-name-row">
               <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder={isPhoneFee ? "例如：主卡话费" : "例如：视频会员"} required />
-              <button type="button" className="asset-icon-btn" onClick={() => setShowIconPicker(!showIconPicker)}>
+              <button type="button" className="asset-icon-btn" aria-label="更换订阅图标" aria-expanded={showIconPicker} onClick={() => setShowIconPicker(!showIconPicker)}>
                 <span className="asset-icon-preview"><AssetIcon name={formIcon} size={34} /></span>
                 <span className="asset-icon-edit">📷</span>
               </button>
@@ -6076,7 +6071,41 @@ function SubscriptionBoard({ items = [], onAdd, onUpdate, onDelete }) {
           </label>
           <button type="submit" className="asset-submit">{editingId ? "保存修改" : isPhoneFee ? "保存话费" : "保存订阅"}</button>
         </form>
-      )}
+  );
+
+  function renderSubscriptionRow(item) {
+    const phone = item.purchaseType === "手机话费" ? phoneFeeProjection(item, todayKey()) : null;
+    return (
+      <div className="subscription-row" key={item.id}>
+        <span className="subscription-icon"><AssetIcon name={item.icon || "thiings-subscribe:credit-card"} size={32} /></span>
+        <div className="subscription-info">
+          <strong>{item.title}</strong>
+          <small>{phone ? `预计余额 ¥${phone.estimatedBalance.toFixed(2)} · 每月 ${item.billingDay} 日扣费` : `${item.purchaseType}${item.billingCycle ? ` · ${item.billingCycle}` : ""} · 购买于 ${item.purchaseDate}`}</small>
+          <span>{phone ? `${phone.daysRemaining < 0 ? "已到充值时间" : phone.daysRemaining === 0 ? "今天需充值" : `距充值 ${phone.daysRemaining} 天`} · ${phone.rechargeDate} 扣费前充值` : item.purchaseType === "手机话费" ? "请补全话费余额与套餐信息" : `${subscriptionStatus(item)}${item.endDate ? ` · ${item.endDate}` : ""}`}</span>
+          {phone && <small>余额确认于 {item.purchaseDate} · 充值后请更新余额</small>}
+          {item.usageNote && <small className="subscription-note">{item.usageNote}</small>}
+        </div>
+        <div className="subscription-price">¥{Number(item.price || 0).toLocaleString()}{item.purchaseType === "手机话费" && <small> / 月</small>}</div>
+        <div className="subscription-actions">
+          <button type="button" aria-expanded={showForm && editingId === item.id} onClick={(event) => startEdit(item, event.currentTarget)}>编辑</button>
+          <button type="button" onClick={() => { if (window.confirm(`确定删除${item.title}？`)) { onDelete(item.id); if (editingId === item.id) resetForm(); } }}>删除</button>
+        </div>
+        {editingId === item.id && subscriptionForm}
+      </div>
+    );
+  }
+
+  return (
+    <section className="subscription-board">
+      <div className="subscription-summary">
+        <div><span>订阅会员</span><strong>{subscriptionCount}</strong><small>项</small></div>
+        <div><span>永久会员</span><strong>{permanentCount}</strong><small>项</small></div>
+        <div><span>订阅总金额</span><strong>¥{totalAmount.toLocaleString()}</strong></div>
+        <div><span>累计记录</span><strong>{records.length}</strong><small>项</small></div>
+      </div>
+      <button className="asset-add-btn" type="button" onClick={() => { editButtonRef.current = null; resetForm(); setShowForm(true); }}>+ 添加订阅记录</button>
+      <button className="asset-add-btn" type="button" onClick={() => { editButtonRef.current = null; resetForm(); setPurchaseType("手机话费"); setTitle("手机话费"); setFormIcon("thiings-subscribe:sim-card"); setShowForm(true); }}>+ 添加话费计算</button>
+      {!editingId && subscriptionForm}
       <div className="subscription-list">
         {records.length === 0 && <p className="empty">还没有记录，可以添加订阅或话费计算。</p>}
         {phoneItems.length > 0 && <section className="subscription-group"><h3>手机话费</h3>{phoneItems.map(renderSubscriptionRow)}</section>}
@@ -6646,6 +6675,8 @@ export default function Workbench() {
   const bottomNavRef = useRef(null);
   const [clock, setClock] = useState("--:--:--");
   const [plans, setPlans] = useState([]);
+  const [lastCompletedPlan, setLastCompletedPlan] = useState(null);
+  const [planError, setPlanError] = useState("");
   const [notes, setNotes] = useState([]);
   const [quickNoteStatus, setQuickNoteStatus] = useState("");
   const [noteEditStatus, setNoteEditStatus] = useState("");
@@ -6690,7 +6721,7 @@ export default function Workbench() {
   const [animeRecommendationInfo, setAnimeRecommendationInfo] = useState({ loading: true });
   const animeRequestRef = useRef(0);
   const recommendationRequestRef = useRef(0);
-  const [tmdbRecommendationStatus, setTmdbRecommendationStatus] = useState("正在准备电影和电视剧片单");
+  const [tmdbRecommendationStatus, setTmdbRecommendationStatus] = useState("loading");
   const [consultationView, setConsultationView] = useState("today");
   const [marketView, setMarketView] = useState("stocks");
   const [fundSnapshotRevision, setFundSnapshotRevision] = useState(0);
@@ -6708,13 +6739,13 @@ export default function Workbench() {
     return watchCheckins.filter(record => !record.traktHidden && !hidden.some(item => String(item.id) === String(record.consultationId) || canMergeConsultations(item, record) && mediaAliasKeys(item).some(key => !key.startsWith("title:") && mediaAliasKeys(record).includes(key))));
   }, [consultations, watchCheckins]);
 
-  function persist(name, value) {
+  function persist(name, value, { localSaved = false } = {}) {
     const nextValue = syncedCollections.includes(name) && Array.isArray(value) ? stampItems(value) : value;
     const cloudSession = session;
     const isWatchCollection = ["consultations", "watchCheckins"].includes(name);
-    let localCacheSaved = isWatchCollection && cloudSession
+    let localCacheSaved = localSaved || (isWatchCollection && cloudSession
       ? tryWriteStorage(name, nextValue)
-      : (writeStorage(name, nextValue), true);
+      : (writeStorage(name, nextValue), true));
     if (cloudSession) {
       const mergedCollection = isWatchCollection;
       if (mergedCollection) cloudCollectionSaveRef.current[name] = nextValue;
@@ -6998,7 +7029,8 @@ export default function Workbench() {
     } catch {}
     migrateLegacyData();
     const savedPage = localStorage.getItem(key("activePage"));
-    const nextPage = pages.some((page) => page.id === savedPage) ? savedPage : "today";
+    const resumeRecorder = savedPage === "record" && (window.QiyeNative || navigator.userAgent.includes("QiyeAndroid/"));
+    const nextPage = resumeRecorder || pages.some((page) => page.id === savedPage) ? savedPage : "today";
     setActivePage(nextPage);
     setPlans(readStorage("plans", []));
     setNotes(readStorage("notes", []));
@@ -7072,9 +7104,9 @@ export default function Workbench() {
   }, []);
 
   useEffect(() => {
-    if (!storageLoaded || activePage !== "consultations" || recommendationRequestRef.current) return;
+    if (!storageLoaded || activePage !== "consultations" || !["tv", "movies", "variety"].includes(consultationView) || recommendationRequestRef.current) return;
     loadTmdbRecommendations();
-  }, [activePage, storageLoaded]);
+  }, [activePage, consultationView, storageLoaded]);
 
   useLayoutEffect(() => {
     if (!storageLoaded || doneDayRef.current === widgetDate) return;
@@ -7097,27 +7129,38 @@ export default function Workbench() {
     const finishedHabits = habits.filter((item) => done[item.id]).length;
     const todayPlans = plans.filter((plan) => plan.date === widgetDate);
     const finishedPlans = todayPlans.filter((plan) => plan.status === "已完成").length;
+    const todayDiet = dietRecords.filter((item) => item.date === widgetDate);
+    const todayMeals = todayDiet.filter((item) => item.type === "meal");
+    const todayExercise = exerciseRecords.filter((item) => item.date === widgetDate);
     return {
       checkin: `${finishedHabits}/${habits.length}`,
       plans: `${finishedPlans}/${todayPlans.length}`,
       pendingTasks: plans.filter((plan) => plan.status !== "已完成").length,
       todayPending: todayPlans.filter((plan) => plan.status !== "已完成").length,
       notes: `${notes.length} 条`,
-      dietToday: dietRecords.filter((item) => item.date === widgetDate).length,
+      dietToday: todayDiet.length,
+      waterToday: todayDiet.filter((item) => item.type === "water").reduce((sum, item) => sum + Number(item.amount || 0), 0),
+      mealsToday: todayMeals.length,
+      caloriesToday: todayMeals.reduce((sum, item) => sum + Number(item.calories || 0), 0),
       consultations: visibleConsultations.filter((item) => item.status !== "已归档").length,
-      exerciseToday: exerciseRecords.filter((item) => item.date === widgetDate).length,
+      exerciseToday: todayExercise.length,
+      exerciseMinutes: todayExercise.reduce((sum, item) => sum + Number(item.duration || 0), 0),
     };
   }, [visibleConsultations, dietRecords, exerciseRecords, done, habits, notes, plans, widgetDate]);
 
+  const showRecent = activePage === "today" || (activePage === "consultations" && consultationView === "recent");
   const recentWatched = useMemo(() => (
-    activePage === "today" || (activePage === "consultations" && consultationView === "recent")
+    showRecent
       ? recentWatchedMedia(visibleWatchCheckins, visibleConsultations, widgetDate)
       : []
-  ), [activePage, consultationView, visibleWatchCheckins, visibleConsultations, widgetDate]);
+  ), [showRecent, visibleWatchCheckins, visibleConsultations, widgetDate]);
   const pendingTodayPlans = plans.filter((plan) => plan.date === widgetDate && plan.status !== "已完成");
   const todayPlans = pendingTodayPlans.slice(0, 3);
+  const completedPlan = lastCompletedPlan && plans.find((plan) => plan.id === lastCompletedPlan.id && plan.date === widgetDate && plan.status === "已完成");
 
   useEffect(() => {
+    if (activePage !== "today") setLastCompletedPlan(null);
+    setPlanError("");
     bottomNavRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({
       inline: "center",
       block: "nearest",
@@ -7264,13 +7307,10 @@ export default function Workbench() {
   }
 
   async function loadTmdbRecommendations({ refreshAnime = false, animeOnly = false } = {}) {
-    const requestId = animeOnly ? recommendationRequestRef.current : ++recommendationRequestRef.current;
-    const currentRequest = () => recommendationRequestRef.current === requestId;
-    const animeRequestId = ++animeRequestRef.current;
-    const currentAnimeRequest = () => animeRequestRef.current === animeRequestId;
-    setAnimeRecommendationInfo((current) => ({ ...current, loading: true, error: "" }));
-    if (!animeOnly) setTmdbRecommendationStatus("正在加载影视发现片单...");
-    const animePromise = (async () => {
+    if (animeOnly) {
+      const animeRequestId = ++animeRequestRef.current;
+      const currentAnimeRequest = () => animeRequestRef.current === animeRequestId;
+      setAnimeRecommendationInfo((current) => ({ ...current, loading: true, error: "" }));
       try {
         const response = await fetch(`/api/anime-updates${refreshAnime ? "?refresh=1" : ""}`, { cache: "no-store", signal: AbortSignal.timeout(30000) });
         const data = await response.json();
@@ -7281,34 +7321,30 @@ export default function Workbench() {
       } catch (error) {
         if (currentAnimeRequest()) setAnimeRecommendationInfo((current) => ({ ...current, loading: false, error: "动漫推荐更新失败，请点刷新片单重试", stale: Boolean(current.generatedAt) }));
       }
-    })();
-    if (animeOnly) {
-      await animePromise;
       return;
     }
+    const requestId = ++recommendationRequestRef.current;
+    const currentRequest = () => recommendationRequestRef.current === requestId;
+    setTmdbRecommendationStatus("loading");
     try {
-      const response = await fetch("/api/tmdb/recommendations");
+      const response = await fetch("/api/tmdb/recommendations", { signal: AbortSignal.timeout(30000) });
       const text = await response.text();
       const data = text ? JSON.parse(text) : {};
       const sections = response.ok && data.ok === true && Array.isArray(data.sections) ? data.sections : [];
       if (!sections.length) throw new Error(data.error || "TMDB 没有返回真实影视数据");
       if (!currentRequest()) return;
       setTmdbSections((current) => mergeRecommendationSources(sections, null, { sections: current.filter((section) => section.id.startsWith("anime")) }));
-      setTmdbRecommendationStatus("TMDB 在线片单 · 正在补充 TVMaze 排期");
+      setTmdbRecommendationStatus("");
       try {
         const mediaResponse = await fetch("/api/media-updates?days=7&compact=1", { signal: AbortSignal.timeout(15000) });
         const mediaData = await mediaResponse.json();
         if (currentRequest() && mediaResponse.ok && mediaData.ok) {
           setTmdbSections((current) => mergeRecommendationSources(current, mediaData, null));
-          setTmdbRecommendationStatus("TMDB + TVMaze 在线片单 · 每组默认展示 20 条");
         }
-      } catch {
-        if (currentRequest()) setTmdbRecommendationStatus("TMDB 在线片单 · TVMaze 排期暂不可用");
-      }
+      } catch { /* 已有片单仍可浏览。 */ }
     } catch (error) {
-      if (currentRequest()) setTmdbRecommendationStatus(error.message || "片单暂时不可用，请点刷新片单重试");
+      if (currentRequest()) setTmdbRecommendationStatus("片单更新失败，请点刷新片单重试。");
     }
-    await animePromise;
   }
 
   function syncDeletedTmdbWatchlistToCloud() {
@@ -7692,54 +7728,91 @@ export default function Workbench() {
     return { ...prepared, basis: Object.fromEntries(Object.keys(prepared.collections).map((name) => [name, state[name] || (name.startsWith('done:') ? {} : [])])) };
   }
 
-  function writeQuickCollections(collections) {
-    const setters = { dietRecords: setDietRecords, exerciseRecords: setExerciseRecords, weightRecords: setWeightRecords, notes: setNotes, plans: setPlans, habits: setHabits, anniversaries: setAnniversaries, lifeGoals: setLifeGoals, consultations: setConsultations, watchCheckins: setWatchCheckins, assetRecords: setAssetItems, subscriptionRecords: setSubscriptionRecords, travelRecords: setTravelRecords };
+  function commitQuickStorage(values) {
+    // 先保留原始字节，整批落盘后再更新界面和排队同步，避免重试时重复记账。
+    const written = [];
+    try {
+      for (const [name, value] of Object.entries(values)) {
+        const storageKey = key(name);
+        const previous = localStorage.getItem(storageKey);
+        if (value === null) localStorage.removeItem(storageKey);
+        else if (name === 'fundCodes') localStorage.setItem(storageKey, value);
+        else writeStorage(name, value);
+        written.push([storageKey, previous]);
+      }
+    } catch {
+      let restored = true;
+      for (const [storageKey, previous] of written.reverse()) {
+        try {
+          if (previous === null) localStorage.removeItem(storageKey);
+          else localStorage.setItem(storageKey, previous);
+        } catch { restored = false; }
+      }
+      if (!restored) throw new Error('部分记录可能已写入，请先核对各栏目，避免重复保存。');
+      throw new Error('本机存储写入失败，原记录已保留，请检查存储空间。');
+    }
+    for (const [name, value] of Object.entries(values)) {
+      if (value !== null) persist(name, value, { localSaved: true });
+    }
+  }
+
+  function writeQuickCollections({ collections, changes, rewards, deleted = [], undo = false }) {
+    const values = {};
+    for (const { collection, id } of deleted) {
+      const name = syncDeletedKey(collection);
+      values[name] = uniqueIds([...(values[name] || readDeletedIds(collection)), id]);
+    }
+    const now = Date.now();
     for (const [name, value] of Object.entries(collections)) {
+      const touched = new Set(changes.filter(change => change.collection === name).map(change => change.after.id));
+      if (!touched.size) continue;
+      values[name] = Array.isArray(value) ? value.map(item => touched.has(item.id) ? stampItem(item, now) : item) : value;
+    }
+    if (values.fundPortfolio) {
+      values.fundCodes = values.fundPortfolio.map(item => item.code).join(',');
+      values.fundCache = null;
+    }
+    if (values.indexTrackerItems) values.indexTrackerCache = null;
+    const history = { ...readStorage('petRewardHistory', {}) };
+    const actualRewards = rewards.filter(reward => {
+      if (!reward.key) return true;
+      if (undo) delete history[reward.key];
+      else if (history[reward.key]) return false;
+      else history[reward.key] = nowText();
+      return true;
+    });
+    if (actualRewards.some(reward => reward.key)) values.petRewardHistory = history;
+    if (actualRewards.length) {
+      const supplies = normalizePetSupplies(readStorage('petSupplies', petSupplies));
+      for (const { type, amount } of actualRewards) supplies[type] = Math.max(0, supplies[type] + (undo ? -amount : amount));
+      values.petSupplies = supplies;
+      values.petSuppliesUpdatedAt = now;
+    }
+    commitQuickStorage(values);
+    const setters = { dietRecords: setDietRecords, exerciseRecords: setExerciseRecords, weightRecords: setWeightRecords, notes: setNotes, plans: setPlans, habits: setHabits, anniversaries: setAnniversaries, lifeGoals: setLifeGoals, consultations: setConsultations, watchCheckins: setWatchCheckins, assetRecords: setAssetItems, subscriptionRecords: setSubscriptionRecords, travelRecords: setTravelRecords };
+    for (const [name, value] of Object.entries(values)) {
       setters[name]?.(value);
       if (name === `done:${todayKey()}`) setDone(value);
-      persist(name, value);
-      if (name === 'fundPortfolio') {
-        const codes = value.map((item) => item.code).join(',');
-        writeStorage('fundCodes', codes);
-        persist('fundCodes', codes);
-        localStorage.removeItem(key('fundCache'));
-        setFundSnapshotRevision(current => current + 1);
-      }
-      if (name === 'indexTrackerItems') localStorage.removeItem(key('indexTrackerCache'));
+      if (name === 'fundPortfolio') setFundSnapshotRevision(current => current + 1);
     }
+    if (values.petSupplies) {
+      setPetSupplies(values.petSupplies);
+      setPetAction({ type: undo ? 'idle' : 'reward', text: undo ? '已撤销本次记录和奖励。' : '相关记录已更新，鲸鱼娘收到了奖励。', startedAt: now });
+    }
+    return actualRewards;
   }
 
   function saveQuickRecords(prepared) {
     const state = quickRecordState(Object.keys(prepared.basis));
     if (Object.entries(prepared.basis).some(([name, before]) => JSON.stringify(state[name]) !== JSON.stringify(before))) throw new Error('相关记录刚刚发生了变化，请重新识别并核对后保存。');
-    writeQuickCollections(prepared.collections);
-    const history = readStorage('petRewardHistory', {});
-    const actualRewards = prepared.rewards.filter((reward) => {
-      if (reward.key && history[reward.key]) return false;
-      if (reward.key) history[reward.key] = nowText();
-      return true;
-    });
-    if (actualRewards.some((reward) => reward.key)) persist('petRewardHistory', history);
-    for (const { id: type } of petSupplyItems) {
-      const amount = actualRewards.filter((reward) => reward.type === type).reduce((sum, reward) => sum + reward.amount, 0);
-      if (amount) changePetSupply(type, amount, '相关记录已更新，鲸鱼娘收到了奖励。', 'reward');
-    }
-    return { changes: prepared.changes, rewards: actualRewards };
+    return { changes: prepared.changes, rewards: writeQuickCollections(prepared) };
   }
 
   function undoQuickRecords(receipt) {
     const state = quickRecordState(receipt.changes.map((change) => change.collection));
     const reversed = undoQuickRecordChanges(receipt.changes, state);
     if (reversed.skipped) throw new Error('本批记录中有内容已被后续修改或删除，无法整批撤销；请在对应页面调整。');
-    reversed.deleted.forEach(({ collection, id }) => markDeleted(collection, id));
-    writeQuickCollections(reversed.collections);
-    const history = readStorage('petRewardHistory', {});
-    receipt.rewards.forEach((reward) => { if (reward.key) delete history[reward.key]; });
-    if (receipt.rewards.some((reward) => reward.key)) persist('petRewardHistory', history);
-    for (const { id: type } of petSupplyItems) {
-      const amount = receipt.rewards.filter((reward) => reward.type === type).reduce((sum, reward) => sum + reward.amount, 0);
-      if (amount) changePetSupply(type, -amount, '已撤销本次记录和奖励。', 'idle');
-    }
+    writeQuickCollections({ ...receipt, ...reversed, undo: true });
     return '已撤销本次记录，相关统计已恢复。';
   }
 
@@ -7752,8 +7825,8 @@ export default function Workbench() {
       if (record.kind === 'asset') setAssetView(record.value.status || '服役中');
     }
     if (record.kind === 'fund' || record.kind === 'index') setMarketView(record.kind === 'fund' ? 'funds' : 'indexes');
-    if (record.kind === 'watch') setConsultationView('today');
-    switchPage(record.page);
+    const recent = record.kind === 'watch' && recentWatchedMedia([], [record.value], todayKey()).length;
+    switchPage(record.page, recent ? 'recent' : 'today');
   }
 
   function addExercise(item) {
@@ -7967,13 +8040,20 @@ export default function Workbench() {
     persist("anniversaries", next);
   }
 
-  function togglePlan(id) {
+  function togglePlan(id, previousStatus = "未完成") {
     const target = plans.find((plan) => plan.id === id);
-    const completed = target?.status !== "已完成";
-    const next = plans.map((plan) => plan.id === id ? stampItem({ ...plan, status: plan.status === "已完成" ? "未完成" : "已完成" }) : plan);
+    if (!target) return false;
+    const completed = target.status !== "已完成";
+    const next = plans.map((plan) => plan.id === id ? stampItem({ ...plan, status: completed ? "已完成" : previousStatus }) : plan);
+    try { persist("plans", next); }
+    catch { setPlanError("任务未更新，请检查本机存储后重试。"); return false; }
+    setPlanError("");
     setPlans(next);
-    persist("plans", next);
-    if (completed) rewardPetOnce(`task:${id}`, "toy", 1, "完成一个任务，加油互动 +1。");
+    if (completed) {
+      try { rewardPetOnce(`task:${id}`, "toy", 1, "完成一个任务，加油互动 +1。"); }
+      catch { setPlanError("任务已完成，宠物奖励未能保存。"); }
+    }
+    return true;
   }
 
   function deletePlan(id) {
@@ -8812,22 +8892,43 @@ export default function Workbench() {
     { id: "bookShelf", name: "七夜书屋", icon: "books", badge: "书架", summary: `${bookShelf.length} 本藏书` },
     { id: "settings", name: "数据设置", icon: "settings", badge: "备份", summary: session ? "云同步在线" : "本地模式" },
   ];
-  const quickRecorder = <VoiceQuickRecord session={session} onPrepare={prepareQuickRecords} onSave={saveQuickRecords} onUndo={undoQuickRecords} onOpen={openQuickRecord} onSettings={() => switchPage("settings")} saved={quickSaved} onSaved={setQuickSaved} />;
+  const quickRecorder = <VoiceQuickRecord standalone={androidApp} session={session} onPrepare={prepareQuickRecords} onSave={saveQuickRecords} onUndo={undoQuickRecords} onOpen={openQuickRecord} onSettings={() => switchPage("settings")} saved={quickSaved} onSaved={setQuickSaved} />;
   const noteEditor = <NoteForm key={editing?.kind === "note" ? editing.item.id : "new"} editing={editing} onSave={(note) => { saveNote(note); setNoteEditStatus(editing?.kind === "note" ? "修改已保存" : ""); setEditing(null); }} onCancel={() => setEditing(null)} />;
+  function openTodayTasks() { setArrangementView("tasks"); switchPage("plans"); }
   const todayTasksPanel = <section className="panel today-task-panel">
-    <div className="panel-head"><h2>今日任务</h2>{androidApp ? <button className="chip-button" type="button" onClick={() => { setArrangementView("tasks"); switchPage("plans"); }}>全部安排</button> : <span className="tag">{dateKey}</span>}</div>
+    <div className="panel-head"><h2>今日任务</h2>{androidApp ? <button className="chip-button" type="button" onClick={openTodayTasks}>全部安排</button> : <span className="tag">{dateKey}</span>}</div>
     <div className="record-list">
-      {todayPlans.length === 0 && <p className="empty">今天没有未完成计划。</p>}
-      {todayPlans.map((plan) => (
-        <button className="timeline-row" type="button" key={plan.id} onClick={() => { setArrangementView("tasks"); switchPage("plans"); }}>
+      {planError && <p role="alert">{planError}</p>}
+      {completedPlan && <div className="today-task-row" role="status">
+        <span>已完成 · {completedPlan.title}</span>
+        <button type="button" className="chip-button" onClick={() => { if (togglePlan(completedPlan.id, lastCompletedPlan.status)) setLastCompletedPlan(null); }}>撤销</button>
+      </div>}
+      {todayPlans.length === 0 && !completedPlan && <p className="empty">今天没有未完成计划。</p>}
+      {todayPlans.map((plan) => androidApp ? (
+        <div className="today-task-row" key={plan.id}>
+          <button className="today-task-title" type="button" onClick={openTodayTasks}>
+            <strong>{plan.title}</strong>
+            {plan.reminderAt && <small>提醒 · {plan.reminderAt.replace("T", " ")}</small>}
+          </button>
+          <button type="button" className="chip-button" aria-label={`完成任务：${plan.title}`} onClick={() => { if (togglePlan(plan.id)) setLastCompletedPlan(plan); }}>完成</button>
+        </div>
+      ) : (
+        <button className="timeline-row" type="button" key={plan.id} onClick={openTodayTasks}>
           <span>{plan.priority}</span><strong>{plan.title}</strong><small>{plan.status}</small>
         </button>
       ))}
     </div>
   </section>;
-  const todayStatsPanel = <section className="stats-grid">
-    <StatButton label={androidApp ? "运动记录" : "想法笔记"} value={androidApp ? `${exerciseRecords.filter((item) => item.date === widgetDate).length} 条` : `${notes.length} 条`} onClick={() => switchPage(androidApp ? "exercise" : "notes")} />
-    <StatButton label={androidApp ? "资产记录" : "计划安排"} value={androidApp ? `${assetItems.length} 件` : `${stats.pendingTasks} 条`} onClick={() => { if (!androidApp) setArrangementView("tasks"); switchPage(androidApp ? "assets" : "plans"); }} />
+  const todayStatsPanel = androidApp ? <section className="stats-grid" aria-label="今日概览">
+    <StatButton label="运动记录" value={`${stats.exerciseMinutes} 分钟`} detail={`今日 ${stats.exerciseToday} 条`} onClick={() => { setExerciseView("exercise"); switchPage("exercise"); }} />
+    <StatButton label="资产记录" value={`${assetItems.length} 件`} detail="我的资产" onClick={() => { setAssetSection("assets"); setAssetView("服役中"); switchPage("assets"); }} />
+    <StatButton label="今日饮水" value={`${stats.waterToday} ml`} detail={`目标 ${waterTarget} ml`} onClick={() => { setDietView("water"); switchPage("diet"); }} />
+    <StatButton label="观影记录" value={`${recentWatched.length} 部`} detail="近 7 天追更" onClick={() => switchPage("consultations", "recent")} />
+    <StatButton label="打卡任务" value={stats.checkin} detail="已完成 / 总数" onClick={() => { setArrangementView("habits"); switchPage("plans"); }} />
+    <StatButton label="今日饮食" value={stats.mealsToday ? `${Math.round(stats.caloriesToday)} kcal` : "未记录"} detail={`餐食 ${stats.mealsToday} 条`} onClick={() => { setDietView("calories"); switchPage("diet"); }} />
+  </section> : <section className="stats-grid">
+    <StatButton label="想法笔记" value={`${notes.length} 条`} onClick={() => switchPage("notes")} />
+    <StatButton label="计划安排" value={`${stats.pendingTasks} 条`} onClick={openTodayTasks} />
     <StatButton label="饮食记录" value={`${stats.dietToday} 条`} onClick={() => switchPage("diet")} />
     <StatButton label="观影记录" value={`${stats.consultations} 条`} onClick={() => switchPage("consultations")} />
   </section>;
@@ -8881,7 +8982,7 @@ export default function Workbench() {
           </div>
         </nav>
 
-        <section className={activePage === "consultations" && consultationView === "cinema" ? "work-area cinema-view" : "work-area"}>
+        <section className={!androidApp && activePage === "consultations" && consultationView === "cinema" ? "work-area cinema-view" : "work-area"}>
           {activePage !== "today" && (
             <>
               {activePage !== "bookShelf" && <div className="day-line"><span>📅</span><strong>{dateKey}（今天）</strong></div>}
@@ -8896,14 +8997,10 @@ export default function Workbench() {
                   {!androidApp && <button className="date-pill" type="button" onClick={toggleDisplayMode}>{displayMode === "desktop" ? "切回手机端" : "切到网页端"}</button>}
                 </div>
                 {activePage === "consultations" ? (
-                  <div className="module-tabs consultation-tabs" aria-label="观影内容切换">
-                    <button className={consultationView === "today" ? "active" : ""} type="button" onClick={() => setConsultationView("today")}>追剧日历</button>
-                    <button className={consultationView === "recent" ? "active" : ""} type="button" onClick={() => setConsultationView("recent")}>最近追更</button>
-                    <button className={consultationView === "cinema" ? "active" : ""} type="button" onClick={() => setConsultationView("cinema")}>票根纪念</button>
-                    <button className={consultationView === "tv" ? "active" : ""} type="button" onClick={() => setConsultationView("tv")}>电视剧</button>
-                    <button className={consultationView === "movies" ? "active" : ""} type="button" onClick={() => setConsultationView("movies")}>电影</button>
-                    <button className={consultationView === "variety" ? "active" : ""} type="button" onClick={() => setConsultationView("variety")}>综艺</button>
-                    <button className={consultationView === "anime" ? "active" : ""} type="button" onClick={() => setConsultationView("anime")}>动漫</button>
+                  <div className="module-tabs consultation-tabs" role="group" aria-label="观影内容切换">
+                    {[["today", "追剧日历"], ["recent", "最近追更"], ["cinema", "票根纪念"], ["tv", "电视剧"], ["movies", "电影"], ["variety", "综艺"], ["anime", "动漫"]].map(([id, label]) => (
+                      <button key={id} type="button" className={consultationView === id ? "active" : ""} aria-pressed={consultationView === id} onClick={() => setConsultationView(id)}>{label}</button>
+                    ))}
                   </div>
                 ) : activePage === "market" ? (
                   <div className="module-tabs market-tabs" aria-label="行情内容切换">
@@ -8939,21 +9036,20 @@ export default function Workbench() {
           )}
 
         <section className="content">
-          {activePage === "today" && (
+          {activePage === "today" && !androidApp && (
             <header className="ios-page-intro">
               <div>
-                {!androidApp && <span className="ios-eyebrow">{dateKey}</span>}
+                <span className="ios-eyebrow">{dateKey}</span>
                 <h1>今天</h1>
-                <p>{androidApp ? visibleTodayDisplay(clock) : "把重要的事，放在眼前。"}</p>
+                <p>把重要的事，放在眼前。</p>
               </div>
               <button className="ios-intro-action" type="button" onClick={() => setOverviewOpen(true)} aria-label="打开工作台总览">总览</button>
             </header>
           )}
           {activePage === "today" && (
             <>
-              <TodayTimePanel />
+              <TodayTimePanel onOverview={androidApp ? () => setOverviewOpen(true) : null} />
               {androidApp && todayStatsPanel}
-              {androidApp && todayOverviewStrip}
               {androidApp && todayTasksPanel}
               <DailyQuoteCard />
               {androidApp && <NativeNotificationPanel compact onSettings={() => switchPage("settings")} />}
@@ -9017,6 +9113,7 @@ export default function Workbench() {
 
           {activePage === "bookShelf" && <BookShelf items={bookShelf} onSave={saveBookShelf} onDelete={deleteBookFromShelf} accountKey={activeAccountId()} />}
 
+          {activePage === "plans" && arrangementView === "tasks" && planError && <p role="alert">{planError}</p>}
           {activePage === "plans" && (
             <DailyArrangement
               view={arrangementView}

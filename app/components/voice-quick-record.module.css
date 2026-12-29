@@ -1,18 +1,33 @@
 .root { min-width: 0; gap: 12px; }
-.header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
-.header h2 { margin: 0; line-height: 1.4; }
-.label { display: block; margin-bottom: 8px; color: var(--ink); font-size: 14px; font-weight: 700; }
-.root .input { box-sizing: border-box; width: 100%; min-height: 82px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; color: var(--ink); background: var(--panel-2, var(--panel)); font-size: 16px; line-height: 1.6; resize: vertical; caret-color: var(--theme-main); }
-.root .input::placeholder { color: var(--muted); opacity: 1; }
-.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.root h2 { margin: 0; line-height: 1.4; }
+.composer { min-width: 0; padding: 12px; border: 1px solid var(--ios-separator); border-radius: 16px; background: var(--glass-inset); }
+.composer:focus-within { border-color: var(--ios-blue); box-shadow: 0 0 0 3px var(--ios-blue-soft); }
+.root .composer .input {
+  display: block; field-sizing: content; width: 100%; min-height: 3em; max-height: min(9em, 32dvh);
+  padding: 0; border: 0; border-radius: 0; outline: none; resize: none; overflow-y: auto;
+  color: var(--ios-ink); background: transparent !important; box-shadow: none; font-size: 16px; line-height: 1.5; caret-color: var(--ios-blue);
+}
+.root .composer .input:focus-visible { outline: none !important; }
+.root .input::placeholder { color: var(--ios-muted); opacity: 1; }
+.actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 6px; margin-top: 12px; }
+.examples { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.examples button { min-width: 0; padding: 4px 2px; border: 0; color: var(--ios-blue); background: var(--ios-blue-soft); font-size: 12px; font-weight: 550; }
 .root .recordButton, .root .textButton, .root .saveButton { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 10px 14px; border: 0; border-radius: 10px; font-size: 14px; font-weight: 700; }
-.root .recordButton { gap: 6px; padding: 8px 12px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); font-size: 13px; }
+.root .recordButton { gap: 6px; padding: 8px; color: var(--ios-blue); background: transparent; }
+.root .recordButton[aria-pressed="true"] { color: white; background: var(--red); }
 .root .textButton { color: var(--ink); background: color-mix(in srgb, var(--theme-main) 10%, var(--panel)); }
-.root .saveButton { color: #fff; background: var(--theme-main); }
+.root .saveButton { color: var(--ios-on-accent, #fff); background: var(--ios-blue); }
 .root button:disabled { opacity: .55; cursor: default; }
 .root button:not(:disabled):hover { filter: brightness(.94); }
-.root button:focus-visible, .root textarea:focus-visible { outline: 2px solid var(--theme-main); outline-offset: 3px; }
-.status { margin: 0; color: var(--ink); font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.root button:focus-visible { outline: 2px solid var(--ios-blue); outline-offset: 3px; }
+.status { margin: 0; color: var(--ios-muted); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+@media (max-width: 359px) {
+  .composer { padding: 8px; }
+  .actions button:is(.saveButton, .recordButton, .textButton) { padding-inline: 8px; font-size: 13px; }
+}
+:global(html.android-keyboard) .examples { display: none; }
+:global(html.android-keyboard) .composer { padding: 8px; }
+:global(html.android-keyboard) .actions { margin-top: 6px; }
 .loadingDots { display: inline-flex; gap: 4px; align-items: center; margin-right: 10px; height: 18px; vertical-align: middle; color: var(--theme-main); }
 .loadingDots i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; animation: waiting 1s ease-in-out infinite; }
 .loadingDots i:nth-child(2) { animation-delay: .15s; }
@@ -24,7 +39,7 @@
 .disclosure { color: var(--muted); font-size: 12px; line-height: 1.6; }
 .disclosure summary { cursor: pointer; }
 .disclosure p { margin: 6px 0 0; }
-.results { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--ink); font-size: 13px; line-height: 1.6; }
+.results { padding-top: 12px; border-top: 1px solid var(--line); color: var(--ink); font-size: 13px; line-height: 1.6; }
 .results p { margin: 0 0 8px; overflow-wrap: anywhere; }
 .savedRow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .savedRow p { flex: 1 1 220px; margin: 0; }

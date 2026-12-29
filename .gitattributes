@@ -1,0 +1,6 @@
+# Keep the Android bridge and bundled text assets byte-identical on Windows and Linux.
+android/assets/native-shell.js text eol=lf
+public/assets-icons/china-landmarks/*.svg text eol=lf
+public/codex-pets/whale-girl/LICENSE text eol=lf
+public/reader/fonts/LICENSE text eol=lf
+lib/bundled-asset-versions.json text eol=lf

@@ -75,7 +75,7 @@ const source = readFileSync(path.join(__dirname, '../app/components/voice-quick-
 const component = source.slice(source.indexOf('export default function') + 'export default '.length, source.indexOf('\n  return ('));
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
-async function voiceHarness({ service = 'ready', nativeError, native = true, holdRecords = false, holdTranscription = false, draft = '' } = {}) {
+async function voiceHarness({ service = 'ready', nativeError, native = true, holdRecords = false, holdTranscription = false, draft = '', storage, onSave } = {}) {
   const slots = [], effects = [], sent = [], statuses = [], saved = [], timers = [];
   let cursor = 0, mounted = false, audioResolve, audioReject, onStarted, settings = 0, canceled = 0, releaseResponse;
   const context = vm.createContext({
@@ -84,7 +84,7 @@ async function voiceHarness({ service = 'ready', nativeError, native = true, hol
     useState(initial) { const index = cursor++; if (!(index in slots)) slots[index] = initial; return [slots[index], value => { slots[index] = typeof value === 'function' ? value(slots[index]) : value; }]; },
     useRef(initial) { const index = cursor++; return slots[index] ?? (slots[index] = { current: initial }); },
     useEffect(callback) { if (!mounted) effects.push(callback); },
-    localStorage: { getItem: () => draft, setItem() {}, removeItem() {} },
+    localStorage: storage || { getItem: () => draft, setItem() {}, removeItem() {} },
     navigator: { mediaDevices: { getUserMedia() { throw new Error('Web microphone should not be used for native recordings'); } } },
     window: { addEventListener() {}, removeEventListener() {}, QiyeNative: native ? {
       recordAudio(callback) { onStarted = callback; return new Promise((resolve, reject) => { audioResolve = resolve; audioReject = reject; if (nativeError) reject(nativeError); }); },
@@ -102,12 +102,57 @@ async function voiceHarness({ service = 'ready', nativeError, native = true, hol
       return { status: 200, ok: true, json: async () => ({ records: [{ kind: 'water', value: { amount: 300 } }], issues: [] }) };
     },
   });
-  const renderFn = vm.runInContext(`(${component}\nreturn {phase, status, text, native, micDenied, seconds, startRecording, stopRecording, cancelRecording, cancelProcessing};\n})`, context);
-  const props = { onSettings: () => settings++, onPrepare: records => ({ records, issues: [] }), onSave: result => { saved.push(result); return {}; }, onSaved() {} };
+  vm.runInContext(readFileSync(path.join(__dirname, '../lib/quick-records.js'), 'utf8').replace(/export /g, ''), context);
+  const renderFn = vm.runInContext(`(${component}\nreturn {phase, status, text, native, micDenied, seconds, draftReady, draftError, pending, submit, saveRecords, startRecording, stopRecording, cancelRecording, cancelProcessing};\n})`, context);
+  const props = { onSettings: () => settings++, onPrepare: records => ({ records, issues: [] }), onSave: result => { onSave?.(result); saved.push(result); return {}; }, onSaved: value => { props.saved = value; } };
   const render = () => { cursor = 0; const result = renderFn(props); statuses.push(result.status); return result; };
   render(); mounted = true; effects.forEach(effect => effect()); await flush();
   return { render, sent, saved, timers, settings: () => settings, canceled: () => canceled, started: () => onStarted(), releaseResponse: () => releaseResponse() };
 }
+
+test('offline records require confirmation and a complete save clears the draft', async () => {
+  const h = await voiceHarness({ service: 'unavailable', draft: '喝了300毫升水，散步20分钟' });
+  await h.render().submit({ preventDefault() {} });
+  assert.equal(h.saved.length, 0);
+  const review = h.render();
+  assert.equal(review.pending.records.length, 2);
+  review.saveRecords(review.pending);
+  assert.equal(h.saved.length, 1);
+  assert.equal(h.render().text, '');
+  assert.doesNotMatch(h.render().status, /其余内容/);
+});
+
+test('a partial save keeps the original text and blocks an unchanged duplicate', async () => {
+  const draft = '喝了300毫升水，写随笔';
+  const h = await voiceHarness({ service: 'unavailable', draft });
+  await h.render().submit({ preventDefault() {} });
+  h.render().saveRecords(h.render().pending);
+  assert.equal(h.render().text, draft);
+  assert.match(h.render().status, /其余内容未保存/);
+  await h.render().submit({ preventDefault() {} });
+  assert.equal(h.render().pending, null);
+  assert.equal(h.saved.length, 1);
+});
+
+test('a changed record can be prepared again after a failed confirmation', async () => {
+  let attempts = 0;
+  const h = await voiceHarness({ service: 'unavailable', draft: '散步20分钟', onSave() { if (!attempts++) throw Error('记录有变化'); } });
+  await h.render().submit({ preventDefault() {} });
+  const first = h.render().pending;
+  h.render().saveRecords(first);
+  assert.equal(h.render().text, '散步20分钟');
+  assert.equal(h.render().pending, null);
+  await h.render().submit({ preventDefault() {} });
+  assert.notEqual(h.render().pending, first);
+  h.render().saveRecords(h.render().pending);
+  assert.equal(h.saved.length, 1);
+});
+
+test('a failed draft read does not enable writes or erase the old draft', async () => {
+  const h = await voiceHarness({ storage: { getItem() { throw Error('read failed'); } } });
+  assert.equal(h.render().draftReady, false);
+  assert.equal(h.render().draftError, true);
+});
 
 test('the real voice component uses native audio, transcribes m4a and writes the result once', async () => {
   const h = await voiceHarness();

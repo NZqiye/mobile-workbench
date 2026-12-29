@@ -19,7 +19,7 @@ function setup() {
     writeStorage: (key, value) => { storage[key] = value; },
     persist: (key, value) => { storage[key] = value; },
     petSupplies: supplies,
-    setPetSupplies: update => { supplies = update(supplies); context.petSupplies = supplies; },
+    setPetSupplies: update => { supplies = typeof update === 'function' ? update(supplies) : update; context.petSupplies = supplies; },
     setPetAction: () => {}, nowText: () => '12:00',
     crypto: { randomUUID: (() => { let id = 0; return () => `watch-record-${++id}`; })() }, todayKey: () => '2026-11-08',
     consultations: [{ id: 'movie', type: '电影' }, { id: 'series', type: '剧集', seasons: [] }],
@@ -29,10 +29,16 @@ function setup() {
     tmdbMediaType: item => item.type === '电影' ? 'movie' : 'tv',
     parseEpisodeList: episode => [Number(episode)],
     quickRecordState: () => ({}), undoQuickRecordChanges: () => ({ skipped: 0, deleted: [], collections: {} }),
-    writeQuickCollections: () => {},
+    key: name => name,
+    localStorage: {
+      getItem: name => Object.hasOwn(storage, name) ? JSON.stringify(storage[name]) : null,
+      setItem: (name, value) => { storage[name] = JSON.parse(value); },
+      removeItem: name => { delete storage[name]; },
+    },
   });
+  for (const [setter] of functionSource('writeQuickCollections').matchAll(/\bset[A-Z]\w*/g)) context[setter] ??= () => {};
   vm.runInContext(source.match(/const defaultPetSupplies = .*;/)[0] + '\n' + source.slice(source.indexOf('const petSupplyItems = ['), source.indexOf('const ponyThemes = [')), context);
-  const names = ['normalizePetSupplies', 'mergePetSupplies', 'changePetSupply', 'rewardPetOnce', 'usePetSupply', 'undoQuickRecords', 'hasCompleteEpisodeSet', 'dedupeWatchCheckins', 'watchCheckinIdentity', 'upsertWatchCheckin', 'checkinWatchItem', 'rewardWatchedMovie'];
+  const names = ['normalizePetSupplies', 'mergePetSupplies', 'changePetSupply', 'rewardPetOnce', 'usePetSupply', 'commitQuickStorage', 'writeQuickCollections', 'undoQuickRecords', 'stampItem', 'syncDeletedKey', 'uniqueIds', 'readDeletedIds', 'hasCompleteEpisodeSet', 'dedupeWatchCheckins', 'watchCheckinIdentity', 'upsertWatchCheckin', 'checkinWatchItem', 'rewardWatchedMovie'];
   vm.runInContext(names.map(functionSource).join('\n'), context);
   return { context, storage, supplies: () => supplies };
 }
@@ -50,6 +56,27 @@ test('earning changes only inventory; using adds one point; undoing earnings kee
   assert.equal(app.supplies().happiness, 1);
   assert.equal(app.supplies().gift, 1);
   assert.equal(app.storage.petSupplies.happiness, 1);
+});
+
+test('failed quick writes restore records, rewards and deletion markers before any UI or cloud changes', () => {
+  for (const failure of ['deletedIds:notes', 'exerciseRecords', 'petSupplies', 'petSuppliesUpdatedAt']) {
+    const { context, storage } = setup();
+    Object.assign(storage, { dietRecords: [{ id: 'old' }], petRewardHistory: { 'note:n': 'previous' }, 'deletedIds:dietRecords': ['old-id'] });
+    const before = structuredClone(storage);
+    const writes = [];
+    context.persist = context.setDietRecords = name => writes.push(name);
+    const write = context.writeStorage;
+    context.writeStorage = (name, value) => { if (name === failure) throw Error('quota'); write(name, value); };
+    const batch = {
+      collections: { dietRecords: [], exerciseRecords: [] },
+      changes: [{ collection: 'dietRecords', after: { id: 'old' } }, { collection: 'exerciseRecords', after: { id: 'run' } }],
+      rewards: [{ type: 'gift', amount: 1, key: 'note:n' }], undo: true,
+      deleted: [{ collection: 'dietRecords', id: 'old' }, { collection: 'notes', id: 'n' }],
+    };
+    assert.throws(() => context.writeQuickCollections(batch), /原记录已保留/);
+    assert.deepEqual(storage, before);
+    assert.deepEqual(writes, []);
+  }
 });
 
 test('duplicate task or habit rewards do not add stock or happiness again', () => {
