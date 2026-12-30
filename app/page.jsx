@@ -1389,12 +1389,11 @@ async function saveMergedCloudCollection(session, name, value) {
   return saved.items[name];
 }
 
-function StatButton({ label, value, detail, onClick }) {
+function StatButton({ label, value, onClick }) {
   return (
     <button className="stat-card" type="button" onClick={onClick}>
       <span>{label}</span>
       <strong>{value}</strong>
-      {detail && <small>{detail}</small>}
     </button>
   );
 }
@@ -7132,8 +7131,6 @@ export default function Workbench() {
     const todayPlans = plans.filter((plan) => plan.date === widgetDate);
     const finishedPlans = todayPlans.filter((plan) => plan.status === "已完成").length;
     const todayDiet = dietRecords.filter((item) => item.date === widgetDate);
-    const todayMeals = todayDiet.filter((item) => item.type === "meal");
-    const todayExercise = exerciseRecords.filter((item) => item.date === widgetDate);
     return {
       checkin: `${finishedHabits}/${habits.length}`,
       plans: `${finishedPlans}/${todayPlans.length}`,
@@ -7141,14 +7138,9 @@ export default function Workbench() {
       todayPending: todayPlans.filter((plan) => plan.status !== "已完成").length,
       notes: `${notes.length} 条`,
       dietToday: todayDiet.length,
-      waterToday: todayDiet.filter((item) => item.type === "water").reduce((sum, item) => sum + Number(item.amount || 0), 0),
-      mealsToday: todayMeals.length,
-      caloriesToday: todayMeals.reduce((sum, item) => sum + Number(item.calories || 0), 0),
       consultations: visibleConsultations.filter((item) => item.status !== "已归档").length,
-      exerciseToday: todayExercise.length,
-      exerciseMinutes: todayExercise.reduce((sum, item) => sum + Number(item.duration || 0), 0),
     };
-  }, [visibleConsultations, dietRecords, exerciseRecords, done, habits, notes, plans, widgetDate]);
+  }, [visibleConsultations, dietRecords, done, habits, notes, plans, widgetDate]);
 
   const showRecent = activePage === "today" || (activePage === "consultations" && consultationView === "recent");
   const recentWatched = useMemo(() => (
@@ -8942,14 +8934,7 @@ export default function Workbench() {
       ))}
     </div>
   </section>;
-  const todayStatsPanel = androidApp ? <section className="stats-grid" aria-label="今日概览">
-    <StatButton label="运动记录" value={`${stats.exerciseMinutes} 分钟`} detail={`今日 ${stats.exerciseToday} 条`} onClick={() => { setExerciseView("exercise"); switchPage("exercise"); }} />
-    <StatButton label="资产记录" value={`${assetItems.length} 件`} detail="我的资产" onClick={() => { setAssetSection("assets"); setAssetView("服役中"); switchPage("assets"); }} />
-    <StatButton label="今日饮水" value={`${stats.waterToday} ml`} detail={`目标 ${waterTarget} ml`} onClick={() => { setDietView("water"); switchPage("diet"); }} />
-    <StatButton label="观影记录" value={`${recentWatched.length} 部`} detail="近 7 天追更" onClick={() => switchPage("consultations", "recent")} />
-    <StatButton label="打卡任务" value={stats.checkin} detail="已完成 / 总数" onClick={() => { setArrangementView("habits"); switchPage("plans"); }} />
-    <StatButton label="今日饮食" value={stats.mealsToday ? `${Math.round(stats.caloriesToday)} kcal` : "未记录"} detail={`餐食 ${stats.mealsToday} 条`} onClick={() => { setDietView("calories"); switchPage("diet"); }} />
-  </section> : <section className="stats-grid">
+  const todayStatsPanel = <section className="stats-grid">
     <StatButton label="想法笔记" value={`${notes.length} 条`} onClick={() => switchPage("notes")} />
     <StatButton label="计划安排" value={`${stats.pendingTasks} 条`} onClick={openTodayTasks} />
     <StatButton label="饮食记录" value={`${stats.dietToday} 条`} onClick={() => switchPage("diet")} />
@@ -9073,8 +9058,6 @@ export default function Workbench() {
             <>
               <TodayTimePanel onOverview={androidApp ? () => setOverviewOpen(true) : null} />
               <DailyQuoteCard />
-              {androidApp && todayStatsPanel}
-              {androidApp && todayTasksPanel}
               {androidApp && <NativeNotificationPanel compact onSettings={() => switchPage("settings")} />}
               <WeatherCard compact clock={clock} phoneApp={androidApp} />
               {!androidApp && quickRecorder}
@@ -9107,7 +9090,7 @@ export default function Workbench() {
                 {expiringSubscriptions.length === 0 ? <p className="empty">未来 30 天暂无到期订阅或需充值的话费。</p> : <div className="subscription-expiry-list">{expiringSubscriptions.map((item) => <button className="subscription-expiry-row" type="button" key={item.id} onClick={() => { setAssetSection("subscriptions"); switchPage("assets"); }}><AssetIcon name={item.icon || "thiings-subscribe:credit-card"} size={36} /><span><strong>{item.title}</strong><small>{item.endDate} {item.purchaseType === "手机话费" ? "扣费前充值" : "到期"}{item.billingCycle ? ` · ${item.billingCycle}` : ""}</small></span><b className={item.daysRemaining <= 7 ? "urgent" : ""}>{item.purchaseType === "手机话费" && item.daysRemaining <= 0 ? "需充值" : item.daysRemaining === 0 ? "今天到期" : `剩 ${item.daysRemaining} 天`}</b></button>)}</div>}
               </section>
               {!androidApp && todayStatsPanel}
-              {!androidApp && todayTasksPanel}
+              {todayTasksPanel}
               <MarketBoard compact onAssetsChange={syncAssetsToCloud} />
               <section className="panel">
                 <div className="panel-head"><h2>最近观看</h2><span className="tag">近 7 天</span></div>

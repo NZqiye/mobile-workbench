@@ -25,7 +25,7 @@ public final class WidgetWatchService extends RemoteViewsService {
                 view.setTextViewText(R.id.widget_row_meta, "第 " + season + " 季" + (episodes.isEmpty() ? " · 集数待定" : " · " + episodes + " 集") + (row.optString("time").isEmpty() ? "" : " · " + row.optString("time")));
                 long remaining = WidgetPolicy.remaining(row.optString("date"), today);
                 view.setTextViewText(R.id.widget_row_countdown, remaining == 0 ? "今天" : remaining + " 天");
-                view.setTextColor(R.id.widget_row_countdown, remaining == 0 ? 0xFF975B13 : 0xFF6C6386);
+                view.setTextColor(R.id.widget_row_countdown, remaining == 0 ? 0xFF683305 : 0xFF473C65);
                 Bitmap poster = WidgetImages.poster(WidgetWatchService.this, row.optString("poster"));
                 view.setViewVisibility(R.id.widget_row_poster, poster == null ? View.GONE : View.VISIBLE);
                 view.setViewVisibility(R.id.widget_row_placeholder, poster == null ? View.VISIBLE : View.GONE);

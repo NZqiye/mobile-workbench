@@ -38,7 +38,7 @@
     }).then(data => data.notifications);
   };
   window.QiyeNative = {
-    version: '1.3.0',
+    version: '1.3.1',
     updateStatus: '',
     checkUpdates() {
       if (!port) return false;

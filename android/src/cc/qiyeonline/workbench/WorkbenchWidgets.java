@@ -178,7 +178,6 @@ public class WorkbenchWidgets extends AppWidgetProvider {
             float available = height - (compact ? 44 : 60) - (compact ? 33 : 37) * fontScale;
             int visibleRows = Math.max(1, Math.min(3, (int)((available + (compact ? 4 : 5)) / ((compact ? 18 : 21) * fontScale + (compact ? 16 : 19)))));
             views.setProgressBar(R.id.widget_progress, Math.max(1, pending + done), done, false);
-            views.setTextColor(R.id.widget_date, android.graphics.Color.rgb(214, 237, 225));
             views.setViewVisibility(R.id.widget_plan_footer, height < 160 && fontScale > 1.4f ? View.GONE : View.VISIBLE);
             views.setContentDescription(R.id.widget_root, fresh ? "今日待办 " + pending + " 项，已完成 " + done + " 项" : "打开 App 同步今日计划");
             int[] rows = { R.id.widget_task_1, R.id.widget_task_2, R.id.widget_task_3 };
@@ -343,7 +342,6 @@ public class WorkbenchWidgets extends AppWidgetProvider {
         views.setViewVisibility(R.id.widget_drop_column, summary ? View.GONE : View.VISIBLE);
         views.setTextViewText(R.id.widget_footer, summary ? lines(data.optJSONArray("recentAssets")) : "总金额");
         boolean tight = height < 185, largeText = fontScale > 1.25f;
-        views.setTextColor(R.id.widget_date, android.graphics.Color.rgb(217, 231, 245));
         views.setViewVisibility(R.id.widget_asset_footer, height < 200 && fontScale > 1.25f ? View.GONE : View.VISIBLE);
         views.setViewVisibility(R.id.widget_date, largeText ? View.GONE : View.VISIBLE);
         views.setViewVisibility(R.id.widget_days, tight && !largeText ? View.GONE : View.VISIBLE);

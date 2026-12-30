@@ -1,7 +1,7 @@
 {
-  "version": "1.3.0",
-  "versionCode": 34,
-  "url": "https://github.com/NZqiye/mobile-workbench/releases/download/android-v1.3.0/qiyeonline-1.3.0.apk",
-  "sha256": "bc7c22e4b01b5cf9757b12b4a46178d01b6038622bab7e9c06c0f25cc92d97b3",
-  "notes": "首页六张卡片可直达各栏目，任务可以直接完成和撤销。快捷记录支持点选示例和多行输入，简化了重试与保存。点首页观影记录直达最近追更，长片名和集数可换行。更多菜单支持下拉关闭。我的订阅新增 Infuse 图标，支持在当前记录内展开编辑。"
+  "version": "1.3.1",
+  "versionCode": 35,
+  "url": "https://github.com/NZqiye/mobile-workbench/releases/download/android-v1.3.1/qiyeonline-1.3.1.apk",
+  "sha256": "5cf8d32a6dd7e8e008c5660792d08f1f1e3fc2b9e3310aa536ffc75a367b3d5a",
+  "notes": "移除 APP 首页的六张统计卡，时钟下方保留今日金句，今日任务移到订阅提醒下方。优化卡片、导航和弹层的毛玻璃效果，五类桌面组件改用半透明磨砂背景。"
 }
