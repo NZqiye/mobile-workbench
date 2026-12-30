@@ -17,6 +17,7 @@ const animationByAction = {
 export default function WhaleCompanion({ action, onRest }) {
   const stageRef = useRef(null);
   const videoRef = useRef(null);
+  const initialAction = useRef(action);
   const [motionAllowed, setMotionAllowed] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [failedPlayback, setFailedPlayback] = useState("");
@@ -51,12 +52,14 @@ export default function WhaleCompanion({ action, onRest }) {
   useEffect(() => {
     if (!interactive) return;
     const stage = stageRef.current;
+    // Returning home remounts the pet with the previous action still active.
+    if (stage.closest(".android-app-shell") && (action === initialAction.current || action.type === "reward")) return;
     const bounds = stage.getBoundingClientRect();
     const viewport = stage.closest(".work-area")?.getBoundingClientRect();
     if (bounds.top < Math.max(0, viewport?.top || 0) || bounds.bottom > Math.min(window.innerHeight, viewport?.bottom || window.innerHeight)) {
       stage.scrollIntoView({ block: "nearest", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
     }
-  }, [interactive, action.startedAt]);
+  }, [interactive, action]);
 
   useEffect(() => {
     const video = videoRef.current;

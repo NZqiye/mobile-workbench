@@ -15,16 +15,18 @@ function functionSource(name) {
 function capture(title, fails = false) {
   const saved = [], statuses = [], states = [];
   const input = { value: title };
+  let ready = Boolean(title.trim());
   const context = vm.createContext({
     notes: [{ id: "old", type: "life", title: "previous idea", tags: ["闪念"] }],
     crypto: { randomUUID: () => "new" }, todayKey: () => "2026-11-07", nowText: () => "18:30",
     persist: (name, value) => { if (fails) throw new Error("Storage full"); saved.push({ name, value }); },
     setNotes: value => states.push(value), setQuickNoteStatus: value => statuses.push(value),
+    setQuickNoteReady: value => { ready = value; },
     rewardPetOnce: () => {},
   });
   vm.runInContext(functionSource("addQuickNote"), context);
   context.addQuickNote({ preventDefault() {}, currentTarget: { elements: { note: input } } });
-  return { saved, statuses, states, input };
+  return { saved, statuses, states, input, ready };
 }
 
 test("Enter saves an idea to notes, keeps old ideas, and confirms the destination", () => {
@@ -35,12 +37,14 @@ test("Enter saves an idea to notes, keeps old ideas, and confirms the destinatio
   assert.equal(result.saved[0].value[1].id, "old");
   assert.equal(result.states.length, 1);
   assert.equal(result.input.value, "");
+  assert.equal(result.ready, false);
   assert.match(result.statuses[0], /本机.*想法笔记/);
 });
 
 test("failed local persistence retains the draft and does not pretend it was saved", () => {
   const result = capture("keep this idea", true);
   assert.equal(result.input.value, "keep this idea");
+  assert.equal(result.ready, true);
   assert.equal(result.states.length, 0);
   assert.match(result.statuses[0], /保存失败.*重试/);
   assert.equal(capture("   ").saved.length, 0);

@@ -69,6 +69,61 @@
 }
 .android-app-shell .today-task-title strong { font-weight: 550; }
 .android-app-shell .today-task-title small { color: var(--ios-muted); }
+.android-app-shell .quick-note-head,
+.android-app-shell .quick-note-head h2,
+.android-app-shell .quick-note-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.android-app-shell .quick-note-head { justify-content: space-between; margin: -6px 0 8px; }
+.android-app-shell .quick-note-head h2 { margin: 0; font-size: 18px; line-height: 1.4; }
+.android-app-shell .quick-note-head svg { color: var(--ios-blue); }
+.android-app-shell .quick-note-link {
+  min-height: 44px;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  color: var(--ios-blue);
+  background: transparent;
+  font-size: 14px;
+  font-weight: 550;
+}
+.android-app-shell .quick-note-link svg { transform: rotate(-90deg); }
+.android-app-shell .quick-note-compose { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
+.android-app-shell .quick-note-compose :is(input, button) {
+  min-width: 0;
+  height: 48px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--mobile-control-radius);
+  font-size: 16px;
+  box-shadow: none;
+}
+.android-app-shell .quick-note-compose input {
+  background: var(--glass-raised) !important;
+  caret-color: var(--ios-blue);
+  scroll-margin-block: 56px 12px;
+}
+.android-app-shell.phone-shell.page-today .quick-note-compose input:focus { outline: 2px solid var(--ios-blue); outline-offset: -2px; }
+.android-app-shell .quick-note-compose button {
+  display: grid;
+  place-items: center;
+  min-width: 68px;
+  color: var(--ios-on-accent, #fff);
+  background: var(--ios-blue);
+  font-weight: 600;
+}
+.android-app-shell .quick-note-compose button:disabled:not(:has(svg)) {
+  color: var(--ios-blue);
+  background: var(--ios-blue-soft);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .android-app-shell .quick-note-compose button svg { animation: app-check var(--motion-state) var(--motion-ease); }
+}
+.android-app-shell .quick-note-status.saved { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.android-app-shell.phone-shell .quick-note-panel .quick-note-status:not(:empty):not(.saved) { margin-top: 8px; }
+.android-app-shell .quick-note-disclosure :is(.quick-note-expand, .quick-note-collapse) { display: none !important; }
 .android-app-shell.phone-shell .account-status-link {
   justify-content: center;
   min-width: 64px;

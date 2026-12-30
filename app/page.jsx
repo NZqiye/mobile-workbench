@@ -6679,6 +6679,8 @@ export default function Workbench() {
   const [planError, setPlanError] = useState("");
   const [notes, setNotes] = useState([]);
   const [quickNoteStatus, setQuickNoteStatus] = useState("");
+  const [quickNoteReady, setQuickNoteReady] = useState(false);
+  const quickNoteSaved = quickNoteStatus.startsWith("已保存");
   const [noteEditStatus, setNoteEditStatus] = useState("");
   const [consultations, setConsultations] = useState([]);
   const [watchCheckins, setWatchCheckins] = useState([]);
@@ -7159,7 +7161,11 @@ export default function Workbench() {
   const completedPlan = lastCompletedPlan && plans.find((plan) => plan.id === lastCompletedPlan.id && plan.date === widgetDate && plan.status === "已完成");
 
   useEffect(() => {
-    if (activePage !== "today") setLastCompletedPlan(null);
+    if (activePage !== "today") {
+      setLastCompletedPlan(null);
+      setQuickNoteReady(false);
+      setQuickNoteStatus("");
+    }
     setPlanError("");
     bottomNavRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({
       inline: "center",
@@ -8109,6 +8115,22 @@ export default function Workbench() {
     if (!existing) rewardPetOnce(`note:${note.id}`, "gift", 1, "笔记已保存，礼物盒 +1。");
   }
 
+  useEffect(() => {
+    if (!androidApp || activePage !== "today") return;
+    const keepNoteVisible = () => {
+      const input = document.activeElement;
+      if (input?.matches(".quick-note-compose input")) input.scrollIntoView({ block: "nearest", behavior: "instant" });
+    };
+    window.addEventListener("resize", keepNoteVisible);
+    return () => window.removeEventListener("resize", keepNoteVisible);
+  }, [androidApp, activePage]);
+
+  useEffect(() => {
+    if (!androidApp || !quickNoteSaved) return;
+    const timer = setTimeout(() => setQuickNoteStatus(""), 1600);
+    return () => clearTimeout(timer);
+  }, [androidApp, quickNoteSaved]);
+
   function addQuickNote(event) {
     event.preventDefault();
     const input = event.currentTarget.elements.note;
@@ -8127,6 +8149,7 @@ export default function Workbench() {
       persist("notes", next);
       setNotes(next);
       input.value = "";
+      setQuickNoteReady(false);
       setQuickNoteStatus("已保存到本机 · 想法笔记");
     } catch {
       setQuickNoteStatus("保存失败，内容已保留，请检查本机存储后重试。");
@@ -9049,19 +9072,32 @@ export default function Workbench() {
           {activePage === "today" && (
             <>
               <TodayTimePanel onOverview={androidApp ? () => setOverviewOpen(true) : null} />
+              <DailyQuoteCard />
               {androidApp && todayStatsPanel}
               {androidApp && todayTasksPanel}
-              <DailyQuoteCard />
               {androidApp && <NativeNotificationPanel compact onSettings={() => switchPage("settings")} />}
               <WeatherCard compact clock={clock} phoneApp={androidApp} />
               {!androidApp && quickRecorder}
               <section className="panel quick-note-panel" aria-label="随手记想法">
-                <div className="panel-head"><h2>随手记想法</h2><button className="chip-button" type="button" onClick={() => switchPage("notes")}>全部笔记 · {notes.length}</button></div>
-                <form className="quick-note-bar" onSubmit={addQuickNote}>
-                  <input name="note" type="text" placeholder="有什么想法？回车保存" aria-label="闪念笔记" aria-describedby="quick-note-status" autoComplete="off" onInput={() => setQuickNoteStatus("")} onKeyDown={(event) => { if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); }} />
-                  <button type="submit" aria-label="保存闪念笔记">保存</button>
+                <div className={androidApp ? "quick-note-head" : "panel-head"}>
+                  <h2>{androidApp ? <>
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M12 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-6M17.6 3.4a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4z" />
+                    </svg>随手记
+                  </> : "随手记想法"}</h2>
+                  <button className={androidApp ? "quick-note-link" : "chip-button"} type="button" onClick={() => switchPage("notes")}>
+                    全部笔记{(!androidApp || notes.length > 0) && ` · ${notes.length}`}{androidApp && <SelectChevron />}
+                  </button>
+                </div>
+                <form className={androidApp ? "quick-note-compose" : "quick-note-bar"} onSubmit={addQuickNote}>
+                  <input name="note" type="text" placeholder={androidApp ? "写下此刻的想法…" : "有什么想法？回车保存"} aria-label="闪念笔记" aria-describedby="quick-note-status" autoComplete="off"
+                    onInput={(event) => { setQuickNoteStatus(""); setQuickNoteReady(Boolean(event.currentTarget.value.trim())); }}
+                    onKeyDown={(event) => { if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); }} />
+                  <button type="submit" aria-label="保存闪念笔记" disabled={androidApp && !quickNoteReady}>
+                    {androidApp && quickNoteSaved ? <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7" /></svg> : "保存"}
+                  </button>
                 </form>
-                <p className={`quick-note-status${quickNoteStatus.startsWith("已保存") ? " saved" : ""}`} id="quick-note-status" role="status">{quickNoteStatus || "想法收在这里，也可以到「想法笔记」搜索和编辑。"}</p>
+                <p className={`quick-note-status${quickNoteSaved ? " saved" : ""}`} id="quick-note-status" role="status">{quickNoteStatus || (!androidApp && "想法收在这里，也可以到「想法笔记」搜索和编辑。")}</p>
                 {recentIdeas.length > 0 && <details className="quick-note-disclosure"><summary><span>最近想法</span><span className="quick-note-expand">展开</span><span className="quick-note-collapse">收起</span><SelectChevron /></summary><div className="quick-note-recent" aria-label="最近想法">{recentIdeas.map((note) => <button type="button" key={note.id} onClick={() => editNote(note)}><span>{note.title}</span><small>{note.date}</small></button>)}</div></details>}
               </section>
               <PetCompanionCard supplies={petSupplies} action={petAction} onUse={usePetSupply} onRest={(text) => setPetAction((current) => current.startedAt === petAction.startedAt && current.type === petAction.type ? { type: "idle", text: text || "等你来陪我玩。" } : current)} />
