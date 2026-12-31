@@ -45,3 +45,18 @@
 .savedRow p { flex: 1 1 220px; margin: 0; }
 .issue { font-weight: 600; }
 .root ::selection { color: var(--panel); background: var(--theme-main); }
+
+:global(.android-app-shell) .root .composer { border-radius: 20px; padding: 14px; background: var(--glass-inset); }
+:global(.android-app-shell) .root .composer .input { min-height: min(11dvh, 100px); }
+:global(.android-app-shell) .actions { border-top: 1px solid var(--ios-separator); padding-top: 10px; }
+:global(.android-app-shell) .examples button { border-radius: 14px; }
+:global(.android-app-shell) .recordButton[aria-pressed=true] { flex: 1; font-variant-numeric: tabular-nums; color: white; background: #b42c3b; }
+:global(.android-app-shell) .recordButton[aria-pressed=true] + .textButton { color: var(--ios-ink); background: var(--glass-raised); }
+@media (prefers-reduced-motion: no-preference) {
+  :global(.android-app-shell) .recordButton[aria-pressed=true] svg { animation: recording 1.2s ease-in-out infinite alternate; }
+  @keyframes recording { to { opacity: .45; } }
+}
+@media (max-width: 359px), (max-height: 540px) {
+  :global(.android-app-shell) .root .composer { padding: 8px; }
+  :global(.android-app-shell) .root .composer .input { min-height: 3em; }
+}

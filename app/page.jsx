@@ -19,6 +19,8 @@ import AppUpdatePanel from "./components/app-update-panel";
 import WatchEpisodeList from "./components/watch-episode-list";
 import WhaleCompanion from "./components/whale-companion";
 import MobileNavigation from "./components/mobile-navigation";
+import CategoryRail from "./components/category-rail";
+import RecordRow from "./components/record-row";
 import BookShelf from "./components/book-shelf";
 import { bundledAssetUrl } from "../lib/bundled-assets";
 import NativeNotificationPanel from "./components/native-notification-panel";
@@ -1585,6 +1587,7 @@ function DesktopContextRail({ activePage, displayMode, ponyTheme, session, stats
 function WeatherCard({ compact = false, clock = "--:--", phoneApp = false }) {
   const [weather, setWeather] = useState(null);
   const [status, setStatus] = useState("正在读取天气...");
+  const [expanded, setExpanded] = useState(false);
   const dateKey = visibleTodayKey(clock);
 
   async function loadWeather(force = false) {
@@ -1642,6 +1645,25 @@ function WeatherCard({ compact = false, clock = "--:--", phoneApp = false }) {
     ))}
   </div>;
 
+  if (phoneApp) return (
+    <section className="panel weather-panel compact weather-strip" aria-label="天气">
+      <button className="weather-toggle" type="button" aria-expanded={expanded} aria-controls="weather-more" onClick={() => setExpanded(!expanded)}>
+        <WeatherMotionIcon code={weather?.code} />
+        <span className="weather-city">{weather?.location || "无锡"}<b>{weather?.current ?? "--"}°</b></span>
+        <span className="weather-range">{weather ? <>{weatherLabel(weather.code)}<small>{weather.min ?? "--"}° / {weather.max ?? "--"}°</small></> : status}</span>
+        {weather && <span className="rain-chance" aria-label={"降水概率 " + (weather.rain ?? "--") + "%"}>
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M12 3C9 8 5 11 5 15a7 7 0 0 0 14 0c0-4-4-7-7-12Z" /></svg>{weather.rain ?? "--"}%
+        </span>}
+        <SelectChevron />
+      </button>
+      <div id="weather-more" inert={!expanded} aria-hidden={!expanded}><div>
+        <div className="forecast-head"><b>未来 5 天</b><small role="status">{status}</small><button className="chip-button" type="button" onClick={() => loadWeather(true)}>刷新</button></div>
+        {forecast}
+        <TomorrowWeatherAdvice weather={weather} dateKey={dateKey} />
+      </div></div>
+    </section>
+  );
+
   return (
     <section className={compact ? "panel weather-panel compact" : "panel weather-panel"}>
       <div className="panel-head">
@@ -1653,7 +1675,7 @@ function WeatherCard({ compact = false, clock = "--:--", phoneApp = false }) {
       </div>
       <div className="weather-main">
         <div>
-          <span>{phoneApp ? weather?.location || "无锡" : <>{weather?.location || "无锡"} · {dateKey} · <ClockText /></>}</span>
+          <span>{weather?.location || "无锡"} · {dateKey} · <ClockText /></span>
           <strong>{weather ? `${weather.current ?? "--"}°` : "--"}</strong>
           <small className="weather-summary">{weather ? <><span>{weatherLabel(weather.code)}</span><span>{weather.min ?? "--"}° / {weather.max ?? "--"}°</span><span>降水 {weather.rain ?? "--"}%</span></> : "正在读取无锡天气"}</small>
         </div>
@@ -1662,7 +1684,7 @@ function WeatherCard({ compact = false, clock = "--:--", phoneApp = false }) {
           <small>{weather ? weatherLabel(weather.code) : "天气"}</small>
         </b>
       </div>
-      {phoneApp ? <details className="app-weather-details"><summary>未来 5 天天气<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg></summary>{forecast}</details> : forecast}
+      {forecast}
       <TomorrowWeatherAdvice weather={weather} dateKey={dateKey} />
     </section>
   );
@@ -1864,6 +1886,8 @@ function ClothingAssistant() {
   );
 }
 
+const watchTabs = [["today", "追剧日历"], ["recent", "最近追更"], ["cinema", "票根纪念"], ["tv", "电视剧"], ["movies", "电影"], ["variety", "综艺"], ["anime", "动漫"]].map(([id, label]) => ({ id, label }));
+
 const newsTabs = [
   { id: "weibo", label: "微博热搜", icon: "flame" },
   { id: "bilibili", label: "B站热搜", icon: "screen" },
@@ -1873,13 +1897,16 @@ const newsTabs = [
   { id: "history", label: "历史上的今天", icon: "scroll" },
 ];
 
-function NewsBoard() {
+function NewsBoard({ androidApp }) {
+  const requestId = useRef(0);
   const [category, setCategory] = useState("weibo");
   const [news, setNews] = useState([]);
   const [status, setStatus] = useState("正在读取新闻...");
   const [error, setError] = useState("");
 
   async function loadNews(nextCategory = category, force = false) {
+    const id = ++requestId.current;
+    setError("");
     const cacheKey = `newsCache:${nextCategory}`;
     const cache = readStorage(cacheKey, null);
     if (!force && cache && Date.now() - cache.savedAt < 10 * 60 * 1000) {
@@ -1888,16 +1915,19 @@ function NewsBoard() {
       return;
     }
 
+    if (!force) setNews([]);
     setStatus("正在更新新闻...");
     try {
       const response = await fetch(`/api/news?category=${encodeURIComponent(nextCategory)}`);
       const data = await response.json();
+      if (id !== requestId.current) return;
       const nextNews = Array.isArray(data.news) ? data.news : [];
       setError(data.error || "");
       setNews(nextNews);
       if (nextNews.length) writeStorage(cacheKey, { savedAt: Date.now(), news: nextNews });
       setStatus(`${data.source || "免费新闻源"} · ${nowText()}`);
     } catch {
+      if (id !== requestId.current) return;
       if (cache?.news) {
         setError("");
         setNews(cache.news);
@@ -1912,12 +1942,14 @@ function NewsBoard() {
 
   useEffect(() => {
     loadNews(category);
+    return () => { requestId.current += 1; };
   }, [category]);
 
   const activeTab = newsTabs.find((item) => item.id === category) || newsTabs[0];
 
   return (
     <section className="news-shell">
+      {androidApp ? <CategoryRail items={newsTabs} selected={category} onSelect={setCategory} panelId="news-content" label="热榜来源" /> : <>
       <div className="news-title">
         <span><MotionIcon name="news" tone="light" /></span>
         <div>
@@ -1932,7 +1964,8 @@ function NewsBoard() {
           </button>
         ))}
       </div>
-      <section className="news-card">
+      </>}
+      <section className="news-card" {...(androidApp ? { role: "tabpanel", id: "news-content", "aria-labelledby": "news-content-" + category, tabIndex: 0 } : {})}>
         <div className="panel-head">
           <div>
             <h2 className="icon-heading"><MotionIcon name={activeTab.icon} />{activeTab.label}</h2>
@@ -3644,7 +3677,9 @@ function DailyArrangement({ view = "habits", habits, done, tasks, anniversaries,
   const anniversaryRepeatOptions = anniversaryType === "recurring"
     ? [["weekly", "每周"], ["monthly", "每月"], ["quarterly", "每季度"]]
     : [["once", "仅一次"], ["annual", "每年"]];
-  const unfinishedTasks = tasks.filter((task) => task.status !== "已完成").slice(0, 8);
+  const [taskLimit, setTaskLimit] = useState(8);
+  const [lastChecked, setLastChecked] = useState(null);
+  const unfinishedTasks = tasks.filter((task) => task.status !== "已完成");
   const sortedAnniversaries = [...anniversaries].sort((a, b) => (anniversaryMeta(a).nextDays ?? 99999) - (anniversaryMeta(b).nextDays ?? 99999));
   const archivedAnniversaries = sortedAnniversaries.filter(isAnniversaryArchived);
   const visibleAnniversaries = sortedAnniversaries.filter((item) => !isAnniversaryArchived(item));
@@ -3750,24 +3785,33 @@ function DailyArrangement({ view = "habits", habits, done, tasks, anniversaries,
             <p>记录近期工作，完成后勾掉即可。</p>
           </div>
         </div>
-        <form className="task-form" onSubmit={onAddTask}>
-          <input name="title" placeholder="近期要处理的工作" required />
-          <input name="note" placeholder="备注，可选" />
-          <input name="reminderAt" type="datetime-local" aria-label="提醒时间，可选" />
-          <button type="submit">添加任务</button>
-        </form>
+        <details className="task-add" open={tasks.length === 0 ? true : undefined}>
+          <summary>＋ 添加任务<SelectChevron /></summary>
+          <form className="task-form" onSubmit={onAddTask}>
+            <input name="title" placeholder="近期要处理的工作" required />
+            <input name="note" placeholder="备注，可选" />
+            <input name="reminderAt" type="datetime-local" aria-label="提醒时间，可选" />
+            <button type="submit">添加任务</button>
+          </form>
+        </details>
         <div className="arrange-list">
           {unfinishedTasks.length === 0 && <p className="empty">暂无未完成任务。</p>}
-          {unfinishedTasks.map((task) => (
+          {unfinishedTasks.slice(0, taskLimit).map((task) => (
             <div className="task-row" key={task.id}>
               <label>
-                <input type="checkbox" checked={task.status === "已完成"} onChange={() => onToggleTask(task.id)} />
+                <input type="checkbox" checked={task.status === "已完成"} onChange={() => { if (onToggleTask(task.id)) setLastChecked(task); }} />
                 <span>{task.title}<small>{[task.note, task.date, task.reminderAt ? `提醒 ${task.reminderAt.replace("T", " ")}` : ""].filter(Boolean).join(" · ")}</small></span>
               </label>
               <button type="button" onClick={() => onDeleteTask(task.id)}>删除</button>
             </div>
           ))}
+          {unfinishedTasks.length > taskLimit && <button type="button" className="chip-button" onClick={() => setTaskLimit(taskLimit + 8)}>显示更多 · 还有 {unfinishedTasks.length - taskLimit} 条</button>}
         </div>
+        {lastChecked && tasks.some((task) => task.id === lastChecked.id && task.status === "已完成") && (
+          <div className="task-undo" role="status"><span>已完成 · {lastChecked.title}</span>
+            <button type="button" className="chip-button" onClick={() => { if (onToggleTask(lastChecked.id, lastChecked.status)) setLastChecked(null); }}>撤销</button>
+          </div>
+        )}
       </section>
       )}
 
@@ -3903,6 +3947,7 @@ function NoteForm({ onSave, editing, onCancel }) {
 function NoteList({ notes, onDelete, onEdit, onNew }) {
   const [query, setQuery] = useState("");
   const [type, setType] = useState("all");
+  const [limit, setLimit] = useState(20);
   const filteredNotes = notes.filter((note) =>
     (type === "all" || note.type === type) &&
     itemMatchesQuery(note, query, ["title", "content", "mood", "tags", "date", noteTypeLabel]),
@@ -3912,8 +3957,8 @@ function NoteList({ notes, onDelete, onEdit, onNew }) {
     <section className="panel notes-list-panel">
       <div className="panel-head"><div><h2>记录列表</h2><p>{filteredNotes.length}/{notes.length} 条</p></div><button type="button" className="chip-button note-new-button" onClick={onNew}>＋ 写一条</button></div>
       <div className="filter-panel">
-        <input type="search" aria-label="搜索笔记" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索标题、内容、标签" />
-        <WorkbenchSelect value={type} onChange={(event) => setType(event.target.value)}>
+        <input type="search" aria-label="搜索笔记" value={query} onChange={(event) => { setQuery(event.target.value); setLimit(20); }} placeholder="搜索标题、内容、标签" />
+        <WorkbenchSelect value={type} onChange={(event) => { setType(event.target.value); setLimit(20); }}>
           <option value="all">全部类型</option>
           {noteTypes.map((item) => <option value={item.value} key={item.value}>{item.label}</option>)}
         </WorkbenchSelect>
@@ -3921,7 +3966,7 @@ function NoteList({ notes, onDelete, onEdit, onNew }) {
       <div className="record-list">
         {notes.length === 0 && <p className="empty">还没有记录，先写一条。</p>}
         {notes.length > 0 && filteredNotes.length === 0 && <p className="empty">没有匹配的记录。</p>}
-        {filteredNotes.map((note) => (
+        {filteredNotes.slice(0, limit).map((note) => (
           <article className="record note-record" key={note.id}>
             <details className="note-disclosure">
               <summary><span className="record-head"><strong>{note.title}</strong><span>{note.date}</span></span>{note.content && <span className="note-preview">{note.content}</span>}<span className="note-expand-label"><span className="note-expand">展开记录</span><span className="note-collapse">收起记录</span><SelectChevron /></span></summary>
@@ -3934,6 +3979,7 @@ function NoteList({ notes, onDelete, onEdit, onNew }) {
             <div className="note-metadata"><span>{noteTypeLabel(note.type)}</span>{note.mood && <span>{note.mood}</span>}{(note.tags || []).slice(0, 2).map((tag, index) => <span key={index}>{tag}</span>)}{note.tags?.length > 2 && <details className="note-extra-tags"><summary><span className="note-tags-expand">+{note.tags.length - 2}</span><span className="note-tags-collapse">收起标签</span></summary><div>{note.tags.slice(2).map((tag, index) => <span key={index}>{tag}</span>)}</div></details>}</div>
           </article>
         ))}
+        {filteredNotes.length > limit && <button type="button" className="chip-button" onClick={() => setLimit(limit + 20)}>显示更多 · 还有 {filteredNotes.length - limit} 条</button>}
       </div>
     </section>
   );
@@ -4114,7 +4160,7 @@ function assetCategory(item) {
   }[item?.category] || "数码科技";
 }
 
-function AssetBoard({ items = [], order = [], status = "服役中", onAdd, onUpdate, onDelete, onReorder }) {
+function AssetBoard({ androidApp, items = [], order = [], status = "服役中", onAdd, onUpdate, onDelete, onReorder }) {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const formHeadingRef = useRef(null);
@@ -4387,24 +4433,23 @@ function AssetBoard({ items = [], order = [], status = "服役中", onAdd, onUpd
         {visibleItems.length === 0 && <p className="empty">还没有{status}的资产。</p>}
         {visibleItems.map((item) => (
           <div className={`asset-row ${item.status !== "服役中" && editingId !== item.id ? "asset-retired" : ""} ${draggingId === item.id ? "asset-dragging" : ""}`} data-asset-id={item.id} key={item.id}>
-            <div className="asset-row-main">
-              <div className="asset-row-icon"><AssetIcon name={item.icon} size={36} /></div>
-              <div className="asset-row-info">
-                <strong>{item.name}</strong>
-                <small>¥{Number(item.price).toLocaleString()} · {daysSince(item.purchaseDate)}天 · {assetCategory(item)}</small>
-                {item.status === "已出售" && <small>出售日期：{item.saleDate || "未记录"} · 出售价格：{item.salePrice !== "" && item.salePrice != null ? `¥${Number(item.salePrice).toLocaleString()}` : "未记录"}</small>}
-                {item.status === "退役" && <small>退役时间：{item.retirementDate || "未记录"}</small>}
+            <RecordRow androidApp={androidApp} item={item} editing={showForm && editingId === item.id} onEdit={startEdit}
+              onDelete={() => { onDelete(item.id); if (editingId === item.id) resetForm(); }}
+              status={<span className={`asset-status-tag ${item.status === "服役中" ? "active" : ""}`}>{item.status}</span>}
+              handle={<button className="asset-drag-handle" type="button" title="拖动排序" aria-label={`拖动调整 ${item.name} 的顺序，或使用上下方向键`} aria-keyshortcuts="ArrowUp ArrowDown" disabled={showForm || visibleItems.length < 2} onPointerDown={(event) => startAssetDrag(event, item.id)} onKeyDown={(event) => { if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); moveAssetWithKeyboard(item.id, event.key === "ArrowUp" ? -1 : 1); } }}><DragHandleIcon /></button>}>
+              <div className="asset-row-main">
+                <div className="asset-row-icon"><AssetIcon name={item.icon} size={36} /></div>
+                <div className="asset-row-info">
+                  <strong>{item.name}</strong>
+                  <small>¥{Number(item.price).toLocaleString()} · {daysSince(item.purchaseDate)}天 · {assetCategory(item)}</small>
+                  {item.status === "已出售" && <small>出售日期：{item.saleDate || "未记录"} · 出售价格：{item.salePrice !== "" && item.salePrice != null ? `¥${Number(item.salePrice).toLocaleString()}` : "未记录"}</small>}
+                  {item.status === "退役" && <small>退役时间：{item.retirementDate || "未记录"}</small>}
+                </div>
+                <div className="asset-row-cost">
+                  <strong>¥{calcDaily(item)}<small>/天</small></strong>
+                </div>
               </div>
-              <div className="asset-row-cost">
-                <strong>¥{calcDaily(item)}<small>/天</small></strong>
-              </div>
-            </div>
-            <div className="asset-row-actions">
-              <span className={`asset-status-tag ${item.status === "服役中" ? "active" : ""}`}>{item.status}</span>
-              <button type="button" aria-expanded={showForm && editingId === item.id} onClick={(event) => startEdit(item, event.currentTarget)}>编辑</button>
-              <button type="button" onClick={() => { if (window.confirm("确定删除" + item.name + "？")) { onDelete(item.id); if (editingId === item.id) resetForm(); } }}>删除</button>
-              <button className="asset-drag-handle" type="button" title="拖动排序" aria-label={`拖动调整 ${item.name} 的顺序，或使用上下方向键`} aria-keyshortcuts="ArrowUp ArrowDown" disabled={showForm || visibleItems.length < 2} onPointerDown={(event) => startAssetDrag(event, item.id)} onKeyDown={(event) => { if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); moveAssetWithKeyboard(item.id, event.key === "ArrowUp" ? -1 : 1); } }}><DragHandleIcon /></button>
-            </div>
+            </RecordRow>
             {editingId === item.id && assetForm}
           </div>
         ))}
@@ -5884,7 +5929,7 @@ function exerciseTypeForRecord(record) {
   };
 }
 
-function SubscriptionBoard({ items = [], onAdd, onUpdate, onDelete }) {
+function SubscriptionBoard({ androidApp, items = [], onAdd, onUpdate, onDelete }) {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const formHeadingRef = useRef(null);
@@ -6076,19 +6121,18 @@ function SubscriptionBoard({ items = [], onAdd, onUpdate, onDelete }) {
     const phone = item.purchaseType === "手机话费" ? phoneFeeProjection(item, todayKey()) : null;
     return (
       <div className="subscription-row" key={item.id}>
-        <span className="subscription-icon"><AssetIcon name={item.icon || "thiings-subscribe:credit-card"} size={32} /></span>
-        <div className="subscription-info">
-          <strong>{item.title}</strong>
-          <small>{phone ? `预计余额 ¥${phone.estimatedBalance.toFixed(2)} · 每月 ${item.billingDay} 日扣费` : `${item.purchaseType}${item.billingCycle ? ` · ${item.billingCycle}` : ""} · 购买于 ${item.purchaseDate}`}</small>
-          <span>{phone ? `${phone.daysRemaining < 0 ? "已到充值时间" : phone.daysRemaining === 0 ? "今天需充值" : `距充值 ${phone.daysRemaining} 天`} · ${phone.rechargeDate} 扣费前充值` : item.purchaseType === "手机话费" ? "请补全话费余额与套餐信息" : `${subscriptionStatus(item)}${item.endDate ? ` · ${item.endDate}` : ""}`}</span>
-          {phone && <small>余额确认于 {item.purchaseDate} · 充值后请更新余额</small>}
-          {item.usageNote && <small className="subscription-note">{item.usageNote}</small>}
-        </div>
-        <div className="subscription-price">¥{Number(item.price || 0).toLocaleString()}{item.purchaseType === "手机话费" && <small> / 月</small>}</div>
-        <div className="subscription-actions">
-          <button type="button" aria-expanded={showForm && editingId === item.id} onClick={(event) => startEdit(item, event.currentTarget)}>编辑</button>
-          <button type="button" onClick={() => { if (window.confirm(`确定删除${item.title}？`)) { onDelete(item.id); if (editingId === item.id) resetForm(); } }}>删除</button>
-        </div>
+        <RecordRow androidApp={androidApp} subscription item={item} editing={showForm && editingId === item.id} onEdit={startEdit}
+          onDelete={() => { onDelete(item.id); if (editingId === item.id) resetForm(); }}>
+          <span className="subscription-icon"><AssetIcon name={item.icon || "thiings-subscribe:credit-card"} size={32} /></span>
+          <div className="subscription-info">
+            <strong>{item.title}</strong>
+            <small>{phone ? `预计余额 ¥${phone.estimatedBalance.toFixed(2)} · 每月 ${item.billingDay} 日扣费` : `${item.purchaseType}${item.billingCycle ? ` · ${item.billingCycle}` : ""} · 购买于 ${item.purchaseDate}`}</small>
+            <span>{phone ? `${phone.daysRemaining < 0 ? "已到充值时间" : phone.daysRemaining === 0 ? "今天需充值" : `距充值 ${phone.daysRemaining} 天`} · ${phone.rechargeDate} 扣费前充值` : item.purchaseType === "手机话费" ? "请补全话费余额与套餐信息" : `${subscriptionStatus(item)}${item.endDate ? ` · ${item.endDate}` : ""}`}</span>
+            {phone && <small>余额确认于 {item.purchaseDate} · 充值后请更新余额</small>}
+            {item.usageNote && <small className="subscription-note">{item.usageNote}</small>}
+          </div>
+          <div className="subscription-price">¥{Number(item.price || 0).toLocaleString()}{item.purchaseType === "手机话费" && <small> / 月</small>}</div>
+        </RecordRow>
         {editingId === item.id && subscriptionForm}
       </div>
     );
@@ -6569,19 +6613,14 @@ function LifeListBoard({ goals, onAddGoal, onDeleteGoal, onAddItem, onToggleItem
 
   return (
     <section className="life-list-workspace">
-      <form className="panel life-goal-form" onSubmit={onAddGoal}>
-        <div className="panel-head">
-          <div>
-            <h2>新增目标</h2>
-            <p>给重要的事情设一个明确的日期。</p>
-          </div>
-        </div>
-        <div className="life-goal-form-fields">
+      <details className="panel life-goal-form" open={!goals.length ? true : undefined}>
+        <summary>＋ 新增目标<SelectChevron /></summary>
+        <form onSubmit={onAddGoal} className="life-goal-form-fields">
           <input name="title" placeholder="例如：一个月减肥5斤" required />
           <label><span>目标日期</span><input name="targetDate" type="date" required /></label>
           <button type="submit">添加目标</button>
-        </div>
-      </form>
+        </form>
+      </details>
       <div className="life-goal-grid">
         {goals.length === 0 && <section className="panel empty life-empty-state">还没有余生目标，先写下一个想完成的愿望吧。</section>}
         {goals.map((goal) => {
@@ -7930,6 +7969,7 @@ export default function Workbench() {
     setPlans(next);
     persist("plans", next);
     event.currentTarget.reset();
+    event.currentTarget.closest("details").open = false;
   }
 
 
@@ -7943,6 +7983,7 @@ export default function Workbench() {
     setLifeGoals(next);
     persist("lifeGoals", next);
     event.currentTarget.reset();
+    event.currentTarget.closest("details").open = false;
   }
 
   function addLifeItem(event, goalId) {
@@ -8111,7 +8152,7 @@ export default function Workbench() {
     if (!androidApp || activePage !== "today") return;
     const keepNoteVisible = () => {
       const input = document.activeElement;
-      if (input?.matches(".quick-note-compose input")) input.scrollIntoView({ block: "nearest", behavior: "instant" });
+      if (input?.matches(".quick-note-compose textarea")) input.scrollIntoView({ block: "nearest", behavior: "instant" });
     };
     window.addEventListener("resize", keepNoteVisible);
     return () => window.removeEventListener("resize", keepNoteVisible);
@@ -8126,12 +8167,13 @@ export default function Workbench() {
   function addQuickNote(event) {
     event.preventDefault();
     const input = event.currentTarget.elements.note;
-    const title = String(input.value || "").trim();
+    const [title, ...lines] = String(input.value || "").trim().split("\n");
     if (!title) return;
     const note = {
       id: crypto.randomUUID(),
       type: "idea",
       title,
+      ...(lines.length ? { content: lines.join("\n") } : {}),
       date: todayKey(),
       time: nowText(),
       tags: ["闪念"],
@@ -8141,6 +8183,7 @@ export default function Workbench() {
       persist("notes", next);
       setNotes(next);
       input.value = "";
+      if (input.tagName === "TEXTAREA") input.blur();
       setQuickNoteReady(false);
       setQuickNoteStatus("已保存到本机 · 想法笔记");
     } catch {
@@ -8907,6 +8950,7 @@ export default function Workbench() {
     { id: "bookShelf", name: "七夜书屋", icon: "books", badge: "书架", summary: `${bookShelf.length} 本藏书` },
     { id: "settings", name: "数据设置", icon: "settings", badge: "备份", summary: session ? "云同步在线" : "本地模式" },
   ];
+  const NoteField = androidApp ? "textarea" : "input";
   const quickRecorder = <VoiceQuickRecord standalone={androidApp} session={session} onPrepare={prepareQuickRecords} onSave={saveQuickRecords} onUndo={undoQuickRecords} onOpen={openQuickRecord} onSettings={() => switchPage("settings")} saved={quickSaved} onSaved={setQuickSaved} />;
   const noteEditor = <NoteForm key={editing?.kind === "note" ? editing.item.id : "new"} editing={editing} onSave={(note) => { saveNote(note); setNoteEditStatus(editing?.kind === "note" ? "修改已保存" : ""); setEditing(null); }} onCancel={() => setEditing(null)} />;
   function openTodayTasks() { setArrangementView("tasks"); switchPage("plans"); }
@@ -9002,11 +9046,13 @@ export default function Workbench() {
                     <h1>{pageNames[activePage]}</h1>
                     <p>{pageDescriptions[activePage]}</p>
                   </div>
+                  {androidApp && activePage === "settings" && <button className="chip-button settings-update-link" type="button" onClick={() => document.getElementById("app-update")?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" })}>应用更新<SelectChevron /></button>}
                   {!androidApp && <button className="date-pill" type="button" onClick={toggleDisplayMode}>{displayMode === "desktop" ? "切回手机端" : "切到网页端"}</button>}
                 </div>
                 {activePage === "consultations" ? (
+                  androidApp ? <CategoryRail items={watchTabs} selected={consultationView} onSelect={setConsultationView} panelId="watch-content" label="观影内容切换" /> :
                   <div className="module-tabs consultation-tabs" role="group" aria-label="观影内容切换">
-                    {[["today", "追剧日历"], ["recent", "最近追更"], ["cinema", "票根纪念"], ["tv", "电视剧"], ["movies", "电影"], ["variety", "综艺"], ["anime", "动漫"]].map(([id, label]) => (
+                    {watchTabs.map(({ id, label }) => (
                       <button key={id} type="button" className={consultationView === id ? "active" : ""} aria-pressed={consultationView === id} onClick={() => setConsultationView(id)}>{label}</button>
                     ))}
                   </div>
@@ -9034,7 +9080,7 @@ export default function Workbench() {
                       <button key={tab.id} className={exerciseView === tab.id ? "active" : ""} type="button" aria-pressed={exerciseView === tab.id} onClick={() => setExerciseView(tab.id)}>{tab.label}</button>
                     ))}
                   </div>
-                ) : ["notes", "assets", "settings", "record", "bookShelf"].includes(activePage) ? null : (
+                ) : androidApp || ["notes", "assets", "settings", "record", "bookShelf"].includes(activePage) ? null : (
                   <div className="module-tabs" aria-label="内容切换">
                     <button className="active" type="button">{activePage === "life" ? "目标清单" : "今日内容"}</button>
                   </div>
@@ -9043,7 +9089,7 @@ export default function Workbench() {
             </>
           )}
 
-        <section className="content">
+        <section className="content" {...(androidApp && activePage === "consultations" ? { role: "tabpanel", id: "watch-content", "aria-labelledby": "watch-content-" + consultationView, tabIndex: 0 } : {})}>
           {activePage === "today" && !androidApp && (
             <header className="ios-page-intro">
               <div>
@@ -9073,9 +9119,13 @@ export default function Workbench() {
                   </button>
                 </div>
                 <form className={androidApp ? "quick-note-compose" : "quick-note-bar"} onSubmit={addQuickNote}>
-                  <input name="note" type="text" placeholder={androidApp ? "写下此刻的想法…" : "有什么想法？回车保存"} aria-label="闪念笔记" aria-describedby="quick-note-status" autoComplete="off"
+                  <NoteField name="note" rows={androidApp ? 1 : undefined} placeholder={androidApp ? "写下此刻的想法…" : "有什么想法？回车保存"} aria-label="闪念笔记" aria-describedby="quick-note-status" autoComplete="off"
                     onInput={(event) => { setQuickNoteStatus(""); setQuickNoteReady(Boolean(event.currentTarget.value.trim())); }}
-                    onKeyDown={(event) => { if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); }} />
+                    onKeyDown={(event) => {
+                      if (event.key !== "Enter") return;
+                      if (event.nativeEvent.isComposing || event.keyCode === 229) { event.preventDefault(); return; }
+                      if (androidApp && !event.shiftKey) { event.preventDefault(); event.currentTarget.form.requestSubmit(); }
+                    }} />
                   <button type="submit" aria-label="保存闪念笔记" disabled={androidApp && !quickNoteReady}>
                     {androidApp && quickNoteSaved ? <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7" /></svg> : "保存"}
                   </button>
@@ -9206,12 +9256,12 @@ export default function Workbench() {
                       <button className={assetView === status ? "active" : ""} type="button" key={status} onClick={() => setAssetView(status)}>{status}</button>
                     ))}
                   </div>
-                  <AssetBoard key={assetView} items={assetItems} order={assetOrder.ids} status={assetView} onAdd={addAsset} onUpdate={updateAsset} onDelete={deleteAsset} onReorder={reorderAssets} />
+                  <AssetBoard androidApp={androidApp} key={assetView} items={assetItems} order={assetOrder.ids} status={assetView} onAdd={addAsset} onUpdate={updateAsset} onDelete={deleteAsset} onReorder={reorderAssets} />
                 </>
               ) : assetSection === "travel" ? (
                 <TravelBoard items={travelRecords} onAdd={addTravel} onUpdate={updateTravel} onDelete={deleteTravel} />
               ) : (
-                <SubscriptionBoard items={subscriptionRecords} onAdd={addSubscription} onUpdate={updateSubscription} onDelete={deleteSubscription} />
+                <SubscriptionBoard androidApp={androidApp} items={subscriptionRecords} onAdd={addSubscription} onUpdate={updateSubscription} onDelete={deleteSubscription} />
               )}
             </section>
           )}
@@ -9228,7 +9278,7 @@ export default function Workbench() {
             <ExerciseTracker view={exerciseView} records={exerciseRecords} weightRecords={weightRecords} onAdd={addExercise} onDelete={deleteExerciseRecord} onAddWeight={addWeight} onDeleteWeight={deleteWeightRecord} today={widgetDate} />
           )}
 
-          {activePage === "news" && <NewsBoard />}
+          {activePage === "news" && <NewsBoard androidApp={androidApp} />}
 
           {activePage === "settings" && <AccountPanel session={session} username={accountUsername} accountState={accountState} status={syncStatus} onLogin={login} onLogout={logout} onSync={() => syncAll()} onRetry={() => restoreAccount()} />}
           <div hidden={activePage !== "settings"}>
@@ -9309,7 +9359,7 @@ export default function Workbench() {
           </button>
         ))}
       </nav>
-      <MobileNavigation open={menuOpen} pages={pages} activePage={activePage} currentName={pageNames[activePage]} onClose={() => setMenuOpen(false)} onSelect={switchPage} renderIcon={(name) => <CrewNavIcon name={name} />} />
+      {menuOpen && <MobileNavigation pages={pages} activePage={activePage} onClose={() => setMenuOpen(false)} onSelect={switchPage} renderIcon={(name) => <CrewNavIcon name={name} />} />}
       <SkillOverview
         open={overviewOpen}
         skills={skillSummaries}

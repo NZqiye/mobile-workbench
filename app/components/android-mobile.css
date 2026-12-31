@@ -60,8 +60,8 @@
   font-weight: 550;
 }
 .android-app-shell .quick-note-link svg { transform: rotate(-90deg); }
-.android-app-shell .quick-note-compose { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
-.android-app-shell .quick-note-compose :is(input, button) {
+.android-app-shell .quick-note-compose { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px; }
+.android-app-shell .quick-note-compose :is(textarea, button) {
   min-width: 0;
   height: 48px;
   padding: 0 14px;
@@ -70,12 +70,18 @@
   font-size: 16px;
   box-shadow: none;
 }
-.android-app-shell .quick-note-compose input {
-  background: var(--glass-raised) !important;
-  caret-color: var(--ios-blue);
-  scroll-margin-block: 56px 12px;
+.android-app-shell.phone-shell .quick-note-compose textarea {
+  width: 100%; min-height: 0; resize: none; padding: 12px 13px; line-height: 24px;
+  color: var(--ios-ink); background: var(--glass-raised) !important; caret-color: var(--ios-blue);
+  scroll-margin-block: 56px 12px; box-shadow: none !important;
 }
-.android-app-shell.phone-shell.page-today .quick-note-compose input:focus { outline: 2px solid var(--ios-blue); outline-offset: -2px; }
+.android-app-shell .quick-note-compose textarea:is(:focus, :not(:placeholder-shown)) { height: 100px; }
+.android-app-shell.phone-shell.page-today .quick-note-compose textarea:focus { outline: 2px solid var(--ios-blue); outline-offset: -2px; }
+.android-app-shell .quick-note-compose textarea::placeholder { color: var(--ios-muted); }
+@media (max-height: 630px) {
+  .android-app-shell.phone-shell.page-today .quick-note-panel { padding-block: 10px; }
+  .android-app-shell .quick-note-head { margin-bottom: 2px; }
+}
 .android-app-shell .quick-note-compose button {
   display: grid;
   place-items: center;
@@ -320,4 +326,181 @@
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
+}
+
+/* Keep the clock, quote and capture field within reach. */
+.android-app-shell.phone-shell.page-today .weather-strip.panel { display: block; padding: 0 15px; }
+.weather-toggle {
+  display: flex; align-items: center; width: 100%; min-height: 76px; gap: 10px; padding: 0; border: 0;
+  background: none; color: var(--ios-ink); font-size: 15px; text-align: left; font-variant-numeric: tabular-nums;
+}
+.weather-toggle .weather-motion-icon { height: 38px; width: 38px; flex-shrink: 0; }
+.weather-city, .rain-chance { display: flex; gap: 5px; align-items: center; white-space: nowrap; }
+.weather-city { font-weight: 600; }
+.weather-city b { font-size: 23px; letter-spacing: -.6px; }
+.weather-range { display: grid; gap: 2px; line-height: 1.45; margin-right: auto; font-size: 14px; }
+.weather-range small, .rain-chance, .forecast-head small { font-size: 12px; color: var(--ios-muted); font-weight: 450; }
+.rain-chance { font-size: 14px; gap: 3px; }
+.rain-chance svg { color: var(--ios-blue); }
+.weather-toggle > svg:last-child { width: 19px; height: 19px; flex-shrink: 0; color: var(--ios-muted); }
+.weather-toggle[aria-expanded=true] > svg:last-child, :is(.life-goal-form, .task-add)[open] > summary svg { transform: rotate(180deg); }
+#weather-more { display: grid; grid-template-rows: 0fr; opacity: 0; }
+#weather-more[aria-hidden=false] { grid-template-rows: 1fr; opacity: 1; }
+#weather-more > div { min-height: 0; overflow: hidden; }
+.forecast-head { display: flex; gap: 8px; align-items: center; justify-content: space-between; border-top: 1px solid var(--ios-separator); padding: 9px 0; font-size: 14px; }
+#weather-more .weather-forecast { margin: 0; }
+#weather-more .weather-forecast > div { background: transparent !important; border: 0 !important; box-shadow: none !important; padding-inline: 0; }
+#weather-more .tomorrow-weather-advice { margin: 12px 0 14px; }
+#weather-more .tomorrow-outfit > div { border: 0 !important; box-shadow: none !important; }
+@media (max-width: 355px) {
+  .android-app-shell.phone-shell.page-today .weather-strip.panel { padding: 0 11px; }
+  .weather-toggle { gap: 6px; min-height: 66px; }
+  .weather-toggle .weather-motion-icon { width: 29px; height: 29px; }
+  .weather-city b { font-size: 20px; }
+  .rain-chance { font-size: 12px; }
+  .forecast-head small { font-size: 11px; }
+}
+
+/* Swipeable categories for long lists. Short sections retain equal-width buttons. */
+.android-app-shell.phone-shell.visual-aligned.mobile-shell .module-head { padding: 12px 16px; min-width: 0; }
+.android-app-shell .module-title-row p { display: none; }
+.android-app-shell.phone-shell.visual-aligned.mobile-shell .module-head:has(.category-rail) { padding-bottom: 0; overflow: hidden; }
+.category-rail { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; min-width: 0; margin-right: -10px; }
+.category-tabs {
+  --fade-left: 0px; --fade-right: 0px; position: relative; display: flex; gap: 16px; min-width: 0; margin-top: 6px;
+  overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; scroll-padding-inline: 18px;
+  mask-image: linear-gradient(to right, transparent, #000 var(--fade-left), #000 calc(100% - var(--fade-right)), transparent);
+}
+.category-tabs.left { --fade-left: 18px; }
+.category-tabs.right { --fade-right: 18px; }
+.category-rail button {
+  flex: 0 0 auto; min-height: 48px; min-width: 44px; padding: 0 1px; white-space: nowrap; font-size: 15px; font-weight: 500;
+  border: 0; border-radius: 0; background: none; color: var(--ios-muted); box-shadow: none;
+}
+.category-tabs button[aria-selected=true] { color: var(--ios-blue); font-weight: 700; }
+.category-tabs button:focus-visible { outline: 2px solid var(--ios-blue); outline-offset: -3px; border-radius: 8px; }
+.category-tabs::after {
+  content: ""; position: absolute; bottom: 0; left: 0; width: var(--bar-width); height: 3px; border-radius: 4px 4px 0 0;
+  background: var(--ios-blue); transform: translateX(var(--bar-left));
+}
+.category-rail .category-step { display: grid; place-items: center; color: var(--ios-blue); }
+.category-step svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#watch-content .watch-shell:has(#recent-watch-title) { background: none !important; }
+#watch-content section[aria-labelledby="recent-watch-title"] { background: var(--glass-raised) !important; border-color: var(--glass-edge); box-shadow: var(--glass-shadow); }
+.android-app-shell .news-shell .category-rail { margin: -9px 0 0; padding-left: 8px; }
+@media (prefers-reduced-motion: no-preference) {
+  .category-tabs::after { transition: transform .24s cubic-bezier(.2,.8,.3,1), width .18s ease; }
+  .android-app-shell .quick-note-compose textarea { transition: height .2s ease; }
+  .weather-toggle > svg { transition: transform .23s ease; }
+  #weather-more { transition: grid-template-rows .26s ease, opacity .2s ease; }
+}
+
+/* Shared glass headers and segments. */
+.android-app-shell.phone-shell.visual-aligned.mobile-shell .module-head .module-tabs {
+  display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; grid-template-columns: none; gap: 3px; padding: 4px; margin-top: 10px;
+}
+.android-app-shell.phone-shell.visual-aligned.mobile-shell :is(.module-head .module-tabs, .asset-section-tabs, .asset-status-tabs, .meal-tabs) button {
+  padding: 6px 2px; min-width: 0; min-height: 44px; font-size: 14px; font-weight: 500; border: 0;
+}
+.android-app-shell.phone-shell.visual-aligned.mobile-shell :is(.module-head .module-tabs, .asset-section-tabs, .asset-status-tabs, .meal-tabs) button:not(.active) {
+  color: var(--ios-muted) !important; background: transparent !important; box-shadow: none;
+}
+.android-app-shell.phone-shell.visual-aligned.mobile-shell :is(.module-head .module-tabs, .asset-section-tabs, .asset-status-tabs, .meal-tabs) button.active {
+  color: var(--ios-blue) !important; font-weight: 650;
+}
+.android-app-shell.page-settings .module-title-row { grid-template-columns: 40px 1fr auto; }
+.android-app-shell .settings-update-link { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; }
+#app-update { scroll-margin-block-start: 12px; }
+.android-app-shell .settings-update-link svg { width: 16px; }
+.android-app-shell.phone-shell :is(.asset-add-btn, .asset-submit, .asset-form-head button, .daybook-restore-defaults, .daybook-add > summary, .daybook-filters button, .travel-filters button, .travel-actions button, .weight-form button, .task-form > button, .life-goal-form-fields button, .life-completed-toggle) { min-height: 44px; }
+.android-app-shell.phone-shell .travel-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.android-app-shell.phone-shell .travel-filters button { min-width: 0; padding: 0 3px; }
+
+/* Native horizontal scrolling reveals a separate, confirmed delete action. */
+.android-app-shell.phone-shell .asset-board, .android-app-shell.phone-shell .subscription-board { padding: 16px; gap: 12px; min-width: 0; }
+.android-app-shell .subscription-board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.android-app-shell .subscription-board > :not(.asset-add-btn) { grid-column: 1 / -1; }
+.android-app-shell .subscription-board .asset-add-btn { margin: 0; padding-inline: 4px; }
+.android-app-shell .subscription-list, .android-app-shell .subscription-group, .android-app-shell .asset-list { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.android-app-shell.phone-shell :is(.asset-row, .subscription-row) { grid-template-columns: minmax(0, 1fr); padding: 0; min-width: 0; border-radius: 16px; }
+.android-app-shell :is(.asset-row, .subscription-row) > form { padding: 12px; }
+.row-track { min-width: 0; display: flex; overflow: auto hidden; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scrollbar-width: none; border-radius: inherit; }
+.row-front { display: grid; min-width: 0; flex: 0 0 100%; gap: 6px; padding: 12px 12px 6px; scroll-snap-align: start; }
+.row-reveal { display: flex; flex: 0 0 80px; scroll-snap-align: end; }
+.row-reveal .row-delete { color: #fff; background: #b42c3b; border: 0; width: 100%; font-size: 14px; font-weight: 600; }
+.row-front .asset-row-main { display: grid; grid-template-columns: 42px minmax(0, 1fr) auto; align-items: center; gap: 9px; }
+.row-front :is(.asset-row-cost, .subscription-price) { max-width: 110px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.row-front .asset-row-info small, .row-front .subscription-info :is(span, small) { font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.row-front :is(.asset-row-actions, .subscription-actions) { display: flex; align-items: center; gap: 4px; }
+.row-front :is(.asset-row-actions, .subscription-actions) button { min-width: 44px; min-height: 44px; padding: 0 6px; display: grid; place-items: center; font-size: 14px; border-radius: 12px; }
+.row-front .asset-status-tag { margin-right: auto; }
+.android-app-shell .asset-row .row-front .asset-drag-handle { margin: 0 -4px 0 4px; touch-action: none; }
+.android-app-shell .subscription-row .row-front { grid-template-columns: 42px minmax(0, 1fr) auto; column-gap: 9px; align-items: center; }
+.row-front .subscription-info { grid-column: 2 / -1; }
+.row-front .subscription-price { grid-column: 1 / 3; max-width: none; }
+.row-front .subscription-actions { grid-column: 3; }
+.android-app-shell.phone-shell.visual-aligned.glass-workbench .row-front button:not(.asset-drag-handle) { background: transparent !important; color: var(--ios-blue) !important; }
+.android-app-shell.phone-shell .row-front button:active { transform: scale(.94); }
+
+/* Keep active plans ahead of their creation forms. */
+:is(.life-goal-form, .task-add) > summary, .task-undo {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 46px; list-style: none;
+  color: var(--ios-blue); font-size: 15px; font-weight: 600; cursor: pointer;
+}
+:is(.life-goal-form, .task-add) > summary::-webkit-details-marker { display: none; }
+:is(.life-goal-form, .task-add) > summary svg { width: 18px; height: 18px; }
+:is(.life-goal-form, .task-add) > form { margin-top: 10px; }
+.task-add { border-radius: 14px; background: var(--ios-blue-soft); padding: 0 12px; min-width: 0; }
+.task-add[open] { padding-bottom: 12px; }
+.task-undo { color: var(--ios-ink); overflow-wrap: anywhere; cursor: default; }
+.task-undo button { flex-shrink: 0; }
+.android-app-shell .task-undo { position: sticky; bottom: 8px; z-index: 3; padding: 6px 12px; border: 1px solid var(--glass-edge); border-radius: 14px; background: var(--ios-panel); box-shadow: var(--glass-shadow); }
+.android-app-shell .task-undo span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.android-app-shell .task-undo button { min-width: 44px; min-height: 44px; }
+.android-app-shell .anniversary-form :is(button, .ui-select-trigger) { min-height: 44px; }
+.android-app-shell.phone-shell.visual-aligned.mobile-shell .life-goal-form.panel { display: block; padding-block: 6px; }
+.android-app-shell .life-goal-form[open] form { margin-bottom: 8px; }
+.android-app-shell .life-goal-card .life-checkin-row { grid-template-columns: 44px minmax(0, 1fr) auto; gap: 4px; font-size: 14px; padding: 2px 0; overflow-wrap: anywhere; }
+.android-app-shell .life-goal-card .life-row-actions { gap: 0; }
+.android-app-shell .life-goal-card :is(.icon-button, .life-check-button, .life-row-actions button, .life-edit-form button, .life-checkin-form button) { min-width: 44px; min-height: 44px; border-radius: 12px; }
+.android-app-shell .life-goal-card .life-check-button { color: var(--ios-blue); border: 11px solid transparent; background: transparent; box-shadow: inset 0 0 0 1.5px var(--ios-muted); border-radius: 18px; }
+.android-app-shell .life-goal-card .completed .life-check-button { background: var(--ios-blue); background-clip: padding-box; color: var(--ios-on-accent, white); box-shadow: none; }
+.android-app-shell .life-goal-card .life-edit-form { grid-column: 1 / -1; grid-template-columns: 1fr 1fr; }
+.android-app-shell .life-edit-form input { grid-column: 1 / -1; height: 46px; }
+.android-app-shell .life-checkin-row:has(.life-edit-form) > :is(.life-check-button, .life-row-actions) { display: none; }
+.android-app-shell .life-goal-card .life-checkin-form { grid-template-columns: minmax(0, 1fr) 46px; }
+.android-app-shell .life-goal-card .life-completed-toggle { font-size: 14px; }
+.android-app-shell.phone-shell.visual-aligned .arrange-list { gap: 0; }
+.android-app-shell.phone-shell.visual-aligned.glass-workbench :is(.habit-row, .task-row, .news-row) { background: none !important; border: 0 !important; border-bottom: 1px solid var(--ios-separator) !important; border-radius: 0; padding: 8px 0; box-shadow: none !important; }
+.android-app-shell .arrange-list :is(.habit-row, .task-row) button { font-size: 13px; border-radius: 12px; }
+.android-app-shell .arrange-list .habit-row:has(input:checked) label span { color: var(--ios-muted) !important; text-decoration: line-through; }
+.android-app-shell.phone-shell .task-row small { white-space: normal; overflow-wrap: anywhere; color: var(--ios-muted); }
+.android-app-shell .notes-list-panel .note-disclosure summary { position: relative; min-height: 44px; padding: 8px 24px 8px 0; }
+.android-app-shell .notes-list-panel .note-expand-label { position: absolute; right: 0; top: 10px; margin: 0; }
+.android-app-shell.phone-shell .note-disclosure summary .note-expand-label > span { display: none !important; }
+.android-app-shell .note-disclosure .note-full-content { white-space: pre-wrap; }
+
+/* Keep comparable values together and primary actions at the same height. */
+.android-app-shell.phone-shell .fund-summary-wide { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.android-app-shell.phone-shell .fund-summary-wide > div { min-width: 0; padding: 11px; align-content: start; overflow-wrap: anywhere; }
+.android-app-shell.phone-shell .fund-summary-wide strong { font-size: clamp(15px, 4vw, 19px); }
+.android-app-shell.phone-shell .index-panel > .panel-head { display: grid; grid-template-columns: 1fr auto; align-items: center; }
+.android-app-shell .index-panel > .panel-head > div { display: contents; }
+.android-app-shell .index-panel > .panel-head :is(h2, p) { grid-column: 1; }
+.android-app-shell .index-panel > .panel-head > button { grid-column: 2; grid-row: 1 / 3; }
+.android-app-shell .index-panel .index-inline-action { grid-column: 1 / -1; margin: 0; }
+.android-app-shell.phone-shell .weight-form button { min-height: 48px; }
+.android-app-shell.phone-shell .exercise-type-grid { gap: 8px; }
+.android-app-shell.phone-shell .exercise-type-grid button { border-radius: 14px; min-height: 76px; }
+.android-app-shell.phone-shell .exercise-stat-card { padding: 12px 6px; gap: 4px; align-content: start; }
+.android-app-shell .exercise-stat-card strong { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.android-app-shell .water-actions { gap: 8px; }
+.android-app-shell .water-actions button { min-width: 0; border-radius: 16px; }
+.android-app-shell .water-actions button:active, .android-app-shell .exercise-type-grid button:active { transform: scale(.96); }
+@media (max-width: 355px) {
+  .android-app-shell.phone-shell .row-front { padding-inline: 8px; }
+  .android-app-shell.phone-shell .subscription-board { gap: 8px; }
+  .android-app-shell .subscription-board .asset-add-btn { font-size: 12px; }
+  .android-app-shell .row-front .asset-row-main { grid-template-columns: 36px minmax(0, 1fr); gap: 6px; }
+  .row-front .asset-row-cost { grid-column: 2; }
 }

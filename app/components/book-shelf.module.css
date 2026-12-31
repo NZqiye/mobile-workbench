@@ -194,3 +194,11 @@
   .coverSearchButton:hover:not(:disabled) { background: color-mix(in srgb, var(--ios-blue, var(--theme-main)) 13%, var(--glass-raised, var(--panel))); }
   .coverCandidate:hover:not(:disabled) { border-color: color-mix(in srgb, var(--ios-blue, var(--theme-main)) 28%, var(--glass-edge, var(--line))); }
 }
+
+:global(.android-app-shell) .shelf { gap: 10px; }
+:global(.android-app-shell) .libraryHeader { padding-bottom: 0; }
+:global(.android-app-shell) .viewTabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; padding: 4px; border: 0; border-radius: 16px; background: var(--glass-inset); }
+:global(.android-app-shell) .viewTabs button { border: 0; border-radius: 12px; padding: 4px; font-weight: 500; }
+:global(.android-app-shell) .viewTabs button[aria-pressed=true] { background: var(--glass-raised); font-weight: 650; box-shadow: var(--glass-shadow); }
+:global(.android-app-shell) .filters button { background: none; border-color: transparent; }
+:global(.android-app-shell) .filters .filterActive { background: var(--ios-blue-soft); border-color: currentColor; }

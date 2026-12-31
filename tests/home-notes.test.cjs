@@ -41,6 +41,14 @@ test("Enter saves an idea to notes, keeps old ideas, and confirms the destinatio
   assert.match(result.statuses[0], /本机.*想法笔记/);
 });
 
+test("multi-line capture keeps the first line editable as a title and preserves the remaining lines", () => {
+  const draft = "标题\n正文第一行\n\n正文第二行";
+  const note = capture(draft).saved[0].value[0];
+  assert.equal(note.title, "标题");
+  assert.equal(note.content, "正文第一行\n\n正文第二行");
+  assert.equal(capture(draft, true).input.value, draft);
+});
+
 test("failed local persistence retains the draft and does not pretend it was saved", () => {
   const result = capture("keep this idea", true);
   assert.equal(result.input.value, "keep this idea");

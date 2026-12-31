@@ -1,7 +1,7 @@
 {
-  "version": "1.3.1",
-  "versionCode": 35,
-  "url": "https://github.com/NZqiye/mobile-workbench/releases/download/android-v1.3.1/qiyeonline-1.3.1.apk",
-  "sha256": "5cf8d32a6dd7e8e008c5660792d08f1f1e3fc2b9e3310aa536ffc75a367b3d5a",
-  "notes": "移除 APP 首页的六张统计卡，时钟下方保留今日金句，今日任务移到订阅提醒下方。优化卡片、导航和弹层的毛玻璃效果，五类桌面组件改用半透明磨砂背景。"
+  "version": "1.3.2",
+  "versionCode": 36,
+  "url": "https://github.com/NZqiye/mobile-workbench/releases/download/android-v1.3.2/qiyeonline-1.3.2.apk",
+  "sha256": "24cbf4de244725ee1b991829b2dbf3b6facd1781c32ddfc56c3b3484fac52661",
+  "notes": "优化各栏目手机布局、分段切换和触控区域。首页天气可展开，随手记支持多行；资产和订阅可左滑操作；更多菜单支持拖动展开。修复热榜切换内容错乱，任务支持加载更多与撤销。"
 }
