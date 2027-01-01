@@ -1,0 +1,52 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+test("ledger keypad uses cents and rejects incomplete or invalid amounts", async () => {
+  const { amountCents, keypadInput, validLedgerEntry } = await import("../lib/ledger.js");
+  assert.equal(amountCents([..."29.90+.10"].reduce(keypadInput, "")), 3000);
+  assert.equal(amountCents("0.30-0.20"), 10);
+  assert.equal(amountCents("30+"), null);
+  const item = { id: "1", date: "2027-01-01", type: "expense", category: "AI支出", cents: 1, account: "现金", note: "" };
+  assert.equal(validLedgerEntry(item), true);
+  for (const cents of [0, -1, 1.5]) assert.equal(validLedgerEntry({ ...item, cents }), false);
+  assert.equal(validLedgerEntry({ ...item, type: "transfer", toAccount: "现金" }), false);
+});
+
+test("monthly and yearly chart categories reconcile with all spending, excluding transfers and income", async () => {
+  const { ledgerSummary } = await import("../lib/ledger.js");
+  const base = { date: "2027-01-01", type: "expense", category: "AI支出", cents: 150 };
+  const records = [base, { ...base, date: "2027-12-31", category: "AI项目支出" },
+    { ...base, category: "自定义", cents: 55 }, { ...base, type: "income" },
+    { ...base, date: "2026-12-31" }, { ...base, type: "transfer" }, { ...base, deleted: true }];
+  assert.deepEqual([...ledgerSummary(records, "2027-01").categories], [["AI支出", 150], ["自定义", 55]]);
+  const year = ledgerSummary(records, "2027");
+  assert.equal(year.expense, 355);
+  assert.deepEqual([...year.categories], [["AI支出", 300], ["自定义", 55]]);
+  assert.equal(ledgerSummary(records, "2027-02").categories.size, 0);
+});
+
+test("local widget receives category summaries but no individual bills, notes or accounts", async () => {
+  const { widgetSnapshot } = await import("../lib/native-widgets.js");
+  const { ledgerCategory } = await import("../lib/ledger.js");
+  const item = { date: "2027-01-01", cents: 100, type: "expense", category: "AI支出", note: "private-note", account: "private-account" };
+  assert.equal(ledgerCategory("income", "AI项目支出"), "AI项目支出");
+  const records = [item, { ...item, category: "AI 项目支出" }, { ...item, category: "AI项目支出" },
+    { ...item, deleted: true }, { ...item, date: "2026-12-31" }, { ...item, category: "三餐" },
+    { ...item, type: "transfer" }, { ...item, type: "income" }];
+  const snapshot = widgetSnapshot([], [], 2000, item.date, [], [], {}, [], records);
+  assert.deepEqual(snapshot.ledger, { expense: 400, income: 100, ai: 300,
+    slices: [{ name: "AI支出", cents: 300 }, { name: "三餐", cents: 100 }], icon: "/assets-icons/thiings/ledger/robot.webp" });
+  assert.deepEqual(snapshot.ledgerYear, snapshot.ledger);
+  assert.doesNotMatch(JSON.stringify(snapshot), /private-note|private-account|AI项目支出/);
+});
+
+test("widget shows current month, current year and accounts for all smaller categories", async () => {
+  const { widgetSnapshot } = await import("../lib/native-widgets.js");
+  const records = ["住房", "三餐", "运动", "娱乐", "AI支出"].map((category, i) =>
+    ({ category, type: "expense", cents: (5 - i) * 100, date: "2027-01-01" }));
+  const snap = widgetSnapshot([], [], 2000, "2027-02-10", [], [], {}, [], records);
+  assert.deepEqual(snap.ledger, { expense: 0, income: 0, ai: 0, slices: [], icon: "" });
+  assert.deepEqual(snap.ledgerYear.slices, [{ name: "住房", cents: 500 }, { name: "三餐", cents: 400 }, { name: "其余", cents: 600 }]);
+  assert.equal(snap.ledgerYear.ai, 100);
+  assert.equal(snap.ledgerYear.expense, 1500);
+});

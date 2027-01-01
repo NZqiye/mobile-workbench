@@ -5,6 +5,8 @@ import { upcomingSubscriptions, phoneFeeProjection } from "../lib/subscriptions"
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { thiingsIconByKey, thiingsIconCategories, thiingsIconLabels } from "../lib/thiings-icons";
 import TravelBoard from "./components/travel-board";
+import Ledger from "./components/ledger";
+import { ledgerCategory, validLedgerEntry } from "../lib/ledger";
 import WorkbenchSelect, { SelectChevron } from "./components/workbench-select";
 import AnniversaryIconPicker from "./components/anniversary-icon-picker";
 import VoiceQuickRecord from "./components/voice-quick-record";
@@ -183,6 +185,7 @@ const pages = [
   { id: "news", name: "热榜时讯", icon: "news" },
   { id: "plans", name: "每日安排", icon: "checklist" },
   { id: "assets", name: "资产记录", icon: "diamond" },
+  { id: "ledger", name: "记账", icon: "wallet" },
   { id: "exercise", name: "运动记录", icon: "exercise" },
   { id: "life", name: "星光计划", icon: "life" },
   { id: "bookShelf", name: "七夜书屋", icon: "books" },
@@ -200,6 +203,7 @@ const pageDescriptions = {
   news: "汇集热门话题，了解正在发生的事",
   consultations: "收藏想看的故事，记住每一次观影",
   assets: "理清物品与订阅，也收好每段旅行",
+  ledger: "按月查看收支，单独跟踪 AI支出",
   exercise: "记录每次运动，看见坚持积累的变化",
   settings: "管理账号与提醒，让数据安心留存",
   record: "说一句或写几笔，把当下及时记下来",
@@ -672,6 +676,7 @@ const crewImgById = {
   checklist: "/crew/robin.png",
   notes: "/crew/kuma-transparent.png",
   diamond: "/crew/franky.png",
+  wallet: "/assets-icons/thiings/finance/wallet.webp",
   settings: "/crew/jinbe.png",
   exercise: "/crew/zoro.png",
   books: "/crew/ace-transparent.png",
@@ -6724,6 +6729,11 @@ export default function Workbench() {
   const [watchCheckins, setWatchCheckins] = useState([]);
   const [cinemaTickets, setCinemaTickets] = useState([]);
   const visibleCinemaTickets = useMemo(() => cinemaTickets.filter(ticket => !ticket.deleted), [cinemaTickets]);
+  const [ledgerRecords, setLedgerRecords] = useState([]);
+  const [ledgerDraft, setLedgerDraft] = useState(null);
+  const [ledgerView, setLedgerView] = useState(null);
+  const visibleLedger = useMemo(() => ledgerRecords.filter(item => !item.deleted && validLedgerEntry(item))
+    .map(item => ({ ...item, category: ledgerCategory(item.type, item.category) })), [ledgerRecords]);
   const [assetItems, setAssetItems] = useState([]);
   const [assetOrder, setAssetOrder] = useState({ ids: [], updatedAt: 0 });
   const [subscriptionRecords, setSubscriptionRecords] = useState([]);
@@ -7087,6 +7097,7 @@ export default function Workbench() {
     setWatchCheckins(savedWatchCheckins);
     tryWriteStorage("watchCheckins", savedWatchCheckins);
     setCinemaTickets(readStorage("cinemaTickets", []));
+    setLedgerRecords(readStorage("ledgerRecords", []));
     setAssetItems(readAssetRecords());
     setAssetOrder(normalizeAssetOrder(readStorage("assetOrder", null)));
     setSubscriptionRecords(readStorage("subscriptionRecords", []));
@@ -7120,7 +7131,10 @@ export default function Workbench() {
     window.addEventListener("resize", applyResponsiveMode);
     const nativeReady = () => { applyResponsiveMode(); setNativeConnection(value => value + 1); };
     window.addEventListener("qiye-native-ready", nativeReady);
-    const accountChanged = event => { if (event.key === activeAccountStorageKey) window.location.reload(); };
+    const accountChanged = event => {
+      if (event.key === activeAccountStorageKey) window.location.reload();
+      if (event.key === key("ledgerRecords")) setLedgerRecords(readStorage("ledgerRecords", []));
+    };
     window.addEventListener("storage", accountChanged);
     setPonyTheme(ponyThemes.some((theme) => theme.id === localStorage.getItem(key("ponyTheme"))) ? localStorage.getItem(key("ponyTheme")) : "jade");
     setClock(clockText());
@@ -7206,6 +7220,7 @@ export default function Workbench() {
   }, [activePage, displayMode]);
 
   function switchPage(page, watchView = "today") {
+    if (page !== "ledger") setLedgerDraft(null);
     setActivePage(page);
     if (page === "consultations") setConsultationView(watchView);
     try { localStorage.setItem(key("activePage"), page); } catch {}
@@ -7243,12 +7258,19 @@ export default function Workbench() {
 
   useEffect(() => {
     if (!storageLoaded || accountState === "checking" || !androidApp || !window.QiyeNative?.syncWidgets) return;
-    window.QiyeNative.syncWidgets({ ...widgetSnapshot(plans, dietRecords, waterTarget, widgetDate, visibleConsultations, assetItems, assetIconImageMap, anniversaries), owner: session?.user.id || activeAccountId() });
-  }, [androidApp, storageLoaded, nativeConnection, plans, dietRecords, waterTarget, widgetDate, visibleConsultations, assetItems, anniversaries, accountState, session]);
+    window.QiyeNative.syncWidgets({ ...widgetSnapshot(plans, dietRecords, waterTarget, widgetDate, visibleConsultations, assetItems, assetIconImageMap, anniversaries, visibleLedger), owner: session?.user.id || activeAccountId() });
+  }, [androidApp, storageLoaded, nativeConnection, plans, dietRecords, waterTarget, widgetDate, visibleConsultations, assetItems, anniversaries, visibleLedger, accountState, session]);
 
   useEffect(() => {
     if (!androidApp || !storageLoaded) return;
     const open = (page) => {
+      if (page === "ledger" || page === "ledger-year" || page === "ledger-new") {
+        switchPage("ledger");
+        if (page !== "ledger-new") setLedgerView({ yearly: page === "ledger-year" });
+        if (page === "ledger-new") setLedgerDraft(draft => draft || {});
+        delete window.__qiyeWidgetPending;
+        return;
+      }
       if (!["plans", "diet", "consultations", "assets", "anniversaries", "subscriptions", "habits", "funds"].includes(page)) return;
       if (page === "funds") { setMarketView("funds"); switchPage("market"); }
       else switchPage(page === "anniversaries" || page === "habits" ? "plans" : page === "subscriptions" ? "assets" : page);
@@ -8107,6 +8129,24 @@ export default function Workbench() {
     persist("bookShelf", next);
   }
 
+  function importLedgerEntries(entries) {
+    const stored = JSON.parse(localStorage.getItem(key("ledgerRecords")) || "[]");
+    if (JSON.stringify(stored) !== JSON.stringify(ledgerRecords)) throw new Error("本机账单有变化，请刷新后重新核对。");
+    const updatedAt = Date.now();
+    const next = [...entries.map(item => ({ ...item, updatedAt })), ...stored];
+    try { writeStorage("ledgerRecords", next); }
+    catch { throw new Error("本机空间不足或无法写入。本次未导入，请检查可用空间。"); }
+    setLedgerRecords(next);
+  }
+
+  function saveLedgerEntry(entry) {
+    // Keep the ledger out of persist(), which queues writes for signed-in accounts.
+    const next = JSON.parse(localStorage.getItem(key("ledgerRecords")) || "[]").filter(item => item.id !== entry.id && !item.deleted);
+    if (!entry.deleted) next.unshift({ ...entry, updatedAt: Date.now() });
+    writeStorage("ledgerRecords", next);
+    setLedgerRecords(next);
+  }
+
   function saveCinemaTicket(ticket) {
     const previous = cinemaTickets.find(item => item.id === ticket.id);
     const updatedAt = Math.max(Date.now(), itemUpdatedAt(previous) + 1);
@@ -8945,6 +8985,7 @@ export default function Workbench() {
     { id: "news", name: "热榜时讯", icon: "news", badge: "热榜", summary: "微博B站抖音" },
     { id: "plans", name: "每日安排", icon: "checklist", badge: "安排", summary: `${pendingTodayPlans.length} 条待办` },
     { id: "assets", name: "资产记录", icon: "diamond", badge: "资产", summary: `¥${(assetItems || []).filter((item) => item.status === "服役中").reduce((s, i) => s + (Number(i.price) || 0), 0).toLocaleString()}` },
+    { id: "ledger", name: "记账", icon: "wallet", badge: "收支", summary: `${visibleLedger.length} 笔记录` },
     { id: "exercise", name: "运动记录", icon: "exercise", badge: "运动", summary: `${exerciseRecords.filter((item) => item.date === widgetDate).length} 条` },
     { id: "life", name: "星光计划", icon: "life", badge: "目标", summary: `${lifeGoals.length} 个目标` },
     { id: "bookShelf", name: "七夜书屋", icon: "books", badge: "书架", summary: `${bookShelf.length} 本藏书` },
@@ -9019,7 +9060,7 @@ export default function Workbench() {
               </button>
             ))}
             <span className="nav-section-label">记录</span>
-            {pages.filter((page) => ["notes", "diet", "assets", "exercise", "life", "bookShelf"].includes(page.id)).map((page) => (
+            {pages.filter((page) => ["notes", "diet", "assets", "ledger", "exercise", "life", "bookShelf"].includes(page.id)).map((page) => (
               <button className={`nav-item ${activePage === page.id ? "active" : ""}`} aria-current={activePage === page.id ? "page" : undefined} type="button" key={page.id} onClick={() => switchPage(page.id)}>
                 <span className="nav-symbol"><CrewNavIcon name={page.icon} /></span>
                 <small>{page.name}</small>
@@ -9037,7 +9078,7 @@ export default function Workbench() {
         <section className={!androidApp && activePage === "consultations" && consultationView === "cinema" ? "work-area cinema-view" : "work-area"}>
           {activePage !== "today" && (
             <>
-              {activePage !== "bookShelf" && <div className="day-line"><span>📅</span><strong>{dateKey}（今天）</strong></div>}
+              {!["bookShelf", "ledger"].includes(activePage) && <div className="day-line"><span>📅</span><strong>{dateKey}（今天）</strong></div>}
 
               <header className="module-head">
                 <div className="module-title-row">
@@ -9080,7 +9121,7 @@ export default function Workbench() {
                       <button key={tab.id} className={exerciseView === tab.id ? "active" : ""} type="button" aria-pressed={exerciseView === tab.id} onClick={() => setExerciseView(tab.id)}>{tab.label}</button>
                     ))}
                   </div>
-                ) : androidApp || ["notes", "assets", "settings", "record", "bookShelf"].includes(activePage) ? null : (
+                ) : androidApp || ["notes", "assets", "ledger", "settings", "record", "bookShelf"].includes(activePage) ? null : (
                   <div className="module-tabs" aria-label="内容切换">
                     <button className="active" type="button">{activePage === "life" ? "目标清单" : "今日内容"}</button>
                   </div>
@@ -9242,6 +9283,8 @@ export default function Workbench() {
             )
           )}
 
+          {activePage === "ledger" && <Ledger widgetView={ledgerView} records={visibleLedger} today={widgetDate} draft={ledgerDraft} setDraft={setLedgerDraft} onSave={saveLedgerEntry} onImport={importLedgerEntries} accountKey={activeAccountId()} />}
+
           {activePage === "assets" && (
             <section className="asset-workspace">
               <div className="asset-section-tabs" aria-label="资产内容切换">
@@ -9302,7 +9345,7 @@ export default function Workbench() {
                     <input type="file" aria-label="导入备份 / 观影记录" aria-describedby="backup-description" accept=".md,.markdown,.json,text/markdown,text/plain,application/json" onChange={importBackup} />
                   </label>
                 </div>
-                <p className="backup-description" id="backup-description">支持 Markdown、JSON 备份及已转换的 Trakt JSON。观影记录导入会先备份，再合并；其他备份用于恢复。文件包含私人记录，请勿公开分享。</p>
+                <p className="backup-description" id="backup-description">支持 Markdown、JSON 备份及已转换的 Trakt JSON。观影记录导入会先备份，再合并；其他备份用于恢复。备份不含本机账单和凭证。文件包含私人记录，请勿公开分享。</p>
               </section>
               <PonyThemePanel value={ponyTheme} onChange={changePonyTheme} />
             </>
@@ -9338,6 +9381,7 @@ export default function Workbench() {
           { id: "consultations", label: "观影记录", icon: "chat" },
           { id: "diet", label: "饮食记录", icon: "food" },
           { id: "assets", label: "资产记录", icon: "diamond" },
+          { id: "ledger", label: "记账", icon: "wallet" },
           { id: "exercise", label: "运动记录", icon: "exercise" },
           { id: "news", label: "热榜时讯", icon: "news" },
           { id: "life", label: "星光计划", icon: "life" },

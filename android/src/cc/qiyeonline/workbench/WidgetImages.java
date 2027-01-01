@@ -24,6 +24,27 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 final class WidgetImages {
+    static final int[] LEDGER_COLORS = { 0xFF39D6BA, 0xFFFFB857, 0xFF83ABFF };
+
+    static Bitmap ledgerRing(Context context, JSONObject totals) {
+        Bitmap bitmap = Bitmap.createBitmap(288, 288, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(40);
+        JSONArray slices = totals.optJSONArray("slices");
+        float start = -90;
+        for (int i = 0; i < slices.length(); i++) {
+            float sweep = 360f * slices.optJSONObject(i).optLong("cents") / totals.optLong("expense");
+            paint.setColor(LEDGER_COLORS[i]);
+            canvas.drawArc(22, 22, 266, 266, start, sweep, false, paint);
+            start += sweep;
+        }
+        Bitmap image = icon(context, totals.optString("icon"));
+        if (image != null) canvas.drawBitmap(image, null, new RectF(70, 70, 218, 218), paint);
+        return bitmap;
+    }
+
     static Bitmap waterGauge(int amount, int target) {
         Bitmap bitmap = Bitmap.createBitmap(360, 480, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);

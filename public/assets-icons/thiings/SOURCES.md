@@ -1,5 +1,16 @@
 # Thiings icon sources
 
+## Ledger categories
+
+Icons by [Thiings](https://www.thiings.co/things) · [Terms](https://www.thiings.co/terms).
+Catalog `2d110d3f964e`. Existing category artwork is reused from this directory.
+Additional transparent 144 × 144 WebP images in `ledger/`:
+
+- [Robot](https://www.thiings.co/things/emoji-1f916) — `robot.webp` — `IgLcMHqPmPbmE66fF6QflCxbQp5udm`
+- [Teddy Bear](https://www.thiings.co/things/teddy-bear) — `teddy-bear.webp` — `YMzIxkDqOMMYZ7MtEMvs0ES0wNRgtt`
+- [Shiba Inu](https://www.thiings.co/things/shiba-inu) — `shiba-inu.webp` — `mgni5CQgDC3TwEuAs2SOQygPJJkgZu`
+- [Gas pump](https://www.thiings.co/things/gas-pump) — `gas-pump.webp` — `Y9XTBPYYZden371yTkDUk5RakCVmX9`
+
 ## Phone fee icon, 2026-11-10
 
 - Catalog: https://www.thiings.co/api/catalog?v=30d742ae92b8 (13,000 items).

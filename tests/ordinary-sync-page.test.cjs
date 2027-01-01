@@ -48,6 +48,36 @@ function device(api, initial, options = {}) {
   return { context, state };
 }
 
+test("signed-in ledger edits and imports stay local across automatic and manual sync", async () => {
+  const api = harness();
+  const { context, state } = device(api, { notes: [{ id: "synced-note" }] });
+  vm.runInContext(["saveLedgerEntry", "importLedgerEntries"].map(functionSource).join("\n"), context);
+  context.setLedgerRecords = records => { context.ledgerRecords = structuredClone(records); };
+  context.localStorage.getItem = key => JSON.stringify(state.local[key]) ?? null;
+  const entry = { id: "private-id", date: "2027-01-01", type: "expense", category: "AI支出", cents: 3900, account: "现金", note: "private-note" };
+  context.saveLedgerEntry(entry);
+  context.importLedgerEntries([{ ...entry, id: "private-import", note: "CSV-only" }]);
+  await context.syncFromCloud();
+  context.saveLedgerEntry({ ...entry, cents: 4000 });
+  context.applyCloud({ ledgerRecords: [{ id: "remote" }] });
+  await context.syncAll();
+  assert.doesNotMatch(state.status, /失败/);
+  assert.equal(state.local.ledgerRecords[0].cents, 4000);
+  assert.equal(state.local.ledgerRecords[1].note, "CSV-only");
+  assert.deepEqual(context.ledgerRecords, state.local.ledgerRecords);
+  context.saveLedgerEntry({ id: entry.id, deleted: true });
+  context.saveLedgerEntry({ id: "private-import", deleted: true });
+  assert.deepEqual(state.local.ledgerRecords, []);
+  await context.syncAll();
+  assert.doesNotMatch(JSON.stringify(state.writes), /ledgerRecords|private-id|private-note|private-import|CSV-only/);
+  state.local.ledgerRecords.push(entry);
+  assert.throws(() => context.importLedgerEntries([{ ...entry, id: "stale-import" }]), /本机账单有变化/);
+  assert.deepEqual(ids(state.local.ledgerRecords), [entry.id]);
+  const { items } = await (await api.read()).json();
+  assert.deepEqual(ids(items.notes), ["synced-note"]);
+  assert.equal(items.ledgerRecords, undefined);
+});
+
 for (const action of ["syncFromCloud", "syncAll"]) {
   test(`${action} batches offline changes and travel deletions, then skips unchanged writes`, async () => {
     const api = harness([legacy("travelRecords", [{ id: "deleted" }, { id: "kept" }])]);

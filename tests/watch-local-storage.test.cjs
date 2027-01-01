@@ -313,6 +313,7 @@ test("startup rebuilds holidays and restores the signed account when the origin 
   const { context, values, attempts, fillQuota } = storageHarness(8192);
   for (const name of ["notes", "plans", "consultations", "watchCheckins"]) context.writeStorage(name, []);
   context.writeStorage("cinemaTickets", [{ id: "ticket-1" }]);
+  context.writeStorage("ledgerRecords", [{ id: "ledger-1" }]);
   fillQuota();
   const state = {};
   const listeners = new Map();
@@ -345,7 +346,7 @@ test("startup rebuilds holidays and restores the signed account when the origin 
     },
     syncFromCloud: async session => { cloudRestores.push(session); },
   });
-  for (const name of ["ActivePage", "Plans", "Notes", "Consultations", "DietRecords", "ExerciseRecords", "WeightRecords", "WatchCheckins", "CinemaTickets", "AssetItems", "AssetOrder", "SubscriptionRecords", "TravelRecords", "Anniversaries", "LifeGoals", "BookShelf", "WaterTarget", "Habits", "Done", "PetSupplies", "StorageLoaded", "AndroidApp", "DisplayMode", "ConsultationView", "NativeConnection", "PonyTheme", "Clock", "AccountState", "AccountUsername", "Session", "SyncStatus"]) {
+  for (const name of ["ActivePage", "Plans", "Notes", "Consultations", "DietRecords", "ExerciseRecords", "WeightRecords", "WatchCheckins", "CinemaTickets", "LedgerRecords", "AssetItems", "AssetOrder", "SubscriptionRecords", "TravelRecords", "Anniversaries", "LifeGoals", "BookShelf", "WaterTarget", "Habits", "Done", "PetSupplies", "StorageLoaded", "AndroidApp", "DisplayMode", "ConsultationView", "NativeConnection", "PonyTheme", "Clock", "AccountState", "AccountUsername", "Session", "SyncStatus"]) {
     context[`set${name}`] = value => { state[name] = value; };
   }
   Object.assign(context.window, {
@@ -366,6 +367,7 @@ test("startup rebuilds holidays and restores the signed account when the origin 
 
   assert.equal(state.StorageLoaded, true);
   assert.equal(state.CinemaTickets[0].id, "ticket-1");
+  assert.equal(state.LedgerRecords[0].id, "ledger-1");
   assert.equal(state.AndroidApp, true);
   assert.ok(state.Anniversaries.some(item => item.id === "holiday-2027-new-year"));
   assert.equal(values.has("qiyeworkbench:anniversaries"), false, "The rebuilt holiday list must remain usable without a new cache entry");
@@ -416,6 +418,7 @@ test("page navigation still completes when its last-page preference cannot be pe
   Object.assign(context, {
     androidApp: true,
     setActivePage: value => { state.page = value; },
+    setLedgerDraft: value => { state.ledgerDraft = value; },
     setConsultationView: value => { state.view = value; },
     setMenuOpen: value => { state.menuOpen = value; },
     document: { querySelector: () => ({ scrollTo: value => { state.scroll = value; } }) },
@@ -425,6 +428,7 @@ test("page navigation still completes when its last-page preference cannot be pe
   assert.doesNotThrow(() => context.switchPage("consultations"));
 
   assert.equal(state.page, "consultations");
+  assert.equal(state.ledgerDraft, null);
   assert.equal(state.view, "today");
   assert.equal(state.menuOpen, false);
   assert.equal(state.scroll.top, 0);

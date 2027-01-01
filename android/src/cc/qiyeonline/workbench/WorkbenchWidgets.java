@@ -24,9 +24,11 @@ public class WorkbenchWidgets extends AppWidgetProvider {
     public static final class Water extends WorkbenchWidgets { }
     public static final class Watch extends WorkbenchWidgets { }
     public static final class Assets extends WorkbenchWidgets { }
+    public static final class Ledger extends WorkbenchWidgets { }
     public static final class Anniversaries extends WorkbenchWidgets { }
     static final String PREFS = "home-widgets";
     static final String NEXT_ANNIVERSARY = "cc.qiyeonline.workbench.NEXT_ANNIVERSARY";
+    static final String TOGGLE_LEDGER = "cc.qiyeonline.workbench.TOGGLE_LEDGER";
     static final long ANNIVERSARY_INTERVAL = 1800000L;
 
     static String today() { return LocalDate.now(ZoneId.of("Asia/Shanghai")).toString(); }
@@ -41,6 +43,21 @@ public class WorkbenchWidgets extends AppWidgetProvider {
         snapshot.put("date", date).put("tasks", safeLines(source.optJSONArray("tasks"), 3, 50));
         String owner = source.optString("owner", "personal-workbench");
         snapshot.put("owner", owner);
+        for (String period : new String[] { "ledger", "ledgerYear" }) {
+            JSONObject ledger = source.optJSONObject(period);
+            if (ledger == null) continue;
+            JSONObject totals = new JSONObject();
+            for (String key : new String[] { "income", "expense", "ai" })
+                totals.put(key, Math.max(0L, ledger.optLong(key)));
+            JSONArray slices = ledger.optJSONArray("slices"), safe = new JSONArray();
+            if (slices != null) for (int i = 0; i < Math.min(3, slices.length()); i++) {
+                JSONObject slice = slices.optJSONObject(i);
+                if (slice != null && slice.optLong("cents") > 0)
+                    safe.put(new JSONObject().put("name", text(slice, "name", 20)).put("cents", slice.optLong("cents")));
+            }
+            totals.put("slices", safe).put("icon", text(ledger, "icon", 100));
+            snapshot.put(period, totals);
+        }
         JSONArray anniversaries = source.optJSONArray("anniversaryDetails"), safeAnniversaries = new JSONArray();
         if (anniversaries != null) for (int i = 0; i < Math.min(500, anniversaries.length()); i++) {
             JSONObject item = anniversaries.optJSONObject(i); if (item == null) continue;
@@ -113,12 +130,24 @@ public class WorkbenchWidgets extends AppWidgetProvider {
 
     public static void updateAll(Context context) {
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
-        for (Class<?> type : new Class<?>[] { Plans.class, Water.class, Watch.class, Assets.class, Anniversaries.class })
+        for (Class<?> type : new Class<?>[] { Plans.class, Water.class, Watch.class, Assets.class, Anniversaries.class, Ledger.class })
             for (int id : manager.getAppWidgetIds(new ComponentName(context, type))) render(context, manager, id, type);
     }
 
     @Override public void onUpdate(Context context, AppWidgetManager manager, int[] ids) { for (int id : ids) render(context, manager, id, getClass()); }
     @Override public void onReceive(Context context, Intent intent) {
+        if (TOGGLE_LEDGER.equals(intent.getAction()) && getClass() == Ledger.class) {
+            AppWidgetManager manager = AppWidgetManager.getInstance(context);
+            int id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
+            for (int registered : manager.getAppWidgetIds(new ComponentName(context, Ledger.class))) if (registered == id) {
+                android.content.SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+                String key = "ledger-year:" + id;
+                prefs.edit().putBoolean(key, !prefs.getBoolean(key, false)).apply();
+                render(context, manager, id, Ledger.class);
+                break;
+            }
+            return;
+        }
         if (NEXT_ANNIVERSARY.equals(intent.getAction()) && getClass() == Anniversaries.class) {
             AppWidgetManager manager = AppWidgetManager.getInstance(context);
             int id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
@@ -138,7 +167,7 @@ public class WorkbenchWidgets extends AppWidgetProvider {
     @Override public void onAppWidgetOptionsChanged(Context context, AppWidgetManager manager, int id, Bundle options) { render(context, manager, id, getClass()); }
     @Override public void onDeleted(Context context, int[] ids) {
         android.content.SharedPreferences.Editor edit = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit();
-        for (int id : ids) { edit.remove("asset:" + id); edit.remove("anniversary:" + id); edit.remove("anniversary-current:" + id); edit.remove("anniversary-switched:" + id); } edit.apply();
+        for (int id : ids) { edit.remove("ledger-year:" + id); edit.remove("asset:" + id); edit.remove("anniversary:" + id); edit.remove("anniversary-current:" + id); edit.remove("anniversary-switched:" + id); } edit.apply();
     }
 
     private static int count(JSONObject value, String key, int max) { return Math.max(0, Math.min(max, value.optInt(key))); }
@@ -160,6 +189,43 @@ public class WorkbenchWidgets extends AppWidgetProvider {
 
     private static void render(Context context, AppWidgetManager manager, int id, Class<?> type) {
         JSONObject data = read(context); String date = today(); boolean fresh = date.equals(data.optString("date"));
+        if (type == Ledger.class) {
+            RemoteViews card = new RemoteViews(context.getPackageName(), R.layout.widget_ledger);
+            boolean year = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("ledger-year:" + id, false);
+            JSONObject totals = data.optJSONObject(year ? "ledgerYear" : "ledger");
+            boolean current = totals != null && data.optString("date").startsWith(date.substring(0, year ? 4 : 7));
+            long expense = current ? totals.optLong("expense") : 0;
+            card.setTextViewText(R.id.widget_heading, year ? "今年支出 ⇄" : "本月支出 ⇄");
+            card.setContentDescription(R.id.widget_heading, year ? "今年支出，切换到本月" : "本月支出，切换到今年");
+            card.setTextViewText(R.id.widget_amount, current ? currency(expense / 100.0) : "—");
+            card.setTextViewText(R.id.ledger_income, "收入  " + (current ? currency(totals.optLong("income") / 100.0) : "—"));
+            card.setTextViewText(R.id.ledger_ai, "AI支出  " + (current ? currency(totals.optLong("ai") / 100.0) : "—"));
+            JSONArray slices = current ? totals.optJSONArray("slices") : null;
+            boolean showChart = expense > 0 && slices != null && slices.length() > 0;
+            if (showChart) card.setImageViewBitmap(R.id.ledger_ring, WidgetImages.ledgerRing(context, totals));
+            else card.setImageViewResource(R.id.ledger_ring, R.drawable.widget_ledger_ring);
+            int[] rows = { R.id.ledger_slice_1, R.id.ledger_slice_2, R.id.ledger_slice_3 };
+            for (int i = 0; i < rows.length; i++) {
+                JSONObject slice = showChart ? slices.optJSONObject(i) : null;
+                card.setViewVisibility(rows[i], i == 0 || slice != null ? View.VISIBLE : View.GONE);
+                if (slice == null) {
+                    if (i == 0) card.setTextViewText(rows[i], current && expense == 0 ? "暂无支出" : "打开记账更新数据");
+                    continue;
+                }
+                long cents = slice.optLong("cents");
+                double share = 100.0 * cents / expense;
+                String percent = share < 0.1 ? "<0.1%" : String.format(java.util.Locale.CHINA, "%.1f%%", share).replace(".0%", "%");
+                android.text.SpannableString line = new android.text.SpannableString("●  " + slice.optString("name") + "   " + percent + "   " + currency(cents / 100.0));
+                line.setSpan(new android.text.style.ForegroundColorSpan(WidgetImages.LEDGER_COLORS[i]), 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                card.setTextViewText(rows[i], line);
+            }
+            Intent toggle = new Intent(context, Ledger.class).setAction(TOGGLE_LEDGER).setData(Uri.parse("qiye-widget://ledger/" + id)).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id);
+            card.setOnClickPendingIntent(R.id.widget_heading, PendingIntent.getBroadcast(context, id, toggle, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+            card.setOnClickPendingIntent(R.id.widget_root, year ? open(context, "ledger-year", 308, false) : open(context, "ledger", 306, false));
+            card.setOnClickPendingIntent(R.id.ledger_add, open(context, "ledger-new", 307, false));
+            manager.updateAppWidget(id, card);
+            return;
+        }
         int layout = type == Plans.class ? R.layout.widget_plans : type == Water.class ? R.layout.widget_water : type == Watch.class ? R.layout.widget_watch : type == Anniversaries.class ? R.layout.widget_anniversary : R.layout.widget_assets;
         int height = manager.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 280);
         int width = manager.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 140);
