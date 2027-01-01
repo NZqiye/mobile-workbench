@@ -5904,7 +5904,7 @@ function DietTracker({ view = "water", records, waterTarget, onAddWater, onAddMe
 
 
 const exerciseTypes = [
-  { id: 'running', label: '跑步', icon: '/assets-icons/thiings/sport/treadmill.webp', calPerMin: 12 },
+  { id: 'running', label: '跑步', icon: '/assets-icons/thiings/sport/running.webp', calPerMin: 12 },
   { id: 'walking', label: '散步', icon: '/assets-icons/thiings/sport/walking.webp', calPerMin: 4 },
   { id: 'gym', label: '健身', icon: '/assets-icons/thiings/sport/dumbbell.webp', calPerMin: 8 },
   { id: 'table-tennis', label: '乒乓球', icon: '/assets-icons/thiings/sport/table-tennis-paddle.webp', calPerMin: 6 },
@@ -6223,8 +6223,8 @@ function exerciseRecordMeta(item) {
   return parts.join(' · ') || type.label;
 }
 
-function ExerciseIcon({ src }) {
-  return String(src || "").startsWith("/") ? <img src={bundledAssetUrl(src)} alt="" loading="lazy" /> : src;
+function ExerciseIcon({ src, loading = "lazy" }) {
+  return String(src || "").startsWith("/") ? <img src={bundledAssetUrl(src)} alt="" width="48" height="48" loading={loading} /> : src;
 }
 
 function formatWeight(value) {
@@ -6434,10 +6434,10 @@ function ExerciseTracker({ view = "weight", records, weightRecords, onAdd, onDel
           <h2>{'记录运动'}</h2>
           <span className="tag">{'每次运动获得一份零食包'} {'🍪'}</span>
         </div>
-        <div className="exercise-type-grid">
+        <div className="exercise-type-grid" role="group" aria-label="运动类型">
           {exerciseTypes.map((t) => (
-            <button className={exerciseType === t.id ? 'active' : ''} type="button" key={t.id} onClick={() => selectExerciseType(t.id)}>
-              <span><ExerciseIcon src={t.icon} /></span>
+            <button className={exerciseType === t.id ? 'active' : ''} type="button" aria-pressed={exerciseType === t.id} key={t.id} onClick={() => selectExerciseType(t.id)}>
+              <span><ExerciseIcon src={t.icon} loading="eager" /></span>
               <strong>{t.label}</strong>
             </button>
           ))}
@@ -6553,7 +6553,7 @@ function ExerciseTracker({ view = "weight", records, weightRecords, onAdd, onDel
           {todayOtherExerciseRecords.length === 0 && <p className="empty">跑步、散步、健身、羽毛球和瑜伽会显示在这里。</p>}
           {todayOtherExerciseRecords.map((item) => (
             <div className="exercise-log-row" key={item.id}>
-              <span className="exercise-log-icon"><ExerciseIcon src={item.icon} /></span>
+              <span className="exercise-log-icon"><ExerciseIcon src={item.icon || exerciseTypeForRecord(item).icon} /></span>
               <div className="exercise-log-info">
                 <strong>{exerciseTypeForRecord(item).label}</strong>
                 <small>{exerciseRecordMeta(item)}</small>

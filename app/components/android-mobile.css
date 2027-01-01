@@ -490,8 +490,11 @@
 .android-app-shell .index-panel > .panel-head > button { grid-column: 2; grid-row: 1 / 3; }
 .android-app-shell .index-panel .index-inline-action { grid-column: 1 / -1; margin: 0; }
 .android-app-shell.phone-shell .weight-form button { min-height: 48px; }
-.android-app-shell.phone-shell .exercise-type-grid { gap: 8px; }
-.android-app-shell.phone-shell .exercise-type-grid button { border-radius: 14px; min-height: 76px; }
+.android-app-shell.phone-shell .exercise-type-grid { gap: 8px; background: transparent !important; }
+.android-app-shell.phone-shell .exercise-type-grid button { align-content: center; gap: 6px; padding: 10px 6px; border-radius: 16px; min-height: 100px; }
+.android-app-shell .exercise-type-grid button > span { width: 52px; height: 52px; border-radius: 15px; background: rgba(255, 255, 255, .92); box-shadow: 0 1px 4px rgba(0, 0, 0, .06); }
+.android-app-shell .exercise-type-grid img { width: 46px; height: 46px; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, .12)); }
+.android-app-shell .exercise-type-grid strong { font-size: 14px; }
 .android-app-shell.phone-shell .exercise-stat-card { padding: 12px 6px; gap: 4px; align-content: start; }
 .android-app-shell .exercise-stat-card strong { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .android-app-shell .water-actions { gap: 8px; }
