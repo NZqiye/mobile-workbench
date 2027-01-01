@@ -195,29 +195,32 @@ public class WorkbenchWidgets extends AppWidgetProvider {
             JSONObject totals = data.optJSONObject(year ? "ledgerYear" : "ledger");
             boolean current = totals != null && data.optString("date").startsWith(date.substring(0, year ? 4 : 7));
             long expense = current ? totals.optLong("expense") : 0;
-            card.setTextViewText(R.id.widget_heading, year ? "今年支出 ⇄" : "本月支出 ⇄");
+            card.setTextViewText(R.id.widget_heading, year ? "今年支出⇄" : "本月支出⇄");
             card.setContentDescription(R.id.widget_heading, year ? "今年支出，切换到本月" : "本月支出，切换到今年");
             card.setTextViewText(R.id.widget_amount, current ? currency(expense / 100.0) : "—");
-            card.setTextViewText(R.id.ledger_income, "收入  " + (current ? currency(totals.optLong("income") / 100.0) : "—"));
-            card.setTextViewText(R.id.ledger_ai, "AI支出  " + (current ? currency(totals.optLong("ai") / 100.0) : "—"));
+            card.setTextViewText(R.id.ledger_income, current ? currency(totals.optLong("income") / 100.0) : "—");
+            card.setTextViewText(R.id.ledger_ai, current ? currency(totals.optLong("ai") / 100.0) : "—");
             JSONArray slices = current ? totals.optJSONArray("slices") : null;
             boolean showChart = expense > 0 && slices != null && slices.length() > 0;
             if (showChart) card.setImageViewBitmap(R.id.ledger_ring, WidgetImages.ledgerRing(context, totals));
             else card.setImageViewResource(R.id.ledger_ring, R.drawable.widget_ledger_ring);
+            card.setViewVisibility(R.id.ledger_empty, showChart ? View.GONE : View.VISIBLE);
+            card.setTextViewText(R.id.ledger_empty, current && expense == 0 ? "暂无支出" : "打开日常记账更新");
             int[] rows = { R.id.ledger_slice_1, R.id.ledger_slice_2, R.id.ledger_slice_3 };
+            int[] names = { R.id.ledger_name_1, R.id.ledger_name_2, R.id.ledger_name_3 };
+            int[] percentages = { R.id.ledger_percent_1, R.id.ledger_percent_2, R.id.ledger_percent_3 };
+            int[] amounts = { R.id.ledger_money_1, R.id.ledger_money_2, R.id.ledger_money_3 };
             for (int i = 0; i < rows.length; i++) {
                 JSONObject slice = showChart ? slices.optJSONObject(i) : null;
-                card.setViewVisibility(rows[i], i == 0 || slice != null ? View.VISIBLE : View.GONE);
-                if (slice == null) {
-                    if (i == 0) card.setTextViewText(rows[i], current && expense == 0 ? "暂无支出" : "打开记账更新数据");
-                    continue;
-                }
+                card.setViewVisibility(rows[i], slice != null ? View.VISIBLE : View.GONE);
+                if (slice == null) continue;
                 long cents = slice.optLong("cents");
                 double share = 100.0 * cents / expense;
                 String percent = share < 0.1 ? "<0.1%" : String.format(java.util.Locale.CHINA, "%.1f%%", share).replace(".0%", "%");
-                android.text.SpannableString line = new android.text.SpannableString("●  " + slice.optString("name") + "   " + percent + "   " + currency(cents / 100.0));
-                line.setSpan(new android.text.style.ForegroundColorSpan(WidgetImages.LEDGER_COLORS[i]), 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                card.setTextViewText(rows[i], line);
+                card.setTextViewText(names[i], slice.optString("name"));
+                card.setTextViewText(percentages[i], percent);
+                card.setTextViewText(amounts[i], currency(cents / 100.0));
+                card.setContentDescription(rows[i], slice.optString("name") + "，占比" + percent + "，" + currency(cents / 100.0));
             }
             Intent toggle = new Intent(context, Ledger.class).setAction(TOGGLE_LEDGER).setData(Uri.parse("qiye-widget://ledger/" + id)).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id);
             card.setOnClickPendingIntent(R.id.widget_heading, PendingIntent.getBroadcast(context, id, toggle, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
