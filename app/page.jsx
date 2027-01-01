@@ -676,7 +676,7 @@ const crewImgById = {
   checklist: "/crew/robin.png",
   notes: "/crew/kuma-transparent.png",
   diamond: "/crew/franky.png",
-  wallet: "/assets-icons/thiings/finance/wallet.webp",
+  wallet: "/crew/boa-transparent.png",
   settings: "/crew/jinbe.png",
   exercise: "/crew/zoro.png",
   books: "/crew/ace-transparent.png",
