@@ -8,8 +8,7 @@ export default function MediaPoster({ item, className = "" }) {
   const [recovered, setRecovered] = useState("");
   const rootRef = useRef(null);
   const attempted = useRef(false);
-  const poster = [item?.posterUrl, recovered].find((url) => typeof url === "string" && /^https:\/\/image\.tmdb\.org\/t\/p\//.test(url)) || "";
-  const source = failed.includes(poster) ? "" : poster;
+  const source = [item?.posterUrl, recovered].find((url) => typeof url === "string" && /^https:\/\/image\.tmdb\.org\/t\/p\//.test(url) && !failed.includes(url)) || "";
   const needsRecovery = !source;
   useEffect(() => { setFailed([]); setRecovered(""); attempted.current = false; }, [item?.posterUrl, item?.tmdbId, item?.tmdbMediaType]);
   useEffect(() => {

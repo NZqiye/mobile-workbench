@@ -83,7 +83,9 @@ public class WorkbenchWidgets extends AppWidgetProvider {
                 JSONObject show = shows.optJSONObject(j); if (show == null) continue;
                 rows.put(new JSONObject().put("id", text(show, "id", 120)).put("title", text(show, "title", 80))
                     .put("season", text(show, "season", 4)).put("episodes", text(show, "episodes", 100))
-                    .put("time", text(show, "time", 5)).put("poster", WidgetPolicy.posterUrl(show.optString("poster"))));
+                    .put("time", text(show, "time", 5)).put("poster", WidgetPolicy.posterUrl(show.optString("poster")))
+                    .put("tmdbId", WidgetPolicy.artworkUrl(show.optString("tmdbId"), show.optString("tmdbType")).isEmpty() ? "" : show.optString("tmdbId"))
+                    .put("tmdbType", "movie".equals(show.optString("tmdbType")) ? "movie" : "tv"));
             }
             clean.put("shows", rows); safeDays.put(clean);
         }
@@ -199,7 +201,6 @@ public class WorkbenchWidgets extends AppWidgetProvider {
             card.setContentDescription(R.id.widget_heading, year ? "今年支出，切换到本月" : "本月支出，切换到今年");
             card.setTextViewText(R.id.widget_amount, current ? currency(expense / 100.0) : "—");
             card.setTextViewText(R.id.ledger_income, current ? currency(totals.optLong("income") / 100.0) : "—");
-            card.setTextViewText(R.id.ledger_ai, current ? currency(totals.optLong("ai") / 100.0) : "—");
             JSONArray slices = current ? totals.optJSONArray("slices") : null;
             boolean showChart = expense > 0 && slices != null && slices.length() > 0;
             if (showChart) card.setImageViewBitmap(R.id.ledger_ring, WidgetImages.ledgerRing(context, totals));

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { aiCategory, amountCents, keypadInput, ledgerCategories, ledgerCategory, ledgerSummary, ledgerTypes, moneyText } from "../../lib/ledger";
+import { aiCategory, amountCents, keypadInput, ledgerCategories, ledgerCategory, ledgerDailyExpenses, ledgerSummary, ledgerTypes, moneyText } from "../../lib/ledger";
 import { ledgerPhoto } from "../../lib/ledger-photo";
 import { preparePhoto } from "../../lib/photo";
 import LedgerIcon, { CategoryIcon } from "./ledger-icon";
@@ -61,6 +61,27 @@ function ExpenseChart({ totals, yearly }) {
   </section>;
 }
 
+function DailyExpenseChart({ records, today }) {
+  const days = ledgerDailyExpenses(records, today);
+  const [selected, setSelected] = useState(14);
+  const highest = Math.max(...days.map(day => day.cents));
+  const total = days.reduce((sum, day) => sum + day.cents, 0);
+  return <section className={styles.detail} aria-label="最近15天消费">
+    <h2>最近15天消费 <small>{days[0].date.slice(5)} 至 {today.slice(5)}</small></h2>
+    <p className={styles.trendTotal}>累计支出 <b>¥{moneyText(total)}</b></p>
+    <div className={styles.trendBars} role="group" aria-label="每日消费条形图">
+      {days.map((day, i) => <button key={day.date} aria-pressed={i === selected} onClick={() => setSelected(i)}
+        aria-label={`${day.date} 支出 ${moneyText(day.cents)} 元`}>
+        <span className={styles.trendTrack}><span className={styles.trendFill} style={{ height: `${highest ? 100 * day.cents / highest : 0}%` }} /></span>
+        <small>{day.date.slice(8)}</small>
+      </button>)}
+    </div>
+    <div className={styles.trendReadout} role="status">
+      <span>{days[selected].date} 支出</span><b>¥{moneyText(days[selected].cents)}</b>
+    </div>
+  </section>;
+}
+
 export default function Ledger({ records, today, draft, setDraft, onSave, onImport, accountKey, widgetView }) {
   const current = today.slice(0, 7);
   const [selectedMonth, setMonth] = useState("");
@@ -86,7 +107,7 @@ export default function Ledger({ records, today, draft, setDraft, onSave, onImpo
   }
   function add() {
     setDraft({ date: today.startsWith(period) ? today : month + "-01", category: filter === "ai" ? aiCategory : undefined,
-      type: filter === "income" || filter === "transfer" ? filter : "expense" });
+      type: filter === "income" ? "income" : "expense" });
   }
   function save(item, again) {
     onSave(item);
@@ -109,11 +130,18 @@ export default function Ledger({ records, today, draft, setDraft, onSave, onImpo
     <div className={styles.summary}>
       <div className={styles.toolbar}>
         <div className={styles.month}>
-          <button aria-label={yearly ? "上一年" : "上个月"} onClick={() => setMonth(shiftMonth(month, yearly ? -12 : -1))}><LedgerIcon name="左" size={17} /></button>
-          <button onClick={() => setMonth("")} title={yearly ? "回到今年" : "回到本月"}>{month.slice(0, 4)} 年{!yearly && ` ${Number(month.slice(5))} 月`}</button>
-          <button aria-label={yearly ? "下一年" : "下个月"} onClick={() => setMonth(shiftMonth(month, yearly ? 12 : 1))}><LedgerIcon name="右" size={17} /></button>
+          <button aria-label="上一年" onClick={() => setMonth(shiftMonth(month, -12))}><LedgerIcon name="左" size={17} /></button>
+          <button onClick={() => { setMonth(""); setYearly(false); }} title="回到本月">{month.slice(0, 4)} 年</button>
+          <button aria-label="下一年" onClick={() => setMonth(shiftMonth(month, 12))}><LedgerIcon name="右" size={17} /></button>
         </div>
         <button className={styles.add} onClick={add}><LedgerIcon name="加" size={18} />记一笔</button>
+      </div>
+      <div className={styles.months} role="group" aria-label="月份选择">
+        {Array.from({ length: 12 }, (_, i) => {
+          const value = `${month.slice(0, 4)}-${String(i + 1).padStart(2, "0")}`;
+          return <button key={value} aria-pressed={!yearly && month === value}
+            onClick={() => { setMonth(value); setYearly(false); }}>{i + 1}月</button>;
+        })}
       </div>
       <div className={styles.balanceLine}>
         <div><span>{yearly ? "年" : "月"}结余（元）</span>
@@ -124,15 +152,13 @@ export default function Ledger({ records, today, draft, setDraft, onSave, onImpo
           <button aria-pressed={yearly} onClick={() => setYearly(true)}>年度</button>
         </div>
       </div>
-      <div className={styles.metrics}>
+      <div className={styles.metrics} role="group" aria-label="收支汇总">
         <div>支出<b>{moneyText(totals.expense)}</b></div>
         <div>收入<b>{moneyText(totals.income)}</b></div>
-        <button onClick={() => setFilter(filter === "ai" ? "all" : "ai")} aria-pressed={filter === "ai"}>
-          <span>{aiCategory}<LedgerIcon name="右" size={13} /></span><b>{moneyText(totals.ai)}</b>
-        </button>
       </div>
     </div>
     <ExpenseChart key={period} totals={totals} yearly={yearly} />
+    <DailyExpenseChart key={today} records={records} today={today} />
     <div className={styles.detail}>
       <div className={styles.toolbar}>
         <h2>账单明细 <small>{rows.length} 笔</small></h2>
@@ -169,6 +195,7 @@ function EntryDialog({ draft, records, today, accountKey, onSave, onClose }) {
   const dialog = useRef(null);
   const file = useRef(null);
   const [type, setType] = useState(draft.type || "expense");
+  const types = Object.entries(ledgerTypes).filter(([value]) => value !== "transfer" || draft.id && draft.type === "transfer");
   const [category, setCategory] = useState(draft.category || ledgerCategories[type][0]);
   const [expression, setExpression] = useState(draft.id ? (draft.cents / 100).toFixed(2) : "");
   const [replace, setReplace] = useState(Boolean(draft.id));
@@ -314,9 +341,9 @@ function EntryDialog({ draft, records, today, accountKey, onSave, onClose }) {
 
   return <dialog ref={dialog} className={styles.dialog} data-type={type} aria-label={draft.id ? "编辑账单" : "记一笔"}
     onCancel={e => { e.preventDefault(); back(); }} onKeyDown={handleKey}>
-    <div className={styles.head}>
+    <div className={styles.head} style={{ "--entry-types": types.length }}>
       <button aria-label="关闭" onClick={back}><LedgerIcon name="关闭" /></button>
-      {Object.entries(ledgerTypes).map(([value, name]) => <button key={value} aria-pressed={value === type} onClick={() => changeType(value)}>{name}</button>)}
+      {types.map(([value, name]) => <button key={value} aria-pressed={value === type} onClick={() => changeType(value)}>{name}</button>)}
       {type === "transfer" ? <span /> : <button aria-label="新增分类" onClick={() => { setCustom(""); setPanel("分类"); }}><LedgerIcon name="加" /></button>}
     </div>
     {type === "transfer" ? <div className={styles.transfer}>

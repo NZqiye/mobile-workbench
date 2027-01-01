@@ -1,7 +1,7 @@
 {
-  "version": "1.3.4",
-  "versionCode": 38,
-  "url": "https://github.com/NZqiye/mobile-workbench/releases/download/android-v1.3.4/qiyeonline-1.3.4.apk",
-  "sha256": "119c0d818a4f8f4c79fa6ea1b50e50e3b5d0ab65010647601ebeb5fb3f318eba",
-  "notes": "栏目统一为「日常记账」，使用女帝透明图标。优化记账桌面小组件的字号和对齐，分类、占比、金额分列显示，收入与 AI支出统一排版。"
+  "version": "1.3.5",
+  "versionCode": 39,
+  "url": "https://github.com/NZqiye/mobile-workbench/releases/download/android-v1.3.5/qiyeonline-1.3.5.apk",
+  "sha256": "2753b293c7f44cd36ab97db97138d57587315710003a26e9388d79026000a9db",
+  "notes": "日常记账展开全年 12 个月，新增最近 15 天消费条形图；汇总仅显示支出、收入，记一笔移除转账入口，已有账单保留。修复桌面追剧小组件海报补查与缓存刷新，缺图和下载失败后可重新获取。"
 }

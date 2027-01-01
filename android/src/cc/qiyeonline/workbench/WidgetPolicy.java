@@ -6,6 +6,11 @@ import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 
 final class WidgetPolicy {
+    static String artworkUrl(String id, String type) {
+        return id != null && id.matches("[1-9]\\d*") && ("tv".equals(type) || "movie".equals(type))
+            ? "https://qiyeonline.cc.cd/api/media-artwork?id=" + id + "&type=" + type : "";
+    }
+
     static String posterUrl(String value) {
         try {
             URI url = new URI(value);

@@ -83,6 +83,20 @@ test('poster list retains all visible shows, season groups and only trusted thum
   assert.equal(JSON.stringify(data).includes('private review'),false);
 });
 
+test('watch widgets retain exact TMDB identities to recover absent posters', async () => {
+  const {widgetSnapshot}=await import('../lib/native-widgets.js');
+  const shows=widgetSnapshot([],[],2000,'2027-01-02',[
+    {id:'missing',title:'Missing poster',tmdbId:146339,tmdbMediaType:'tv',nextAirDate:'2027-01-02'},
+    {id:'movie',title:'Movie',tmdbId:42,type:'电影',nextAirDate:'2027-01-02'},
+    {id:'invalid',title:'Invalid',tmdbId:'../42',nextAirDate:'2027-01-02'},
+  ]).watchDays[0].shows;
+  assert.equal(shows[0].tmdbId,'146339');
+  assert.equal(shows[0].tmdbType,'tv');
+  assert.equal(shows[0].poster,'');
+  assert.equal(shows[1].tmdbType,'movie');
+  assert.equal(shows[2].tmdbId,'');
+});
+
 test('individual asset choices preserve identity, date and bundled icon without exporting full records', async () => {
   const {widgetSnapshot}=await import('../lib/native-widgets.js');
   const data=widgetSnapshot([],[],2000,'2026-11-08',[],[
@@ -118,6 +132,10 @@ public final class WidgetPolicyCheck {
     check(WidgetPolicy.remaining("2026-11-07","2026-11-08")==-1);
     check(!WidgetPolicy.posterUrl("https://image.tmdb.org/t/p/w185/a.jpg").isEmpty());
     check(!WidgetPolicy.posterUrl("https://lain.bgm.tv/pic/a.jpg").isEmpty());
+    check(WidgetPolicy.artworkUrl("146339", "tv").equals("https://qiyeonline.cc.cd/api/media-artwork?id=146339&type=tv"));
+    check(WidgetPolicy.artworkUrl("42", "movie").endsWith("id=42&type=movie"));
+    for(String id:new String[]{"", "0", "-1", "../42", "42&type=movie", "42.5"})check(WidgetPolicy.artworkUrl(id,"tv").isEmpty());
+    check(WidgetPolicy.artworkUrl("42","unknown").isEmpty());
     for(String url:new String[]{"http://image.tmdb.org/a","https://image.tmdb.org.evil.test/a","https://user@image.tmdb.org/a","https://image.tmdb.org:444/a","http://127.0.0.1/a","https://private.invalid/a"})check(WidgetPolicy.posterUrl(url).isEmpty());
   }
 }`;

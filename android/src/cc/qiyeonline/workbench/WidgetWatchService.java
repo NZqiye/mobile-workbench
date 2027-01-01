@@ -14,7 +14,11 @@ public final class WidgetWatchService extends RemoteViewsService {
             private JSONArray rows = new JSONArray();
             private String today;
             @Override public void onCreate() { onDataSetChanged(); }
-            @Override public void onDataSetChanged() { today = WorkbenchWidgets.today(); rows = WorkbenchWidgets.upcoming(WorkbenchWidgets.read(WidgetWatchService.this), today); }
+            @Override public void onDataSetChanged() {
+                today = WorkbenchWidgets.today();
+                rows = WorkbenchWidgets.upcoming(WorkbenchWidgets.read(WidgetWatchService.this), today);
+                WidgetImages.refresh(WidgetWatchService.this);
+            }
             @Override public void onDestroy() { rows = new JSONArray(); }
             @Override public int getCount() { return rows.length(); }
             @Override public RemoteViews getViewAt(int position) {
@@ -26,7 +30,7 @@ public final class WidgetWatchService extends RemoteViewsService {
                 long remaining = WidgetPolicy.remaining(row.optString("date"), today);
                 view.setTextViewText(R.id.widget_row_countdown, remaining == 0 ? "今天" : remaining + " 天");
                 view.setTextColor(R.id.widget_row_countdown, remaining == 0 ? 0xFF683305 : 0xFF473C65);
-                Bitmap poster = WidgetImages.poster(WidgetWatchService.this, row.optString("poster"));
+                Bitmap poster = WidgetImages.poster(WidgetWatchService.this, row);
                 view.setViewVisibility(R.id.widget_row_poster, poster == null ? View.GONE : View.VISIBLE);
                 view.setViewVisibility(R.id.widget_row_placeholder, poster == null ? View.VISIBLE : View.GONE);
                 if (poster != null) view.setImageViewBitmap(R.id.widget_row_poster, poster);

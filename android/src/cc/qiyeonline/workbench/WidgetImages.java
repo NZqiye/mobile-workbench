@@ -16,6 +16,8 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
 import java.util.LinkedHashSet;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
@@ -99,6 +101,12 @@ final class WidgetImages {
     private static final ExecutorService worker = Executors.newSingleThreadExecutor();
     private static final AtomicBoolean running = new AtomicBoolean();
     private static final AtomicBoolean pending = new AtomicBoolean();
+    private static final Map<String, Long> retryAfter = new HashMap<>();
+
+    private static String posterKey(JSONObject row) {
+        String url = WidgetPolicy.posterUrl(row.optString("poster"));
+        return url.isEmpty() ? WidgetPolicy.artworkUrl(row.optString("tmdbId"), row.optString("tmdbType")) : url;
+    }
 
     private static File file(Context context, String url) throws Exception {
         StringBuilder key = new StringBuilder();
@@ -108,9 +116,10 @@ final class WidgetImages {
         return new File(folder, key + ".png");
     }
 
-    static Bitmap poster(Context context, String url) {
-        if (WidgetPolicy.posterUrl(url).isEmpty()) return null;
-        try { return BitmapFactory.decodeFile(file(context, url).getAbsolutePath()); }
+    static Bitmap poster(Context context, JSONObject row) {
+        String key = posterKey(row);
+        if (key.isEmpty()) return null;
+        try { return BitmapFactory.decodeFile(file(context, key).getAbsolutePath()); }
         catch (Exception error) { return null; }
     }
 
@@ -135,30 +144,62 @@ final class WidgetImages {
                 Set<String> keep = new LinkedHashSet<>();
                 JSONArray rows = WorkbenchWidgets.upcoming(WorkbenchWidgets.read(context), WorkbenchWidgets.today());
                 for (int i = 0; i < rows.length(); i++) {
-                    String url = WidgetPolicy.posterUrl(rows.getJSONObject(i).optString("poster"));
-                    if (!url.isEmpty()) keep.add(file(context, url).getName());
+                    String key = posterKey(rows.getJSONObject(i));
+                    if (!key.isEmpty()) keep.add(file(context, key).getName());
                 }
+                retryAfter.keySet().retainAll(keep);
+                boolean changed = false;
                 long deadline = android.os.SystemClock.elapsedRealtime() + 20000;
                 for (int i = 0; i < rows.length(); i++) {
-                    String url = WidgetPolicy.posterUrl(rows.getJSONObject(i).optString("poster"));
-                    if (url.isEmpty()) continue;
-                    File target = file(context, url);
-                    if (target.isFile() && target.length() > 0) continue;
+                    JSONObject row = rows.getJSONObject(i);
+                    String key = posterKey(row);
+                    if (key.isEmpty()) continue;
+                    File target = file(context, key);
+                    Bitmap cachedPoster = poster(context, row);
+                    if (cachedPoster != null) { cachedPoster.recycle(); continue; }
                     if (android.os.SystemClock.elapsedRealtime() > deadline) break;
+                    if (retryAfter.getOrDefault(target.getName(), 0L) > android.os.SystemClock.elapsedRealtime()) continue;
+                    retryAfter.put(target.getName(), android.os.SystemClock.elapsedRealtime() + 60000);
                     try {
-                        Bitmap image = download(url);
+                        String url = WidgetPolicy.posterUrl(row.optString("poster"));
+                        Bitmap image = null;
+                        try { if (!url.isEmpty()) image = download(url); } catch (Exception ignored) { }
+                        if (image == null) {
+                            String recovered = resolvePoster(row);
+                            if (!recovered.isEmpty() && !recovered.equals(url)) image = download(recovered);
+                        }
                         if (image != null) {
-                            try (FileOutputStream stream = new FileOutputStream(target)) { image.compress(Bitmap.CompressFormat.PNG, 100, stream); }
+                            try (FileOutputStream stream = new FileOutputStream(target)) { changed |= image.compress(Bitmap.CompressFormat.PNG, 100, stream); }
                             image.recycle();
                         }
                     } catch (Exception ignored) { if (target.isFile()) target.delete(); }
                 }
                 File[] cached = new File(context.getCacheDir(), "widget-posters").listFiles();
                 if (cached != null && cached.length > 60) for (File old : cached) if (!keep.contains(old.getName())) old.delete();
-                WorkbenchWidgets.updateAll(context);
+                if (changed) WorkbenchWidgets.updateAll(context);
             } catch (Exception ignored) { }
             finally { running.set(false); if (pending.getAndSet(false)) refresh(context); }
         });
+    }
+
+    private static String resolvePoster(JSONObject row) throws Exception {
+        String endpoint = WidgetPolicy.artworkUrl(row.optString("tmdbId"), row.optString("tmdbType"));
+        if (endpoint.isEmpty()) return "";
+        HttpURLConnection connection = (HttpURLConnection) new URL(endpoint).openConnection();
+        connection.setConnectTimeout(4000); connection.setReadTimeout(8000); connection.setInstanceFollowRedirects(false);
+        try {
+            if (connection.getResponseCode() != 200) return "";
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (InputStream stream = connection.getInputStream()) {
+                byte[] buffer = new byte[4096]; int count;
+                while ((count = stream.read(buffer)) != -1) {
+                    if (bytes.size() + count > 65536) return "";
+                    bytes.write(buffer, 0, count);
+                }
+            }
+            String poster = WidgetPolicy.posterUrl(new JSONObject(bytes.toString("UTF-8")).optString("posterUrl"));
+            return poster.replaceFirst("/t/p/[^/]+/", "/t/p/w185/");
+        } finally { connection.disconnect(); }
     }
 
     private static Bitmap download(String value) throws Exception {

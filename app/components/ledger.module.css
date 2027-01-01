@@ -38,10 +38,13 @@
   background: radial-gradient(ellipse 90% 140% at 100% -35%, #ffffff35, transparent 72%),
     linear-gradient(118deg, var(--theme-deep), color-mix(in srgb,var(--theme-main) 78%,#152330));
 }
-.toolbar, .month, .metrics span { display: flex; align-items: center; }
+.toolbar, .month { display: flex; align-items: center; }
 .toolbar { justify-content: space-between; gap: 8px; }
 .month { margin-left: -10px; }
 .month button { min-width: 33px; height: 42px; font-size: 15px; font-weight: 650; }
+.months { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 5px; margin-top: 10px; }
+.months button { min-height: 40px; border-radius: 12px; background: #ffffff12; font-size: 13px; }
+.months [aria-pressed=true] { background: white; color: var(--theme-deep); font-weight: 700; }
 .toolbar .add { padding: 0 13px; height: 39px; gap: 4px; border-radius: 22px; background: #fff; color: var(--theme-deep); font-size: 14px; font-weight: 700; }
 .balanceLine { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 15px; }
 .balanceLine span { display: block; margin-bottom: 2px; font-size: 13px; color: #ffffffda; }
@@ -49,10 +52,9 @@
 .period button { border-radius: 18px; width: 48px; height: 34px; font-size: 13px; }
 .period [aria-pressed=true] { background: white; color: var(--theme-deep); font-weight: 700; }
 .balance { font-size: clamp(29px, 7vw, 38px); letter-spacing: -.03em; line-height: 1.25; overflow-wrap: anywhere; }
-.metrics { display: grid; grid-template-columns: 1fr 1fr 1.25fr; gap: 6px; margin-top: 18px; border-top: 1px solid #ffffff40; padding-top: 14px; }
-.metrics > div, .metrics > button { display: block; font-size: 12px; color: #ffffffdc; text-align: left; min-width: 0; }
+.metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 18px; border-top: 1px solid #ffffff40; padding-top: 14px; }
+.metrics > div { display: block; font-size: 12px; color: #ffffffdc; text-align: left; min-width: 0; }
 .metrics b { display: block; margin-top: 5px; font-size: clamp(14px, 3.8vw, 17px); color: white; overflow-wrap: anywhere; }
-.metrics button[aria-pressed=true] span { text-decoration: underline; text-underline-offset: 3px; }
 .detail { border: 1px solid var(--glass-edge); background: var(--glass-card); }
 .detail h2 { font-size: 16px; margin: 0; color: var(--ios-ink); }
 .detail h2 small { font-weight: 500; font-size: 12px; color: var(--ios-muted); }
@@ -69,6 +71,17 @@
 .share small { display: block; margin-top: 1px; }
 .share b { max-width: 10ch; text-align: right; }
 .legend button { min-height: 34px; font-size: 13px; font-weight: 600; color: var(--accent); }
+.trendTotal { margin: 10px 0 0; font-size: 12px; color: var(--ios-muted); }
+.trendTotal b { margin-left: 5px; color: var(--ios-ink); font-size: 16px; }
+.trendBars { display: grid; grid-template-columns: repeat(15, minmax(0, 1fr)); gap: 4px; margin-top: 16px; }
+.trendBars button { flex-direction: column; gap: 6px; }
+.trendTrack { display: flex; align-items: end; width: 100%; height: 112px; border-bottom: 1px solid var(--ios-separator); }
+.trendFill { width: 100%; max-width: 24px; margin: 0 auto; border-radius: 5px 5px 0 0; background: var(--accent); opacity: .45; }
+.trendBars small { font-size: 10px; color: var(--ios-muted); }
+.trendBars [aria-pressed=true] .trendFill { opacity: 1; }
+.trendBars [aria-pressed=true] small { color: var(--accent); font-weight: 700; }
+.trendReadout { display: flex; justify-content: space-between; gap: 8px; margin-top: 14px; font-size: 13px; color: var(--ios-muted); }
+.trendReadout b { color: var(--ios-ink); }
 @media (max-width: 369px) {
   .chart { grid-template-columns: 1fr; }
   .ring { max-width: 142px; }
@@ -126,7 +139,7 @@
 }
 .dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
 .dialog::backdrop { background: #10162170; backdrop-filter: blur(5px); }
-.head { display: grid; grid-template-columns: 50px repeat(3, 1fr) 50px; padding: 0 5px; border-bottom: 1px solid var(--ios-separator); }
+.head { display: grid; grid-template-columns: 50px repeat(var(--entry-types), 1fr) 50px; padding: 0 5px; border-bottom: 1px solid var(--ios-separator); }
 .head button { height: 54px; font-size: 17px; }
 .head [aria-pressed] { position: relative; color: var(--ios-muted); }
 .head [aria-pressed=true] { color: var(--ios-ink); font-weight: 700; }
@@ -182,7 +195,6 @@
 @media (max-width: 360px) {
   .summary, .detail { padding: 12px; }
   .toolbar .add { padding: 0 9px; }
-  .metrics > button { font-size: 11px; }
   .tools button, .tools label, .tools select { padding-inline: 9px; }
 }
 @media (min-height: 601px) and (max-height: 760px) {

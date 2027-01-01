@@ -25,6 +25,21 @@ test("monthly and yearly chart categories reconcile with all spending, excluding
   assert.equal(ledgerSummary(records, "2027-02").categories.size, 0);
 });
 
+test("last 15 days include today, zero-spending days and AI spending across year boundaries", async () => {
+  const { ledgerDailyExpenses } = await import("../lib/ledger.js");
+  const base = { type: "expense", category: "AI支出", cents: 50, date: "2027-01-02" };
+  const days = ledgerDailyExpenses([base, { ...base, category: "三餐", cents: 120 },
+    { ...base, date: "2026-12-19" }, { ...base, date: "2026-12-18" },
+    { ...base, date: "2027-01-03" }, { ...base, deleted: true },
+    { ...base, type: "income" }, { ...base, type: "transfer" }], "2027-01-02");
+  assert.equal(days.length, 15);
+  assert.deepEqual(days[0], { date: "2026-12-19", cents: 50 });
+  assert.deepEqual(days[1], { date: "2026-12-20", cents: 0 });
+  assert.deepEqual(days.at(-1), { date: "2027-01-02", cents: 170 });
+  assert.equal(days.reduce((sum, day) => sum + day.cents, 0), 220);
+  assert.equal(ledgerDailyExpenses([], "2024-03-01").at(-2).date, "2024-02-29");
+});
+
 test("local widget receives category summaries but no individual bills, notes or accounts", async () => {
   const { widgetSnapshot } = await import("../lib/native-widgets.js");
   const { ledgerCategory } = await import("../lib/ledger.js");
