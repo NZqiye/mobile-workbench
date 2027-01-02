@@ -115,3 +115,98 @@ test("native poster cache recovers artwork and retries failures without a refres
     fs.rmSync(folder, { recursive: true, force: true });
   }
 });
+
+test("real Java watch rows reset legacy visibility and clear images when recycled", () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "qiye-widget-row-"));
+  const javaRoot = "C:/Program Files/ojdkbuild/java-17-openjdk-17.0.3.0.6-1/bin";
+  const files = {
+    "android/content/Context.java": `package android.content; public class Context { public String getPackageName(){return "cc.qiyeonline.workbench";} }`,
+    "android/content/Intent.java": `package android.content; public class Intent {}`,
+    "android/os/Build.java": `package android.os; public class Build { public static class VERSION { public static int SDK_INT=35; } }`,
+    "android/view/View.java": `package android.view; public class View { public static final int VISIBLE=0,GONE=8; }`,
+    "android/graphics/Bitmap.java": `package android.graphics; public class Bitmap { public Bitmap asShared(){return this;} }`,
+    "org/json/JSONObject.java": `package org.json; public class JSONObject {
+      private final java.util.Map<String,Object> data=new java.util.HashMap<>();
+      public JSONObject put(String key,Object value){data.put(key,value);return this;}
+      public String optString(String key){return optString(key,"");}
+      public String optString(String key,String fallback){return String.valueOf(data.getOrDefault(key,fallback));} }`,
+    "org/json/JSONArray.java": `package org.json; public class JSONArray {
+      private final java.util.List<JSONObject> data=new java.util.ArrayList<>();
+      public JSONArray put(JSONObject item){data.add(item);return this;} public int length(){return data.size();}
+      public JSONObject optJSONObject(int index){return index>=0&&index<data.size()?data.get(index):null;} }`,
+    "android/widget/RemoteViews.java": `package android.widget;
+      import java.util.*; import android.graphics.Bitmap; import android.content.Intent;
+      public class RemoteViews {
+      private final Map<Integer,Integer> visibility=new HashMap<>(); private final Map<Integer,Bitmap> images=new HashMap<>();
+      public RemoteViews(String pkg,int layout){}
+      public void setViewVisibility(int id,int value){visibility.put(id,value);}
+      public void setImageViewResource(int id,int resource){images.put(id,null);}
+      public void setImageViewBitmap(int id,Bitmap bitmap){images.put(id,bitmap);}
+      public void setTextViewText(int id,String text){} public void setTextColor(int id,int color){}
+      public void setOnClickFillInIntent(int id,Intent intent){}
+      public void reapply(Map<Integer,Integer> v,Map<Integer,Bitmap> i){v.putAll(visibility);i.putAll(images);}
+      public static class RemoteCollectionItems {
+        private final List<RemoteViews> views; RemoteCollectionItems(List<RemoteViews> views){this.views=views;}
+        public RemoteViews getItemView(int index){return views.get(index);}
+        public static class Builder { private final List<RemoteViews> views=new ArrayList<>();
+          public Builder setViewTypeCount(int count){return this;} public Builder setHasStableIds(boolean value){return this;}
+          public Builder addItem(long id,RemoteViews view){views.add(view);return this;}
+          public RemoteCollectionItems build(){return new RemoteCollectionItems(views);} } } }`,
+    "android/widget/RemoteViewsService.java": `package android.widget; public abstract class RemoteViewsService extends android.content.Context {
+      public abstract RemoteViewsFactory onGetViewFactory(android.content.Intent intent);
+      public interface RemoteViewsFactory {void onCreate();void onDataSetChanged();void onDestroy();int getCount();RemoteViews getViewAt(int position);RemoteViews getLoadingView();int getViewTypeCount();long getItemId(int position);boolean hasStableIds();} }`,
+    "cc/qiyeonline/workbench/R.java": `package cc.qiyeonline.workbench; class R {
+      static class layout {static int widget_watch_row=1;}
+      static class id {static int widget_row_title=1,widget_row_meta=2,widget_row_countdown=3,widget_row_poster=4,widget_row_placeholder=5,widget_row=6;} }`,
+    "cc/qiyeonline/workbench/WidgetImages.java": `package cc.qiyeonline.workbench; class WidgetImages {
+      static android.graphics.Bitmap poster(android.content.Context c,org.json.JSONObject row){return "cached".equals(row.optString("poster"))?new android.graphics.Bitmap():null;}
+      static void refresh(android.content.Context c){} }`,
+    "cc/qiyeonline/workbench/WorkbenchWidgets.java": `package cc.qiyeonline.workbench; class WorkbenchWidgets {
+      static org.json.JSONArray rows; static String today(){return "2027-01-02";}
+      static org.json.JSONObject read(android.content.Context c){return new org.json.JSONObject();}
+      static org.json.JSONArray upcoming(org.json.JSONObject data,String today){return rows;} }`,
+    "cc/qiyeonline/workbench/RowCheck.java": `package cc.qiyeonline.workbench;
+      import android.widget.*;import android.content.*;import android.view.View;import android.graphics.Bitmap;import org.json.*;import java.util.*;
+      public class RowCheck {
+      static void check(boolean condition,String message){if(!condition)throw new AssertionError(message);}
+      static void verify(RemoteViews present,RemoteViews absent){
+        Map<Integer,Integer> visible=new HashMap<>();Map<Integer,Bitmap> images=new HashMap<>();
+        visible.put(R.id.widget_row_poster,View.GONE);visible.put(R.id.widget_row_placeholder,View.VISIBLE);
+        for(int index=0;index<40;index++){
+          present.reapply(visible,images);
+          check(visible.get(R.id.widget_row_poster)==View.VISIBLE,"old hidden poster must become visible");
+          check(visible.get(R.id.widget_row_placeholder)==View.GONE,"old upper placeholder must be hidden");
+          check(images.get(R.id.widget_row_poster)!=null,"poster must bind");
+          absent.reapply(visible,images);
+          check(visible.get(R.id.widget_row_placeholder)==View.VISIBLE,"missing poster must show placeholder");
+          check(images.get(R.id.widget_row_poster)==null,"recycled image must clear");
+        }
+      }
+      public static void main(String[] args){
+        JSONObject present=new JSONObject().put("id","present").put("poster","cached").put("date",WorkbenchWidgets.today());
+        JSONObject absent=new JSONObject().put("id","absent").put("date",WorkbenchWidgets.today());
+        WorkbenchWidgets.rows=new JSONArray().put(present).put(absent);
+        RemoteViews.RemoteCollectionItems collection=WidgetWatchService.collection(new Context(),WorkbenchWidgets.rows,WorkbenchWidgets.today());
+        verify(collection.getItemView(0),collection.getItemView(1));
+        android.os.Build.VERSION.SDK_INT=30;
+        RemoteViewsService.RemoteViewsFactory factory=new WidgetWatchService().onGetViewFactory(new Intent());factory.onCreate();
+        verify(factory.getViewAt(0),factory.getViewAt(1));
+        System.out.println("legacy visibility and repeated recycling passed");
+      } }`,
+  };
+  try {
+    for (const [name, text] of Object.entries(files)) {
+      const file = path.join(folder, name);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, text);
+    }
+    execFileSync(path.join(javaRoot, "javac.exe"), ["-encoding", "UTF-8", "-d", folder,
+      "android/src/cc/qiyeonline/workbench/WidgetPolicy.java", "android/src/cc/qiyeonline/workbench/WidgetWatchService.java",
+      ...Object.keys(files).map(name => path.join(folder, name))], { timeout: 30000 });
+    const result = execFileSync(path.join(javaRoot, "java.exe"), ["-cp", folder, "cc.qiyeonline.workbench.RowCheck"], { encoding: "utf8", timeout: 15000 });
+    assert.match(result, /legacy visibility and repeated recycling passed/);
+  } finally {
+    assert.ok(path.resolve(folder).startsWith(path.join(path.resolve(os.tmpdir()), "qiye-widget-row-")));
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});

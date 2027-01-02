@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.os.Build;
+import android.view.View;
 import android.widget.RemoteViews;
 import android.widget.RemoteViewsService;
 import org.json.JSONArray;
@@ -31,6 +32,8 @@ public final class WidgetWatchService extends RemoteViewsService {
         Bitmap poster = WidgetImages.poster(context, row);
         // Keep artwork out of the binder payload when sending the entire list to the launcher.
         if (poster != null && Build.VERSION.SDK_INT >= 31) poster = poster.asShared();
+        view.setViewVisibility(R.id.widget_row_poster, poster == null ? View.GONE : View.VISIBLE);
+        view.setViewVisibility(R.id.widget_row_placeholder, poster == null ? View.VISIBLE : View.GONE);
         if (poster == null) view.setImageViewResource(R.id.widget_row_poster, 0);
         else view.setImageViewBitmap(R.id.widget_row_poster, poster);
         view.setTextViewText(R.id.widget_row_placeholder, title.isEmpty() ? "剧" : title.substring(0, 1));
