@@ -10,10 +10,13 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.LinkedHashSet;
 import java.util.HashMap;
@@ -111,16 +114,24 @@ final class WidgetImages {
     private static File file(Context context, String url) throws Exception {
         StringBuilder key = new StringBuilder();
         for (byte value : MessageDigest.getInstance("SHA-256").digest(url.getBytes("UTF-8"))) key.append(String.format(java.util.Locale.ROOT, "%02x", value & 255));
-        File folder = new File(context.getCacheDir(), "widget-posters");
+        File folder = new File(context.getNoBackupFilesDir(), "widget-posters");
         folder.mkdirs();
-        return new File(folder, key + ".png");
+        File target = new File(folder, key + ".png");
+        if (!target.exists()) {
+            File old = new File(new File(context.getCacheDir(), "widget-posters"), target.getName());
+            if (old.isFile()) old.renameTo(target);
+        }
+        return target;
     }
 
     static Bitmap poster(Context context, JSONObject row) {
         String key = posterKey(row);
         if (key.isEmpty()) return null;
-        try { return BitmapFactory.decodeFile(file(context, key).getAbsolutePath()); }
-        catch (Exception error) { return null; }
+        try {
+            File source = file(context, key);
+            if (source.length() == 0) return null;
+            try (InputStream stream = new FileInputStream(source)) { return BitmapFactory.decodeStream(stream); }
+        } catch (Exception error) { return null; }
     }
 
     static Bitmap icon(Context context, String path) {
@@ -168,12 +179,19 @@ final class WidgetImages {
                             if (!recovered.equals(url)) image = downloadPoster(recovered);
                         }
                         if (image != null) {
-                            try (FileOutputStream stream = new FileOutputStream(target)) { changed |= image.compress(Bitmap.CompressFormat.PNG, 100, stream); }
-                            image.recycle();
+                            // The launcher can request another snapshot while this worker is encoding.
+                            File temp = new File(target.getPath() + ".tmp");
+                            try {
+                                try (FileOutputStream stream = new FileOutputStream(temp)) {
+                                    if (!image.compress(Bitmap.CompressFormat.PNG, 100, stream)) continue;
+                                }
+                                Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                                changed = true;
+                            } finally { image.recycle(); temp.delete(); }
                         }
-                    } catch (Exception ignored) { if (target.isFile()) target.delete(); }
+                    } catch (Exception ignored) { }
                 }
-                File[] cached = new File(context.getCacheDir(), "widget-posters").listFiles();
+                File[] cached = new File(context.getNoBackupFilesDir(), "widget-posters").listFiles();
                 if (cached != null && cached.length > 60) for (File old : cached) if (!keep.contains(old.getName())) old.delete();
                 if (changed) WorkbenchWidgets.updateAll(context);
             } catch (Exception ignored) { }

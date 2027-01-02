@@ -25,13 +25,14 @@ test("native poster cache recovers artwork and retries failures without a refres
   const files = {
     "android/content/Context.java": `package android.content; public class Context {
       private final java.io.File cache; public Context(java.io.File cache){this.cache=cache;}
-      public Context getApplicationContext(){return this;} public java.io.File getCacheDir(){return cache;} }`,
+      public Context getApplicationContext(){return this;} public java.io.File getCacheDir(){return cache;}
+      public java.io.File getNoBackupFilesDir(){return new java.io.File(cache.getParentFile(),"no-backup");} }`,
     "android/os/SystemClock.java": `package android.os; public class SystemClock { public static volatile long time=1000; public static long elapsedRealtime(){return time;} }`,
     "android/graphics/Bitmap.java": `package android.graphics; public class Bitmap {
       public enum CompressFormat{PNG} public void recycle(){}
       public boolean compress(CompressFormat format,int quality,java.io.OutputStream out)throws java.io.IOException{out.write("image".getBytes());return true;} }`,
     "android/graphics/BitmapFactory.java": `package android.graphics; public class BitmapFactory {
-      public static Bitmap decodeFile(String file){try{return new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(file))).equals("image")?new Bitmap():null;}catch(Exception e){return null;}} }`,
+      public static Bitmap decodeStream(java.io.InputStream stream)throws java.io.IOException{return new String(stream.readAllBytes()).equals("image")?new Bitmap():null;} }`,
     "org/json/JSONObject.java": `package org.json; public class JSONObject {
       private final java.util.Map<String,Object> values=new java.util.HashMap<>();
       public JSONObject(){} public JSONObject(String json){if(json.startsWith("posterUrl="))values.put("posterUrl",json.substring(10));}
@@ -47,7 +48,7 @@ test("native poster cache recovers artwork and retries failures without a refres
       static String today(){return "2027-01-02";} static JSONArray upcoming(JSONObject data,String today){return rows;}
       static void updateAll(Context c){updates++;WidgetImages.refresh(c);} }`,
     "cc/qiyeonline/workbench/WidgetImages.java": `package cc.qiyeonline.workbench;
-      import android.content.Context; import android.graphics.*; import java.io.*; import java.net.*;
+      import android.content.Context; import android.graphics.*; import java.io.*; import java.net.*; import java.nio.file.*;
       import java.security.MessageDigest; import java.util.*; import java.util.concurrent.*; import java.util.concurrent.atomic.*; import org.json.*;
       final class WidgetImages {
       private static final ExecutorService worker=Executors.newSingleThreadExecutor();
@@ -80,11 +81,24 @@ test("native poster cache recovers artwork and retries failures without a refres
         }:null);
         Context context=new Context(new File(args[0]));
         try{
-          JSONObject missing=row("146339","");WorkbenchWidgets.rows=new JSONArray().put(missing);refresh(context);
+          JSONObject missing=row("146339","");WorkbenchWidgets.rows=new JSONArray().put(missing);
+          check(WidgetImages.poster(context,missing)==null,"cold read should show a placeholder");
+          check(new File(context.getNoBackupFilesDir(),"widget-posters").list().length==0,"cold read must not create an empty poster");
+          refresh(context);
           check(images==1&&artworks==1&&WorkbenchWidgets.updates==1,"missing poster is recovered once");
           check(WidgetImages.poster(context,missing)!=null,"recovered poster is available to widget");
           refresh(context);check(images==1&&artworks==1,"cache avoids network and repaint loop");
-          for(File file:new File(context.getCacheDir(),"widget-posters").listFiles())Files.write(file.toPath(),new byte[]{0});
+          File saved=new File(context.getNoBackupFilesDir(),"widget-posters");
+          check(saved.isDirectory(),"posters must survive cache cleanup");
+          File legacy=new File(context.getCacheDir(),"widget-posters");
+          legacy.mkdirs();
+          File thumbnail=saved.listFiles()[0];
+          File old=new File(legacy,thumbnail.getName());
+          Files.move(thumbnail.toPath(),old.toPath());
+          offline=true;refresh(context);
+          check(WidgetImages.poster(context,missing)!=null&&thumbnail.isFile()&&images==1,"upgrade should reuse 1.3.9 artwork offline");
+          offline=false;
+          Files.write(thumbnail.toPath(),new byte[]{0});
           SystemClock.time+=60001;refresh(context);check(images==2&&WidgetImages.poster(context,missing)!=null,"corrupt cache is redownloaded");
           JSONObject stale=row("42","https://image.tmdb.org/t/p/w185/stale.jpg");WorkbenchWidgets.rows=new JSONArray().put(stale);refresh(context);
           check(images==5&&artworks==3&&WidgetImages.poster(context,stale)!=null,"failed old URL uses recovered artwork");
@@ -116,7 +130,7 @@ test("native poster cache recovers artwork and retries failures without a refres
   }
 });
 
-test("watch rows keep their own artwork without the parent bitmap cache and clear recycled images", () => {
+test("modern watch lists scroll without recycling individual posters and legacy rows clear recycled images", () => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "qiye-widget-row-"));
   const javaRoot = "C:/Program Files/ojdkbuild/java-17-openjdk-17.0.3.0.6-1/bin";
   const files = {
@@ -149,18 +163,23 @@ test("watch rows keep their own artwork without the parent bitmap cache and clea
       import java.util.*; import android.graphics.Bitmap; import android.content.Intent;
       public class RemoteViews {
       private final Map<Integer,Integer> visibility=new HashMap<>(); private final Map<Integer,Bitmap> images=new HashMap<>();
+      public final List<RemoteViews> children=new ArrayList<>();
+      public boolean cleared,clickable;
       public RemoteViews(String pkg,int layout){}
+      public void removeAllViews(int id){children.clear();cleared=true;}
+      public void addView(int id,RemoteViews child){children.add(child);}
       public void setViewVisibility(int id,int value){visibility.put(id,value);}
       public void setImageViewResource(int id,int resource){images.put(id,null);}
       // Simulate a launcher forwarding the row without the parent RemoteViews bitmap table.
       public void setImageViewBitmap(int id,Bitmap bitmap){images.put(id,null);}
       public void setImageViewIcon(int id,android.graphics.drawable.Icon icon){images.put(id,icon==null?null:new Bitmap());}
       public void setTextViewText(int id,String text){} public void setTextColor(int id,int color){}
-      public void setOnClickFillInIntent(int id,Intent intent){}
+      public void setOnClickFillInIntent(int id,Intent intent){clickable=true;}
       public void reapply(Map<Integer,Integer> v,Map<Integer,Bitmap> i){v.putAll(visibility);i.putAll(images);}
       public static class RemoteCollectionItems {
         private final List<RemoteViews> views; RemoteCollectionItems(List<RemoteViews> views){this.views=views;}
         public RemoteViews getItemView(int index){return views.get(index);}
+        public int getItemCount(){return views.size();}
         public static class Builder { private final List<RemoteViews> views=new ArrayList<>();
           public Builder setViewTypeCount(int count){return this;} public Builder setHasStableIds(boolean value){return this;}
           public Builder addItem(long id,RemoteViews view){views.add(view);return this;}
@@ -169,8 +188,8 @@ test("watch rows keep their own artwork without the parent bitmap cache and clea
       public abstract RemoteViewsFactory onGetViewFactory(android.content.Intent intent);
       public interface RemoteViewsFactory {void onCreate();void onDataSetChanged();void onDestroy();int getCount();RemoteViews getViewAt(int position);RemoteViews getLoadingView();int getViewTypeCount();long getItemId(int position);boolean hasStableIds();} }`,
     "cc/qiyeonline/workbench/R.java": `package cc.qiyeonline.workbench; class R {
-      static class layout {static int widget_watch_row=1;}
-      static class id {static int widget_row_title=1,widget_row_meta=2,widget_row_countdown=3,widget_row_poster=4,widget_row_placeholder=5,widget_row=6;} }`,
+      static class layout {static int widget_watch_row=1,widget_watch_rows=2;}
+      static class id {static int widget_row_title=1,widget_row_meta=2,widget_row_countdown=3,widget_row_poster=4,widget_row_placeholder=5,widget_row=6,widget_watch_rows=7;} }`,
     "cc/qiyeonline/workbench/WidgetImages.java": `package cc.qiyeonline.workbench; class WidgetImages {
       static String posterKey(org.json.JSONObject row){return row.optString("poster");}
       static android.graphics.Bitmap poster(android.content.Context c,org.json.JSONObject row){return "cached".equals(row.optString("poster"))?new android.graphics.Bitmap():null;}
@@ -201,9 +220,14 @@ test("watch rows keep their own artwork without the parent bitmap cache and clea
         JSONObject absent=new JSONObject().put("id","absent").put("date",WorkbenchWidgets.today());
         WorkbenchWidgets.rows=new JSONArray().put(present).put(absent);
         RemoteViews.RemoteCollectionItems collection=WidgetWatchService.collection(new Context(),WorkbenchWidgets.rows,WorkbenchWidgets.today());
-        verify(collection.getItemView(0),collection.getItemView(1));
+        check(collection.getItemCount()==1,"do not recycle poster rows while scrolling");
+        RemoteViews column=collection.getItemView(0);
+        check(column.cleared&&column.children.size()==2&&column.clickable,"replace rows and preserve tap on the collection");
+        verify(column.children.get(0),column.children.get(1));
+        check(WidgetWatchService.collection(new Context(),new JSONArray(),WorkbenchWidgets.today()).getItemCount()==0,"show empty state");
         android.os.Build.VERSION.SDK_INT=30;
         RemoteViewsService.RemoteViewsFactory factory=new WidgetWatchService().onGetViewFactory(new Intent());factory.onCreate();
+        check(factory.getCount()==2&&factory.getViewAt(0).clickable,"legacy list still opens the calendar");
         verify(factory.getViewAt(0),factory.getViewAt(1));
         System.out.println("legacy visibility and repeated recycling passed");
       } }`,

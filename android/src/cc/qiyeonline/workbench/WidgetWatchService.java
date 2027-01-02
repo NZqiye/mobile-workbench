@@ -41,10 +41,14 @@ public final class WidgetWatchService extends RemoteViewsService {
     static RemoteViews.RemoteCollectionItems collection(Context context, JSONArray rows, String today) {
         RemoteViews.RemoteCollectionItems.Builder items = new RemoteViews.RemoteCollectionItems.Builder()
             .setViewTypeCount(1).setHasStableIds(true);
-        for (int i = 0; i < rows.length(); i++) {
-            JSONObject row = rows.optJSONObject(i);
-            items.addItem(row.optString("id").hashCode(), rowView(context, row, today));
-        }
+        if (rows.length() == 0) return items.build();
+        // Scroll one column so the launcher never recycles one show's ImageView for another.
+        RemoteViews column = new RemoteViews(context.getPackageName(), R.layout.widget_watch_rows);
+        column.removeAllViews(R.id.widget_watch_rows);
+        for (int i = 0; i < rows.length(); i++)
+            column.addView(R.id.widget_watch_rows, rowView(context, rows.optJSONObject(i), today));
+        column.setOnClickFillInIntent(R.id.widget_watch_rows, new Intent());
+        items.addItem(0L, column);
         return items.build();
     }
 
@@ -62,7 +66,6 @@ public final class WidgetWatchService extends RemoteViewsService {
         if (poster == null) view.setImageViewResource(R.id.widget_row_poster, 0);
         else view.setImageViewIcon(R.id.widget_row_poster, poster);
         view.setTextViewText(R.id.widget_row_placeholder, title.isEmpty() ? "剧" : title.substring(0, 1));
-        view.setOnClickFillInIntent(R.id.widget_row, new Intent());
         return view;
     }
 
@@ -80,7 +83,10 @@ public final class WidgetWatchService extends RemoteViewsService {
             @Override public int getCount() { return rows.length(); }
             @Override public RemoteViews getViewAt(int position) {
                 JSONObject row = rows.optJSONObject(position);
-                return row == null ? null : rowView(WidgetWatchService.this, row, today);
+                if (row == null) return null;
+                RemoteViews view = rowView(WidgetWatchService.this, row, today);
+                view.setOnClickFillInIntent(R.id.widget_row, new Intent());
+                return view;
             }
             @Override public RemoteViews getLoadingView() { return null; }
             @Override public int getViewTypeCount() { return 1; }
