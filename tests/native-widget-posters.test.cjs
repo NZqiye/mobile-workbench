@@ -21,7 +21,7 @@ test("native poster cache recovers artwork and retries failures without a refres
   const javaRoot = "C:/Program Files/ojdkbuild/java-17-openjdk-17.0.3.0.6-1/bin";
   const source = fs.readFileSync("android/src/cc/qiyeonline/workbench/WidgetImages.java", "utf8");
   // Exercise the real cache, retry and metadata code; Android bitmaps and image downloads are stubbed.
-  const methods = ["private static String posterKey(", "private static File file(", "static Bitmap poster(", "static void refresh(", "private static String resolvePoster("].map(signature => javaMethod(source, signature));
+  const methods = ["private static String posterKey(", "private static File file(", "static Bitmap poster(", "static void refresh(", "private static String resolvePoster(", "private static Bitmap downloadPoster("].map(signature => javaMethod(source, signature));
   const files = {
     "android/content/Context.java": `package android.content; public class Context {
       private final java.io.File cache; public Context(java.io.File cache){this.cache=cache;}
@@ -64,7 +64,11 @@ test("native poster cache recovers artwork and retries failures without a refres
       static int images,artworks; static boolean offline;
       static void check(boolean value,String message){if(!value)throw new AssertionError(message);}
       static JSONObject row(String id,String poster){return new JSONObject().put("id",id).put("tmdbId",id).put("tmdbType","tv").put("poster",poster);}
-      static Bitmap download(String url)throws Exception{images++;if(offline||url.endsWith("stale.jpg"))throw new IOException("offline");check(url.startsWith("https://image.tmdb.org/t/p/w185/"),"thumbnail origin");return new Bitmap();}
+      static Bitmap download(String url)throws Exception{
+        images++; if(offline||url.endsWith("stale.jpg")||url.endsWith("w185/app-only.jpg"))throw new IOException("offline");
+        check(url.startsWith("https://image.tmdb.org/t/p/w185/")||url.equals("https://image.tmdb.org/t/p/w342/app-only.jpg"),"thumbnail origin");
+        return new Bitmap();
+      }
       static void refresh(Context context)throws Exception{WidgetImages.refresh(context);WidgetImages.idle();}
       public static void main(String[] args)throws Exception{
         URL.setURLStreamHandlerFactory(protocol->protocol.equals("https")?new URLStreamHandler(){
@@ -83,7 +87,9 @@ test("native poster cache recovers artwork and retries failures without a refres
           for(File file:new File(context.getCacheDir(),"widget-posters").listFiles())Files.write(file.toPath(),new byte[]{0});
           SystemClock.time+=60001;refresh(context);check(images==2&&WidgetImages.poster(context,missing)!=null,"corrupt cache is redownloaded");
           JSONObject stale=row("42","https://image.tmdb.org/t/p/w185/stale.jpg");WorkbenchWidgets.rows=new JSONArray().put(stale);refresh(context);
-          check(images==4&&artworks==3&&WidgetImages.poster(context,stale)!=null,"failed old URL uses recovered artwork");
+          check(images==5&&artworks==3&&WidgetImages.poster(context,stale)!=null,"failed old URL uses recovered artwork");
+          JSONObject appOnly=row("43","https://image.tmdb.org/t/p/w185/app-only.jpg");WorkbenchWidgets.rows=new JSONArray().put(appOnly);refresh(context);
+          check(images==7&&artworks==3&&WidgetImages.poster(context,appOnly)!=null,"use the app image when the widget thumbnail is unavailable");
           JSONObject retry=row("99","");WorkbenchWidgets.rows=new JSONArray().put(retry);offline=true;refresh(context);
           int failures=artworks;refresh(context);check(artworks==failures,"failed downloads respect cooldown");
           offline=false;SystemClock.time+=60001;refresh(context);check(WidgetImages.poster(context,retry)!=null,"later refresh retries offline failure");

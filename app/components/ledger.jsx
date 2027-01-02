@@ -1,14 +1,19 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { aiCategory, amountCents, keypadInput, ledgerCategories, ledgerCategory, ledgerDailyExpenses, ledgerSummary, ledgerTypes, moneyText } from "../../lib/ledger";
+import { aiCategory, amountCents, keypadInput, ledgerCategories, ledgerCategory, ledgerDailyExpenses, ledgerSummary, ledgerEntryTypes, moneyText } from "../../lib/ledger";
 import { ledgerPhoto } from "../../lib/ledger-photo";
 import { preparePhoto } from "../../lib/photo";
+import { bundledAssetUrl } from "../../lib/bundled-assets";
 import LedgerIcon, { CategoryIcon } from "./ledger-icon";
 import LedgerCsv from "./ledger-csv";
 import styles from "./ledger.module.css";
 
-const filters = { all: "全部", ...ledgerTypes, ai: aiCategory, reimbursement: "待报销", flagged: "已标记" };
+const filters = { all: "全部", ...ledgerEntryTypes, ai: aiCategory, reimbursement: "待报销", flagged: "已标记" };
+const filterIcons = {
+  all: "leisure/notebook-223yak", expense: "finance/money-with-wings", income: "finance/money-bag",
+  reimbursement: "finance/receipt-1", flagged: "dates/heart",
+};
 const keys = ["1", "2", "3", "退格", "4", "5", "6", "-", "7", "8", "9", "+", "再记", "0", ".", "保存"];
 const defaultAccounts = ["微信", "支付宝", "银行卡", "现金", "信用卡"];
 
@@ -19,9 +24,47 @@ function shiftMonth(month, amount) {
 }
 
 function matches(item, filter) {
+  if (item.type === "transfer") return filter === "all";
   if (filter === "ai") return item.type === "expense" && item.category === aiCategory;
   if (filter === "reimbursement" || filter === "flagged") return item[filter];
   return filter === "all" || filter === item.type;
+}
+
+function BillFilter({ value, onChange }) {
+  const dialog = useRef(null);
+  useEffect(() => {
+    function back(event) {
+      if (!dialog.current?.open) return;
+      event.preventDefault();
+      dialog.current.close();
+    }
+    window.addEventListener("qiye-modal-back", back);
+    return () => window.removeEventListener("qiye-modal-back", back);
+  }, []);
+  return <>
+    <button className={styles.filterButton} aria-label="筛选账单" aria-haspopup="dialog"
+      data-active={value !== "all"} onClick={() => dialog.current.showModal()}>
+      <LedgerIcon name="筛选" size={17} />{filters[value]}
+    </button>
+    <dialog ref={dialog} className={styles.filterSheet} aria-label="筛选账单"
+      onClick={e => { if (e.target === e.currentTarget) dialog.current.close(); }}>
+      <div>
+        <div className={styles.toolbar}>
+          <h2>筛选账单</h2>
+          <button aria-label="关闭" onClick={() => dialog.current.close()}><LedgerIcon name="关闭" size={18} /></button>
+        </div>
+        <div className={styles.filterGrid}>
+          {Object.entries(filters).map(([key, label]) => <button key={key} aria-pressed={key === value}
+            onClick={() => { dialog.current.close(); onChange(key); }}>
+            {filterIcons[key] ? <img src={bundledAssetUrl(`/assets-icons/thiings/${filterIcons[key]}.webp`)} alt="" width="36" height="36" />
+              : <CategoryIcon name={label} />}
+            {label}
+            {key === value && <LedgerIcon name="选中" size={18} />}
+          </button>)}
+        </div>
+      </div>
+    </dialog>
+  </>;
 }
 
 const colors = ["#109b88", "#efa244", "#5b89e7", "#e66f76", "#9570d4", "#62b5cf", "#99b349", "#cf709e"];
@@ -163,9 +206,7 @@ export default function Ledger({ records, today, draft, setDraft, onSave, onImpo
       <div className={styles.toolbar}>
         <h2>账单明细 <small>{rows.length} 笔</small></h2>
         <button className={styles.csvOpen} onClick={() => { setImportMessage(""); setCsvOpen(true); }}>导入导出</button>
-        <select aria-label="筛选账单" value={filter} onChange={e => setFilter(e.target.value)}>
-          {Object.entries(filters).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
-        </select>
+        <BillFilter value={filter} onChange={setFilter} />
       </div>
       {importMessage && <p role="status" className={styles.local}>{importMessage}</p>}
       {!rows.length && <div className={styles.empty}>
@@ -175,7 +216,7 @@ export default function Ledger({ records, today, draft, setDraft, onSave, onImpo
       </div>}
       {[...days].map(([date, items]) => <section key={date} className={styles.day}>
         <h3>{date === today ? "今天 · " : ""}{Number(date.slice(5, 7))} 月 {Number(date.slice(8))} 日</h3>
-        {items.map(item => <button className={styles.row} key={item.id} onClick={() => setDraft(item)} data-type={item.type}>
+        {items.map(item => <button className={styles.row} key={item.id} disabled={item.type === "transfer"} onClick={() => setDraft(item)} data-type={item.type}>
           <span className={styles.symbol}><CategoryIcon name={item.category} /></span>
           <span className={styles.info}>
             <b>{item.category}{item.flagged && <LedgerIcon name="标记" size={14} />}{item.reimbursement && <em>待报销</em>}</b>
@@ -195,14 +236,12 @@ function EntryDialog({ draft, records, today, accountKey, onSave, onClose }) {
   const dialog = useRef(null);
   const file = useRef(null);
   const [type, setType] = useState(draft.type || "expense");
-  const types = Object.entries(ledgerTypes).filter(([value]) => value !== "transfer" || draft.id && draft.type === "transfer");
   const [category, setCategory] = useState(draft.category || ledgerCategories[type][0]);
   const [expression, setExpression] = useState(draft.id ? (draft.cents / 100).toFixed(2) : "");
   const [replace, setReplace] = useState(Boolean(draft.id));
   const [note, setNote] = useState(draft.note || "");
   const [date, setDate] = useState(draft.date || today);
   const [account, setAccount] = useState(draft.account || defaultAccounts[0]);
-  const [toAccount, setToAccount] = useState(draft.toAccount || (account === "支付宝" ? "银行卡" : "支付宝"));
   const [flagged, setFlagged] = useState(Boolean(draft.flagged));
   const [reimbursement, setReimbursement] = useState(Boolean(draft.reimbursement));
   const [panel, setPanel] = useState("");
@@ -215,7 +254,7 @@ function EntryDialog({ draft, records, today, accountKey, onSave, onClose }) {
   const [preview, setPreview] = useState("");
   const cents = amountCents(expression);
   const categories = [...new Set([...ledgerCategories[type], ...records.filter(i => i.type === type).map(i => i.category), category])];
-  const accounts = [...new Set([...defaultAccounts, ...records.flatMap(i => [i.account, i.toAccount]).filter(Boolean), account, toAccount])];
+  const accounts = [...new Set([...defaultAccounts, ...records.flatMap(i => [i.account, i.toAccount]).filter(Boolean), account])];
 
   useLayoutEffect(() => {
     const el = dialog.current;
@@ -256,7 +295,6 @@ function EntryDialog({ draft, records, today, accountKey, onSave, onClose }) {
     setCategory(ledgerCategories[next][0]);
     setPanel("");
     setError("");
-    if (next === "transfer" && account === toAccount) setToAccount(accounts.find(value => value !== account));
   }
 
   async function choosePhoto(event) {
@@ -282,7 +320,6 @@ function EntryDialog({ draft, records, today, accountKey, onSave, onClose }) {
     if (!deleting) {
       if (!cents || cents < 0) return setError("请输入大于 0 的有效金额");
       if (!date) return setError("请选择记账日期");
-      if (type === "transfer" && account === toAccount) return setError("请选择不同的转出和转入账户");
     }
     const id = draft.id || crypto.randomUUID();
     setBusy(true);
@@ -290,7 +327,7 @@ function EntryDialog({ draft, records, today, accountKey, onSave, onClose }) {
       if (photoChanged && !deleting) await ledgerPhoto(accountKey, id, photo);
       onSave(deleting ? { id, deleted: true } : {
         id, date, type, cents, category, account, note: note.trim(),
-        ...(type === "transfer" && { toAccount }), ...(type === "expense" && reimbursement && { reimbursement }), ...(flagged && { flagged }),
+        ...(type === "expense" && reimbursement && { reimbursement }), ...(flagged && { flagged }),
       }, again);
       if (deleting) ledgerPhoto(accountKey, id, null).catch(() => {});
       if (again) {
@@ -319,43 +356,27 @@ function EntryDialog({ draft, records, today, accountKey, onSave, onClose }) {
     press(key);
   }
 
-  function accountSelect(value, update, label) {
-    return <select aria-label={label} value={value} onChange={event => {
-      if (!event.target.value) { setPanel(label); setCustom(""); }
-      else update(event.target.value);
-    }}>
-      {accounts.map(name => <option key={name}>{name}</option>)}
-      <option value="">＋ 新账户</option>
-    </select>;
-  }
-
   function addCustom(event) {
     event.preventDefault();
     const name = custom.trim();
     if (!name) return;
     if (panel === "分类") setCategory(ledgerCategory(type, name));
-    else if (panel === "转入账户") setToAccount(name);
     else setAccount(name);
     setPanel("");
   }
 
   return <dialog ref={dialog} className={styles.dialog} data-type={type} aria-label={draft.id ? "编辑账单" : "记一笔"}
     onCancel={e => { e.preventDefault(); back(); }} onKeyDown={handleKey}>
-    <div className={styles.head} style={{ "--entry-types": types.length }}>
+    <div className={styles.head}>
       <button aria-label="关闭" onClick={back}><LedgerIcon name="关闭" /></button>
-      {types.map(([value, name]) => <button key={value} aria-pressed={value === type} onClick={() => changeType(value)}>{name}</button>)}
-      {type === "transfer" ? <span /> : <button aria-label="新增分类" onClick={() => { setCustom(""); setPanel("分类"); }}><LedgerIcon name="加" /></button>}
+      {Object.entries(ledgerEntryTypes).map(([value, name]) => <button key={value} aria-pressed={value === type} onClick={() => changeType(value)}>{name}</button>)}
+      <button aria-label="新增分类" onClick={() => { setCustom(""); setPanel("分类"); }}><LedgerIcon name="加" /></button>
     </div>
-    {type === "transfer" ? <div className={styles.transfer}>
-      <label>转出账户{accountSelect(account, setAccount, "转出账户")}</label>
-      <button aria-label="交换账户" onClick={() => { setAccount(toAccount); setToAccount(account); }}><LedgerIcon name="转账" /></button>
-      <label>转入账户{accountSelect(toAccount, setToAccount, "转入账户")}</label>
-      <p>账户间转账不计入收支</p>
-    </div> : <div className={styles.grid} key={type} role="group" aria-label={ledgerTypes[type] + "分类"}>
+    <div className={styles.grid} key={type} role="group" aria-label={ledgerEntryTypes[type] + "分类"}>
       {categories.map(name => <button key={name} aria-pressed={name === category} onClick={() => setCategory(name)}>
         <span><CategoryIcon name={name} /></span><b>{name}</b>
       </button>)}
-    </div>}
+    </div>
     <div className={styles.dock}>
       {error ? <div role="alert" className={styles.error}>{error}</div> : status && <div role="status">{status}</div>}
       <div className={styles.amountLine}>
@@ -366,7 +387,13 @@ function EntryDialog({ draft, records, today, accountKey, onSave, onClose }) {
         </button>
       </div>
       <div className={styles.tools}>
-        {type !== "transfer" && accountSelect(account, setAccount, "账户")}
+        <select aria-label="账户" value={account} onChange={event => {
+          if (!event.target.value) { setPanel("账户"); setCustom(""); }
+          else setAccount(event.target.value);
+        }}>
+          {accounts.map(name => <option key={name}>{name}</option>)}
+          <option value="">＋ 新账户</option>
+        </select>
         <label>{date === today ? "今天" : date || "日期"}
           <input type="date" aria-label="记账日期" value={date} min="1900-01-01" max="9999-12-31" onChange={e => setDate(e.target.value)} />
         </label>
@@ -387,7 +414,7 @@ function EntryDialog({ draft, records, today, accountKey, onSave, onClose }) {
     {panel && <div className={styles.scrim} onClick={e => { if (e.target === e.currentTarget) back(); }}>
       <form className={styles.panel} onSubmit={addCustom}>
         {panel === "delete" ? <>
-          <strong>删除这笔{ledgerTypes[draft.type]} ¥{moneyText(draft.cents)}？</strong>
+          <strong>删除这笔{ledgerEntryTypes[draft.type]} ¥{moneyText(draft.cents)}？</strong>
           <button type="button" disabled={busy} onClick={() => save(false, true)}>确认删除</button>
         </> : panel === "photo" ? <>
           <strong>凭证图片</strong>
@@ -396,7 +423,7 @@ function EntryDialog({ draft, records, today, accountKey, onSave, onClose }) {
           <button type="button" disabled={busy} onClick={() => file.current.click()}>{photo ? "更换图片" : "选择图片"}</button>
           {photo && <button type="button" onClick={() => { setPhoto(null); setPhotoChanged(true); setPanel(""); }}>移除图片</button>}
         </> : <>
-          <strong>新增{panel === "分类" ? ledgerTypes[type] + "分类" : "账户"}</strong>
+          <strong>新增{panel === "分类" ? ledgerEntryTypes[type] + "分类" : "账户"}</strong>
           <input autoFocus aria-label="名称" value={custom} maxLength={10} placeholder="输入名称" onChange={e => setCustom(e.target.value)} />
           <button disabled={!custom.trim()}>确定</button>
         </>}

@@ -7258,8 +7258,8 @@ export default function Workbench() {
 
   useEffect(() => {
     if (!storageLoaded || accountState === "checking" || !androidApp || !window.QiyeNative?.syncWidgets) return;
-    window.QiyeNative.syncWidgets({ ...widgetSnapshot(plans, dietRecords, waterTarget, widgetDate, visibleConsultations, assetItems, assetIconImageMap, anniversaries, visibleLedger), owner: session?.user.id || activeAccountId() });
-  }, [androidApp, storageLoaded, nativeConnection, plans, dietRecords, waterTarget, widgetDate, visibleConsultations, assetItems, anniversaries, visibleLedger, accountState, session]);
+    window.QiyeNative.syncWidgets({ ...widgetSnapshot(plans, dietRecords, waterTarget, widgetDate, visibleConsultations, assetItems, assetIconImageMap, anniversaries, visibleLedger), theme: ponyTheme, owner: session?.user.id || activeAccountId() });
+  }, [androidApp, storageLoaded, nativeConnection, plans, dietRecords, waterTarget, widgetDate, visibleConsultations, assetItems, anniversaries, visibleLedger, accountState, session, ponyTheme]);
 
   useEffect(() => {
     if (!androidApp || !storageLoaded) return;

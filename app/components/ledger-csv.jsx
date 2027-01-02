@@ -53,7 +53,7 @@ export default function LedgerCsv({ records, today, onImport, onClose }) {
       <h2>账单导入导出</h2>
       <button onClick={onClose}>关闭</button>
     </div>
-    <p>从其他记账软件迁入：请先导出 CSV，表头需含日期、类型、分类、金额（元）。可选账户、备注等，转账需填写转入账户。</p>
+    <p>导入收支明细时，CSV 需包含日期、类型、分类、金额（元），账户和备注可选。</p>
     <div className={styles.csvActions}>
       <button onClick={() => file.current.click()} disabled={busy}>{busy ? "读取中…" : preview ? "重选 CSV" : "导入 CSV"}</button>
       <button onClick={() => download([], "七夜记账导入模板")}>下载模板</button>

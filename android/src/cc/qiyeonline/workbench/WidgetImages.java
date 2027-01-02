@@ -162,11 +162,10 @@ final class WidgetImages {
                     retryAfter.put(target.getName(), android.os.SystemClock.elapsedRealtime() + 60000);
                     try {
                         String url = WidgetPolicy.posterUrl(row.optString("poster"));
-                        Bitmap image = null;
-                        try { if (!url.isEmpty()) image = download(url); } catch (Exception ignored) { }
+                        Bitmap image = downloadPoster(url);
                         if (image == null) {
                             String recovered = resolvePoster(row);
-                            if (!recovered.isEmpty() && !recovered.equals(url)) image = download(recovered);
+                            if (!recovered.equals(url)) image = downloadPoster(recovered);
                         }
                         if (image != null) {
                             try (FileOutputStream stream = new FileOutputStream(target)) { changed |= image.compress(Bitmap.CompressFormat.PNG, 100, stream); }
@@ -200,6 +199,19 @@ final class WidgetImages {
             String poster = WidgetPolicy.posterUrl(new JSONObject(bytes.toString("UTF-8")).optString("posterUrl"));
             return poster.replaceFirst("/t/p/[^/]+/", "/t/p/w185/");
         } finally { connection.disconnect(); }
+    }
+
+    private static Bitmap downloadPoster(String url) {
+        if (url.isEmpty()) return null;
+        try {
+            Bitmap image = download(url);
+            if (image != null) return image;
+        } catch (Exception ignored) { }
+        if (url.startsWith("https://image.tmdb.org/t/p/w185/")) {
+            try { return download(url.replace("/t/p/w185/", "/t/p/w342/")); }
+            catch (Exception ignored) { }
+        }
+        return null;
     }
 
     private static Bitmap download(String value) throws Exception {

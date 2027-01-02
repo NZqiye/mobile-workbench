@@ -2,6 +2,16 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { exportLedgerCsv, previewLedgerCsv, readLedgerFile } = require("../lib/ledger-csv.js");
 
+test("only income and expense are offered for new entries and imports", () => {
+  const { ledgerEntryTypes, ledgerCategories } = require("../lib/ledger.js");
+  assert.deepEqual(Object.keys(ledgerEntryTypes), ["expense", "income"]);
+  assert.deepEqual(Object.keys(ledgerCategories), ["expense", "income"]);
+  assert.doesNotMatch(exportLedgerCsv([]), /转入账户/);
+  const result = previewLedgerCsv("日期,类型,金额,分类,账户,转入账户\n2027-01-01,转账,5,转账,现金,微信", []);
+  assert.equal(result.entries.length, 0);
+  assert.equal(result.errors.length, 1);
+});
+
 test("old software: map headers, exact cents, preserve distinct purchases and reject invalid rows", () => {
   const text = '\uFEFF交易时间,收支,类别,金额（元）,支付方式,备注\r\n' +
     '2026/12/3 10:40,支出,AI项目支出,"-1,234.50",信用卡,"模型,订阅"\r\n' +

@@ -50,7 +50,7 @@ test("local widget receives category summaries but no individual bills, notes or
     { ...item, type: "transfer" }, { ...item, type: "income" }];
   const snapshot = widgetSnapshot([], [], 2000, item.date, [], [], {}, [], records);
   assert.deepEqual(snapshot.ledger, { expense: 400, income: 100, ai: 300,
-    slices: [{ name: "AI支出", cents: 300 }, { name: "三餐", cents: 100 }], icon: "/assets-icons/thiings/ledger/robot.webp" });
+    slices: [{ name: "AI支出", cents: 300 }, { name: "三餐", cents: 100 }], icon: "/assets-icons/thiings/ledger/large-language-model.webp" });
   assert.deepEqual(snapshot.ledgerYear, snapshot.ledger);
   assert.doesNotMatch(JSON.stringify(snapshot), /private-note|private-account|AI项目支出/);
 });

@@ -7,6 +7,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.RemoteViews;
@@ -22,7 +23,12 @@ import org.json.JSONObject;
 public class WorkbenchWidgets extends AppWidgetProvider {
     public static final class Plans extends WorkbenchWidgets { }
     public static final class Water extends WorkbenchWidgets { }
-    public static final class Watch extends WorkbenchWidgets { }
+    public static final class Watch extends WorkbenchWidgets {
+        @Override public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
+            super.onUpdate(context, manager, ids);
+            WidgetImages.refresh(context);
+        }
+    }
     public static final class Assets extends WorkbenchWidgets { }
     public static final class Ledger extends WorkbenchWidgets { }
     public static final class Anniversaries extends WorkbenchWidgets { }
@@ -91,6 +97,7 @@ public class WorkbenchWidgets extends AppWidgetProvider {
         }
         snapshot.put("watchDays", safeDays);
         if (source.has("assetCount")) {
+            snapshot.put("theme", text(source, "theme", 12));
             snapshot.put("assetCount", count(source, "assetCount", 99999)).put("assetTotal", money(source, "assetTotal"));
             snapshot.put("recentAssets", safeLines(source.optJSONArray("recentAssets"), 2, 40));
             JSONArray assets = source.optJSONArray("assetDetails"), details = new JSONArray();
@@ -270,8 +277,13 @@ public class WorkbenchWidgets extends AppWidgetProvider {
             JSONArray upcoming = upcoming(data, date);
             views.setTextViewText(R.id.widget_content, upcoming.length() == 0 ? fresh ? "暂无已知排期\n打开追剧日历添加或刷新" : "打开 App 同步最新排期" : "");
             views.setTextViewText(R.id.widget_footer, date.substring(5).replace('-', '/') + (fresh ? " · 未来两周排期" : " · 同步于 " + data.optString("date", "—")));
-            Intent adapter = new Intent(context, WidgetWatchService.class).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id).setData(Uri.parse("qiye-widget://watch/" + id));
-            views.setRemoteAdapter(R.id.widget_list, adapter); views.setEmptyView(R.id.widget_list, R.id.widget_content);
+            if (Build.VERSION.SDK_INT >= 31) {
+                views.setRemoteAdapter(R.id.widget_list, WidgetWatchService.collection(context, upcoming, date));
+            } else {
+                Intent adapter = new Intent(context, WidgetWatchService.class).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id).setData(Uri.parse("qiye-widget://watch/" + id));
+                views.setRemoteAdapter(R.id.widget_list, adapter);
+            }
+            views.setEmptyView(R.id.widget_list, R.id.widget_content);
             views.setPendingIntentTemplate(R.id.widget_list, open(context, "consultations", 1000 + id, true));
             views.setOnClickPendingIntent(R.id.widget_heading, open(context, "consultations", 303, false));
         } else {
@@ -281,7 +293,7 @@ public class WorkbenchWidgets extends AppWidgetProvider {
         String page = type == Plans.class ? "plans" : type == Water.class ? "diet" : type == Watch.class ? "consultations" : type == Anniversaries.class ? "anniversaries" : "assets";
         views.setOnClickPendingIntent(R.id.widget_root, open(context, page, type == Plans.class ? 301 : type == Water.class ? 302 : type == Watch.class ? 303 : type == Anniversaries.class ? 305 : 304, false));
         manager.updateAppWidget(id, views);
-        if (type == Watch.class) manager.notifyAppWidgetViewDataChanged(id, R.id.widget_list);
+        if (type == Watch.class && Build.VERSION.SDK_INT < 31) manager.notifyAppWidgetViewDataChanged(id, R.id.widget_list);
     }
 
     static String anniversaryDate(JSONObject item, String today) {
