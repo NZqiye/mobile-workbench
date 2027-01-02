@@ -3,14 +3,41 @@ package cc.qiyeonline.workbench;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
-import android.os.Build;
+import android.graphics.drawable.Icon;
+import android.util.LruCache;
 import android.view.View;
 import android.widget.RemoteViews;
 import android.widget.RemoteViewsService;
+import java.io.ByteArrayOutputStream;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 public final class WidgetWatchService extends RemoteViewsService {
+    private static final LruCache<String, Icon> posters = new LruCache<>(60);
+
+    // Keep the bytes in each row so the launcher doesn't need the parent RemoteViews bitmap table.
+    private static Icon posterIcon(Context context, JSONObject row) {
+        String key = WidgetImages.posterKey(row);
+        if (key.isEmpty()) return null;
+        Icon cached = posters.get(key);
+        if (cached != null) return cached;
+        Bitmap image = WidgetImages.poster(context, row);
+        if (image == null) return null;
+        try {
+            // At most 480 KiB of artwork for the full 60-row collection.
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            for (int quality = 82; quality > 0; quality -= 20) {
+                bytes.reset();
+                if (!image.compress(Bitmap.CompressFormat.WEBP, quality, bytes)) return null;
+                if (bytes.size() > 8192) continue;
+                Icon icon = Icon.createWithData(bytes.toByteArray(), 0, bytes.size());
+                posters.put(key, icon);
+                return icon;
+            }
+            return null;
+        } finally { image.recycle(); }
+    }
+
     static RemoteViews.RemoteCollectionItems collection(Context context, JSONArray rows, String today) {
         RemoteViews.RemoteCollectionItems.Builder items = new RemoteViews.RemoteCollectionItems.Builder()
             .setViewTypeCount(1).setHasStableIds(true);
@@ -29,13 +56,11 @@ public final class WidgetWatchService extends RemoteViewsService {
         long remaining = WidgetPolicy.remaining(row.optString("date"), today);
         view.setTextViewText(R.id.widget_row_countdown, remaining == 0 ? "今天" : remaining + " 天");
         view.setTextColor(R.id.widget_row_countdown, remaining == 0 ? 0xFF683305 : 0xFF473C65);
-        Bitmap poster = WidgetImages.poster(context, row);
-        // Keep artwork out of the binder payload when sending the entire list to the launcher.
-        if (poster != null && Build.VERSION.SDK_INT >= 31) poster = poster.asShared();
+        Icon poster = posterIcon(context, row);
         view.setViewVisibility(R.id.widget_row_poster, poster == null ? View.GONE : View.VISIBLE);
         view.setViewVisibility(R.id.widget_row_placeholder, poster == null ? View.VISIBLE : View.GONE);
         if (poster == null) view.setImageViewResource(R.id.widget_row_poster, 0);
-        else view.setImageViewBitmap(R.id.widget_row_poster, poster);
+        else view.setImageViewIcon(R.id.widget_row_poster, poster);
         view.setTextViewText(R.id.widget_row_placeholder, title.isEmpty() ? "剧" : title.substring(0, 1));
         view.setOnClickFillInIntent(R.id.widget_row, new Intent());
         return view;

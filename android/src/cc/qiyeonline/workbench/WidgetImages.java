@@ -103,7 +103,7 @@ final class WidgetImages {
     private static final AtomicBoolean pending = new AtomicBoolean();
     private static final Map<String, Long> retryAfter = new HashMap<>();
 
-    private static String posterKey(JSONObject row) {
+    static String posterKey(JSONObject row) {
         String url = WidgetPolicy.posterUrl(row.optString("poster"));
         return url.isEmpty() ? WidgetPolicy.artworkUrl(row.optString("tmdbId"), row.optString("tmdbType")) : url;
     }

@@ -1,7 +1,7 @@
 {
-  "version": "1.3.8",
-  "versionCode": 42,
-  "url": "https://github.com/NZqiye/mobile-workbench/releases/download/android-v1.3.8/qiyeonline-1.3.8.apk",
-  "sha256": "e954a574267516352f6b9428ed15a5280f9c8b2f6f901038700fc5b433db93fa",
-  "notes": "修复追剧日历桌面小组件在升级后复用旧条目、上下滚动时，部分已缓存海报仍被隐藏或被占位层覆盖的问题。每次刷新条目时重置海报和占位层的显示状态。覆盖安装后请打开一次应用，让桌面小组件刷新。"
+  "version": "1.3.9",
+  "versionCode": 43,
+  "url": "https://github.com/NZqiye/mobile-workbench/releases/download/android-v1.3.9/qiyeonline-1.3.9.apk",
+  "sha256": "e23e7a866adbe984a0402ff4988581322b753fe11256f5b511247f498625dc4b",
+  "notes": "追剧日历桌面小组件改为每行单独携带压缩海报，避免桌面转交列表时丢失共享图片导致海报空白。覆盖安装后打开一次七夜 online 刷新小组件。"
 }

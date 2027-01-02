@@ -21,7 +21,7 @@ test("native poster cache recovers artwork and retries failures without a refres
   const javaRoot = "C:/Program Files/ojdkbuild/java-17-openjdk-17.0.3.0.6-1/bin";
   const source = fs.readFileSync("android/src/cc/qiyeonline/workbench/WidgetImages.java", "utf8");
   // Exercise the real cache, retry and metadata code; Android bitmaps and image downloads are stubbed.
-  const methods = ["private static String posterKey(", "private static File file(", "static Bitmap poster(", "static void refresh(", "private static String resolvePoster(", "private static Bitmap downloadPoster("].map(signature => javaMethod(source, signature));
+  const methods = ["static String posterKey(", "private static File file(", "static Bitmap poster(", "static void refresh(", "private static String resolvePoster(", "private static Bitmap downloadPoster("].map(signature => javaMethod(source, signature));
   const files = {
     "android/content/Context.java": `package android.content; public class Context {
       private final java.io.File cache; public Context(java.io.File cache){this.cache=cache;}
@@ -116,7 +116,7 @@ test("native poster cache recovers artwork and retries failures without a refres
   }
 });
 
-test("real Java watch rows reset legacy visibility and clear images when recycled", () => {
+test("watch rows keep their own artwork without the parent bitmap cache and clear recycled images", () => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "qiye-widget-row-"));
   const javaRoot = "C:/Program Files/ojdkbuild/java-17-openjdk-17.0.3.0.6-1/bin";
   const files = {
@@ -124,7 +124,18 @@ test("real Java watch rows reset legacy visibility and clear images when recycle
     "android/content/Intent.java": `package android.content; public class Intent {}`,
     "android/os/Build.java": `package android.os; public class Build { public static class VERSION { public static int SDK_INT=35; } }`,
     "android/view/View.java": `package android.view; public class View { public static final int VISIBLE=0,GONE=8; }`,
-    "android/graphics/Bitmap.java": `package android.graphics; public class Bitmap { public Bitmap asShared(){return this;} }`,
+    "android/graphics/Bitmap.java": `package android.graphics; public class Bitmap {
+      public enum CompressFormat { WEBP }
+      public Bitmap asShared(){return this;} public void recycle(){}
+      public boolean compress(CompressFormat format,int quality,java.io.ByteArrayOutputStream out){
+        out.writeBytes(new byte[quality>70?12000:5000]);return true;
+      } }`,
+    "android/graphics/drawable/Icon.java": `package android.graphics.drawable; public class Icon {
+      public static Icon createWithData(byte[] data,int start,int length){
+        if(length!=5000||start!=0||data.length!=length)throw new AssertionError("bounded thumbnail");
+        return new Icon();
+      } }`,
+    "android/util/LruCache.java": `package android.util; public class LruCache<K,V> extends java.util.HashMap<K,V> {public LruCache(int size){} }`,
     "org/json/JSONObject.java": `package org.json; public class JSONObject {
       private final java.util.Map<String,Object> data=new java.util.HashMap<>();
       public JSONObject put(String key,Object value){data.put(key,value);return this;}
@@ -141,7 +152,9 @@ test("real Java watch rows reset legacy visibility and clear images when recycle
       public RemoteViews(String pkg,int layout){}
       public void setViewVisibility(int id,int value){visibility.put(id,value);}
       public void setImageViewResource(int id,int resource){images.put(id,null);}
-      public void setImageViewBitmap(int id,Bitmap bitmap){images.put(id,bitmap);}
+      // Simulate a launcher forwarding the row without the parent RemoteViews bitmap table.
+      public void setImageViewBitmap(int id,Bitmap bitmap){images.put(id,null);}
+      public void setImageViewIcon(int id,android.graphics.drawable.Icon icon){images.put(id,icon==null?null:new Bitmap());}
       public void setTextViewText(int id,String text){} public void setTextColor(int id,int color){}
       public void setOnClickFillInIntent(int id,Intent intent){}
       public void reapply(Map<Integer,Integer> v,Map<Integer,Bitmap> i){v.putAll(visibility);i.putAll(images);}
@@ -159,6 +172,7 @@ test("real Java watch rows reset legacy visibility and clear images when recycle
       static class layout {static int widget_watch_row=1;}
       static class id {static int widget_row_title=1,widget_row_meta=2,widget_row_countdown=3,widget_row_poster=4,widget_row_placeholder=5,widget_row=6;} }`,
     "cc/qiyeonline/workbench/WidgetImages.java": `package cc.qiyeonline.workbench; class WidgetImages {
+      static String posterKey(org.json.JSONObject row){return row.optString("poster");}
       static android.graphics.Bitmap poster(android.content.Context c,org.json.JSONObject row){return "cached".equals(row.optString("poster"))?new android.graphics.Bitmap():null;}
       static void refresh(android.content.Context c){} }`,
     "cc/qiyeonline/workbench/WorkbenchWidgets.java": `package cc.qiyeonline.workbench; class WorkbenchWidgets {
