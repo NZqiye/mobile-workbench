@@ -32,6 +32,7 @@ import { fundNotificationSnapshot } from "../lib/fund-notification-snapshot";
 import { widgetSnapshot } from "../lib/native-widgets";
 import { activeAccountId, activeAccountStorageKey, accountStorageKey, selectAccountStorage } from "../lib/account-storage";
 import { applyAssetOrder, normalizeAssetOrder, mergeAssetOrder, reorderAssetIds } from "../lib/asset-order";
+import { assetStats, assetUsageDays } from "../lib/asset-stats";
 import { parseEpisodeList, watchEntriesForDate } from "../lib/watch-schedule";
 import watchDetailStyles from "./components/watch-detail.module.css";
 import watchCalendarStyles from "./components/watch-calendar.module.css";
@@ -4192,20 +4193,11 @@ function AssetBoard({ androidApp, items = [], order = [], status = "服役中", 
     ? [...new Set(assetIconCategories.filter((category) => category.id !== "common").flatMap((category) => category.icons.filter((icon) => `${assetIconLabel(icon)} ${icon} ${category.label}`.toLowerCase().includes(iconQuery.trim().toLowerCase()))))]
     : assetIconCategories.find((category) => category.id === iconTab)?.icons || [];
   const assetList = applyAssetOrder(Array.isArray(items) ? items : [], order);
-  const activeItems = assetList.filter((item) => item.status === "服役中");
   const savedVisibleItems = assetList.filter((item) => (item.status || "服役中") === status);
   const visibleItems = dragOrder ? dragOrder.map((id) => savedVisibleItems.find((item) => item.id === id)).filter(Boolean) : savedVisibleItems;
-  const totalAmount = activeItems.reduce((sum, item) => sum + (Number(item.price) || 0), 0);
-  const today = new Date();
-  const avgDaily = activeItems.reduce((sum, item) => {
-    const days = Math.max(1, Math.ceil((today - new Date(item.purchaseDate)) / 86400000));
-    return sum + (Number(item.price) || 0) / days;
-  }, 0);
-  const dailyDrop = activeItems.reduce((sum, item) => {
-    const days = Math.max(1, Math.ceil((today - new Date(item.purchaseDate)) / 86400000));
-    const price = Number(item.price) || 0;
-    return sum + price / days - price / (days + 1);
-  }, 0);
+  const today = todayKey();
+  const stats = assetStats(savedVisibleItems, today);
+  const count = savedVisibleItems.length;
 
   useLayoutEffect(() => {
     if (showForm) {
@@ -4353,15 +4345,6 @@ function AssetBoard({ androidApp, items = [], order = [], status = "服役中", 
     setEditingId(item.id); setFormName(item.name); setFormPrice(String(item.price || "")); setFormDate(item.purchaseDate || todayKey()); setFormCategory(assetCategory(item)); setFormStatus(item.status || "服役中"); setFormSaleDate(item.saleDate || ""); setFormSalePrice(item.salePrice == null ? "" : String(item.salePrice)); setFormRetirementDate(item.retirementDate || ""); setFormNotes(item.notes || ""); setFormIcon(item.icon || "package"); setShowForm(true);
   }
 
-  function calcDaily(item) {
-    const days = Math.max(1, Math.ceil((today - new Date(item.purchaseDate)) / 86400000));
-    return ((Number(item.price) || 0) / days).toFixed(2);
-  }
-
-  function daysSince(dateStr) {
-    return Math.max(0, Math.ceil((today - new Date(dateStr)) / 86400000));
-  }
-
   const assetForm = showForm && (
         <form className="asset-form" aria-label={editingId ? "编辑物品" : "添加物品"} onSubmit={handleSubmit}>
           <div className="asset-form-head">
@@ -4397,14 +4380,20 @@ function AssetBoard({ androidApp, items = [], order = [], status = "服役中", 
             </div>
           )}
           <input value={formPrice} onChange={(e) => setFormPrice(e.target.value)} type="number" step="0.01" placeholder="价格" required />
-          <input value={formDate} onChange={(e) => setFormDate(e.target.value)} type="date" required />
+          <label className="asset-field"><span>购买日期</span><input value={formDate} onChange={(e) => setFormDate(e.target.value)} type="date" required /></label>
           <div className="asset-form-row">
-            <WorkbenchSelect value={formCategory} onChange={(e) => { const category = assetIconCategories.find((item) => item.label === e.target.value); setFormCategory(e.target.value); if (category) setIconTab(category.id); }}>
-              {assetCategoryOptions.map((category) => <option value={category} key={category}>{category}</option>)}
-            </WorkbenchSelect>
-            <WorkbenchSelect value={formStatus} onChange={(e) => setFormStatus(e.target.value)}>
-              <option value="服役中">服役中</option><option value="退役">退役</option><option value="已出售">已出售</option>
-            </WorkbenchSelect>
+            <div className="asset-field">
+              <label htmlFor="asset-category">物品分类</label>
+              <WorkbenchSelect id="asset-category" value={formCategory} onChange={(e) => { const category = assetIconCategories.find((item) => item.label === e.target.value); setFormCategory(e.target.value); if (category) setIconTab(category.id); }}>
+                {assetCategoryOptions.map((category) => <option value={category} key={category}>{category}</option>)}
+              </WorkbenchSelect>
+            </div>
+            <div className="asset-field">
+              <label htmlFor="asset-status">使用状态</label>
+              <WorkbenchSelect id="asset-status" value={formStatus} onChange={(e) => setFormStatus(e.target.value)}>
+                <option value="服役中">服役中</option><option value="退役">退役</option><option value="已出售">已出售</option>
+              </WorkbenchSelect>
+            </div>
           </div>
           {formStatus === "已出售" && (
             <div className="asset-form-row">
@@ -4424,11 +4413,20 @@ function AssetBoard({ androidApp, items = [], order = [], status = "服役中", 
     <section className="asset-board">
       <div className="asset-summary">
         <div className="asset-summary-main">
-          <strong>{activeItems.length} 件物品</strong>
-          <div className="asset-summary-stats">
-            <div><span>总金额</span><strong>¥{totalAmount.toLocaleString()}</strong></div>
-            <div><span>总日均</span><strong>¥{avgDaily.toFixed(2)}<small>/天</small></strong><small>每日约降 ¥{dailyDrop.toFixed(2)}</small></div>
-          </div>
+          <strong>{status} · {count} 件</strong>
+          {count > 0 && <div className="asset-summary-stats">
+            <div><span>购入总额</span><strong>¥{stats.total.toLocaleString("zh-CN", { maximumFractionDigits: 2 })}</strong></div>
+            {status === "已出售" ? <div>
+              <span>售出总额</span><strong>{stats.saleCount ? "¥" + stats.sold.toLocaleString("zh-CN", { maximumFractionDigits: 2 }) : "—"}</strong>
+              {stats.saleCount < count && <small>{count - stats.saleCount} 件未填售价</small>}
+            </div> : status === "退役" ? <div>
+              <span>平均使用时长</span><strong>{stats.dated ? Math.round(stats.days / stats.dated) + " 天" : "—"}</strong>
+              {stats.dated < count && <small>{count - stats.dated} 件日期待补</small>}
+            </div> : <div>
+              <span>日均成本合计</span><strong>{stats.dated ? "¥" + stats.daily.toFixed(2) : "—"}</strong>
+              <small>{stats.dated < count ? (count - stats.dated) + " 件日期待核对" : "每日约降 ¥" + stats.drop.toFixed(2)}</small>
+            </div>}
+          </div>}
         </div>
       </div>
       <button className="asset-add-btn" type="button" onClick={() => { editButtonRef.current = null; resetForm(); setShowForm(true); }}>+ 添加物品</button>
@@ -4436,28 +4434,34 @@ function AssetBoard({ androidApp, items = [], order = [], status = "服役中", 
       <span className="asset-sort-status" role="status">{sortStatus}</span>
       <div className="asset-list" onPointerMove={moveDraggedAsset} onPointerUp={finishAssetDrag} onPointerCancel={(event) => finishAssetDrag(event, true)} onLostPointerCapture={(event) => finishAssetDrag(event, true)} onKeyDown={(event) => { if (event.key === "Escape" && assetDragRef.current) { event.preventDefault(); finishAssetDrag(event, true); } }}>
         {visibleItems.length === 0 && <p className="empty">还没有{status}的资产。</p>}
-        {visibleItems.map((item) => (
-          <div className={`asset-row ${item.status !== "服役中" && editingId !== item.id ? "asset-retired" : ""} ${draggingId === item.id ? "asset-dragging" : ""}`} data-asset-id={item.id} key={item.id}>
-            <RecordRow androidApp={androidApp} item={item} editing={showForm && editingId === item.id} onEdit={startEdit}
-              onDelete={() => { onDelete(item.id); if (editingId === item.id) resetForm(); }}
-              status={<span className={`asset-status-tag ${item.status === "服役中" ? "active" : ""}`}>{item.status}</span>}
-              handle={<button className="asset-drag-handle" type="button" title="拖动排序" aria-label={`拖动调整 ${item.name} 的顺序，或使用上下方向键`} aria-keyshortcuts="ArrowUp ArrowDown" disabled={showForm || visibleItems.length < 2} onPointerDown={(event) => startAssetDrag(event, item.id)} onKeyDown={(event) => { if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); moveAssetWithKeyboard(item.id, event.key === "ArrowUp" ? -1 : 1); } }}><DragHandleIcon /></button>}>
-              <div className="asset-row-main">
-                <div className="asset-row-icon"><AssetIcon name={item.icon} size={36} /></div>
-                <div className="asset-row-info">
-                  <strong>{item.name}</strong>
-                  <small>¥{Number(item.price).toLocaleString()} · {daysSince(item.purchaseDate)}天 · {assetCategory(item)}</small>
-                  {item.status === "已出售" && <small>出售日期：{item.saleDate || "未记录"} · 出售价格：{item.salePrice !== "" && item.salePrice != null ? `¥${Number(item.salePrice).toLocaleString()}` : "未记录"}</small>}
-                  {item.status === "退役" && <small>退役时间：{item.retirementDate || "未记录"}</small>}
+        {visibleItems.map((item) => {
+          const days = assetUsageDays(item, today);
+          return (
+            <div className={`asset-row ${status !== "服役中" && editingId !== item.id ? "asset-retired" : ""} ${draggingId === item.id ? "asset-dragging" : ""}`} data-asset-id={item.id} key={item.id}>
+              <RecordRow androidApp={androidApp} item={item} editing={showForm && editingId === item.id} onEdit={startEdit}
+                onDelete={() => { onDelete(item.id); if (editingId === item.id) resetForm(); }}
+                status={<span className={`asset-status-tag ${status === "服役中" ? "active" : ""}`}>{status}</span>}
+                handle={<button className="asset-drag-handle" type="button" title="拖动排序" aria-label={`拖动调整 ${item.name} 的顺序，或使用上下方向键`} aria-keyshortcuts="ArrowUp ArrowDown" disabled={showForm || visibleItems.length < 2} onPointerDown={(event) => startAssetDrag(event, item.id)} onKeyDown={(event) => { if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); moveAssetWithKeyboard(item.id, event.key === "ArrowUp" ? -1 : 1); } }}><DragHandleIcon /></button>}>
+                <div className="asset-row-main">
+                  <div className="asset-row-icon"><AssetIcon name={item.icon} size={36} /></div>
+                  <div className="asset-row-info">
+                    <strong>{item.name}</strong>
+                    <small>¥{Number(item.price).toLocaleString()} · {days ? days + " 天" : "日期待核对"} · {assetCategory(item)}</small>
+                    {item.status === "已出售" && <>
+                      <small>出售日期 {item.saleDate || "未记录"}</small>
+                      <small>出售价格 {item.salePrice !== "" && item.salePrice != null ? `¥${Number(item.salePrice).toLocaleString()}` : "未记录"}</small>
+                    </>}
+                    {item.status === "退役" && <small>退役时间 {item.retirementDate || "未记录"}</small>}
+                  </div>
+                  <div className="asset-row-cost">
+                    <strong>{days ? <>¥{((Number(item.price) || 0) / days).toFixed(2)}<small>/天</small></> : "—"}</strong>
+                  </div>
                 </div>
-                <div className="asset-row-cost">
-                  <strong>¥{calcDaily(item)}<small>/天</small></strong>
-                </div>
-              </div>
-            </RecordRow>
-            {editingId === item.id && assetForm}
-          </div>
-        ))}
+              </RecordRow>
+              {editingId === item.id && assetForm}
+            </div>
+          );
+        })}
       </div>
     </section>
   );
@@ -5462,7 +5466,7 @@ function WatchSchedule({ items = [], compact = false, activeView = "today", tmdb
               return (
                 <article className="watch-item" key={`${item.id}-${updateEpisode || "next"}`}>
                   <div className="timeline-dot" />
-                  <div className="watch-time">{weekdayText(selected.date)} {selected.dateKey.slice(5).replace("-", "/")}{hasLiveClock(item.airTime) && <span>{item.airTime}</span>}</div>
+                  {hasLiveClock(item.airTime) && <div className="watch-time">{item.airTime}</div>}
                   <div className="watch-card">
                     <div className="poster-box">
                       <MediaPoster item={item} />
@@ -7220,7 +7224,7 @@ export default function Workbench() {
   }, [activePage, displayMode]);
 
   function switchPage(page, watchView = "today") {
-    if (page !== "ledger") setLedgerDraft(null);
+    if (page !== "ledger") { setLedgerDraft(null); setLedgerView(null); }
     setActivePage(page);
     if (page === "consultations") setConsultationView(watchView);
     try { localStorage.setItem(key("activePage"), page); } catch {}
@@ -7264,9 +7268,10 @@ export default function Workbench() {
   useEffect(() => {
     if (!androidApp || !storageLoaded) return;
     const open = (page) => {
-      if (page === "ledger" || page === "ledger-year" || page === "ledger-new") {
+      const month = /^ledger-(\d{4}-(?:0[1-9]|1[0-2]))$/.exec(page)?.[1];
+      if (month || page === "ledger" || page === "ledger-year" || page === "ledger-new") {
         switchPage("ledger");
-        if (page !== "ledger-new") setLedgerView({ yearly: page === "ledger-year" });
+        if (page !== "ledger-new") setLedgerView({ yearly: page === "ledger-year", month });
         if (page === "ledger-new") setLedgerDraft(draft => draft || {});
         delete window.__qiyeWidgetPending;
         return;
@@ -9294,9 +9299,9 @@ export default function Workbench() {
               </div>
               {assetSection === "assets" ? (
                 <>
-                  <div className="asset-status-tabs" aria-label="资产状态切换">
+                  <div className="asset-status-tabs" role="group" aria-label="资产状态切换">
                     {["服役中", "退役", "已出售"].map((status) => (
-                      <button className={assetView === status ? "active" : ""} type="button" key={status} onClick={() => setAssetView(status)}>{status}</button>
+                      <button className={assetView === status ? "active" : ""} aria-pressed={assetView === status} type="button" key={status} onClick={() => setAssetView(status)}>{status}</button>
                     ))}
                   </div>
                   <AssetBoard androidApp={androidApp} key={assetView} items={assetItems} order={assetOrder.ids} status={assetView} onAdd={addAsset} onUpdate={updateAsset} onDelete={deleteAsset} onReorder={reorderAssets} />

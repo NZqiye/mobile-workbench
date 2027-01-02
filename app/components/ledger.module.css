@@ -1,6 +1,6 @@
 .ledger {
-  --expense: #cc434f;
-  --income: #087c54;
+  --expense: #a82539;
+  --income: #086541;
   --accent: var(--ios-blue);
   color: var(--ios-ink);
   display: grid;
@@ -59,6 +59,11 @@
 .metrics b { display: block; margin-top: 5px; font-size: clamp(14px, 3.8vw, 17px); color: var(--ios-ink); overflow-wrap: anywhere; }
 .detail h2 { font-size: 16px; margin: 0; color: var(--ios-ink); }
 .detail h2 small { font-weight: 500; font-size: 12px; color: var(--ios-muted); }
+.detail[tabindex] { scroll-margin-top: calc(78px + env(safe-area-inset-top)); }
+.detailLink { display: flex; align-items: center; justify-content: space-between; margin: 4px 0 -10px; }
+.detailLink small, .range { display: block; font-size: 12px; color: var(--ios-muted); }
+.range { margin-top: 4px; font-variant-numeric: tabular-nums; }
+.detailLink button { min-height: 42px; gap: 2px; color: var(--accent); font-size: 13px; font-weight: 650; }
 .chart { display: grid; grid-template-columns: minmax(0, 42%) minmax(0, 1fr); align-items: center; gap: 14px; margin-top: 12px; }
 .ring { position: relative; width: 100%; max-width: 184px; aspect-ratio: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; justify-self: center; gap: 4px; }
 .ring::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(var(--slices)); mask: radial-gradient(closest-side, transparent 69%, black 70%); }
@@ -74,15 +79,18 @@
 .legend button { min-height: 34px; font-size: 13px; font-weight: 600; color: var(--accent); }
 .trendTotal { margin: 10px 0 0; font-size: 12px; color: var(--ios-muted); }
 .trendTotal b { margin-left: 5px; color: var(--ios-ink); font-size: 16px; }
-.trendBars { display: grid; grid-template-columns: repeat(15, minmax(0, 1fr)); gap: 4px; margin-top: 16px; }
+.trendBars { display: grid; grid-template-columns: repeat(15, minmax(0, 1fr)); margin: 16px -2px 0; }
 .trendBars button { flex-direction: column; gap: 6px; }
-.trendTrack { display: flex; align-items: end; width: 100%; height: 112px; border-bottom: 1px solid var(--ios-separator); }
+.trendTrack { display: flex; align-items: end; width: calc(100% - 4px); height: 112px; border-bottom: 1px solid var(--ios-separator); }
 .trendFill { width: 100%; max-width: 24px; margin: 0 auto; border-radius: 5px 5px 0 0; background: var(--accent); opacity: .45; }
-.trendBars small { font-size: 10px; color: var(--ios-muted); }
+.trendBars small { font-size: 12px; color: var(--ios-muted); }
 .trendBars [aria-pressed=true] .trendFill { opacity: 1; }
 .trendBars [aria-pressed=true] small { color: var(--accent); font-weight: 700; }
-.trendReadout { display: flex; justify-content: space-between; gap: 8px; margin-top: 14px; font-size: 13px; color: var(--ios-muted); }
-.trendReadout b { color: var(--ios-ink); }
+.trendReadout { display: flex; align-items: center; gap: 6px; margin: 12px 0 -4px; font-size: 12px; color: var(--ios-muted); }
+.trendReadout span { flex: 1; text-align: center; }
+.trendReadout b { display: block; font-size: 16px; color: var(--ios-ink); overflow-wrap: anywhere; }
+.trendReadout button { flex: 0 0 44px; height: 44px; border-radius: 14px; background: var(--glass-raised); color: var(--accent); }
+.trendReadout button:disabled { opacity: .35; cursor: default; }
 @media (max-width: 369px) {
   .chart { grid-template-columns: 1fr; }
   .ring { max-width: 142px; }
@@ -222,7 +230,9 @@
 .error { color: var(--expense); }
 .amountLine { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 50px; padding: 0 5px; }
 .amountLine input { border: none; min-width: 0; flex: 1; background: transparent; padding: 0; color: var(--ios-ink); font: inherit; }
-.amountLine button { display: grid; justify-items: end; max-width: 70%; color: var(--tone); font-size: 27px; font-weight: 550; text-align: right; }
+.amount { display: grid; justify-items: end; min-width: 0; max-width: 62%; color: var(--tone); font-size: 27px; font-weight: 550; text-align: right; }
+.amountLine .clear { flex: 0 0 42px; height: 44px; color: var(--ios-muted); }
+.clear svg { width: 23px; height: 23px; padding: 4px; border-radius: 50%; background: var(--ios-panel); }
 .amountLine output { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; unicode-bidi: plaintext; }
 .amountLine small { font-size: 14px; }
 .tools { display: flex; gap: 6px; overflow-x: auto; padding-block: 5px 10px; scrollbar-width: none; }

@@ -20,7 +20,7 @@ fs.copyFileSync(path.join(root, 'public', 'icons', 'icon-512.png'), path.join(re
 fs.cpSync(path.join(root, 'android', 'res'), path.join(build, 'res'), { recursive: true });
 fs.copyFileSync(path.join(root, 'android', 'AndroidManifest.xml'), path.join(build, 'AndroidManifest.xml'));
 fs.copyFileSync(path.join(root, 'android', 'src', 'cc', 'qiyeonline', 'workbench', 'MainActivity.java'), path.join(build, 'MainActivity.java'));
-const sources = ['MainActivity.java', 'BundledAssets.java', 'BundledAssetPolicy.java', 'AppUpdater.java', 'UpdateFileProvider.java', 'FoodPhotoProvider.java', 'WorkbenchWidgets.java', 'WidgetWatchService.java', 'WidgetAssetConfigActivity.java', 'WidgetAnniversaryConfigActivity.java', 'WidgetPolicy.java', 'WidgetImages.java', 'UpdateSecurity.java', 'NativeReminders.java', 'ReminderReceiver.java', 'ReminderPolicy.java', 'FundProfitPolicy.java', 'FundProfitNotifications.java', 'FundProfitJobService.java'];
+const sources = ['MainActivity.java', 'BundledAssets.java', 'BundledAssetPolicy.java', 'AppUpdater.java', 'UpdateFileProvider.java', 'FoodPhotoProvider.java', 'WorkbenchWidgets.java', 'WidgetWatchService.java', 'WidgetPickerActivity.java', 'WidgetLedgerConfigActivity.java', 'WidgetAssetConfigActivity.java', 'WidgetAnniversaryConfigActivity.java', 'WidgetPolicy.java', 'WidgetImages.java', 'UpdateSecurity.java', 'NativeReminders.java', 'ReminderReceiver.java', 'ReminderPolicy.java', 'FundProfitPolicy.java', 'FundProfitNotifications.java', 'FundProfitJobService.java'];
 for (const name of sources.slice(1)) fs.copyFileSync(path.join(root, 'android', 'src', 'cc', 'qiyeonline', 'workbench', name), path.join(build, name));
 const windows = process.platform === 'win32';
 const javaTool = name => process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 'bin', name + (windows ? '.exe' : '')) : name;
@@ -61,7 +61,7 @@ fs.copyFileSync(builtApk, apk);
 const checksum = crypto.createHash('sha256').update(fs.readFileSync(apk)).digest('hex');
 fs.writeFileSync(path.join(output, 'SHA256SUMS.txt'), `${checksum}  ${path.basename(apk)}\n`);
 const versionCode = Number(fs.readFileSync(path.join(root, 'android', 'AndroidManifest.xml'), 'utf8').match(/android:versionCode="(\d+)"/)[1]);
-const updateManifest = JSON.stringify({ version, versionCode, url: `https://github.com/NZqiye/mobile-workbench/releases/download/android-v${version}/${path.basename(apk)}`, sha256: checksum, notes: '记账汇总卡跟随主题，筛选改为六项图标面板，移除转账入口并保留历史记录。AI支出使用对话芯片图标。资产小组件支持搜索物品并显示图标、价格和当前选择。追剧日历改进桌面海报显示与刷新。' }, null, 2) + '\n';
+const updateManifest = JSON.stringify({ version, versionCode, url: `https://github.com/NZqiye/mobile-workbench/releases/download/android-v${version}/${path.basename(apk)}`, sha256: checksum, notes: '日常记账小组件支持跨年选月、查看对应账单，保留本月和今年。优化小组件排版、金额防误清、最近 15 天消费图和追剧按钮对比度。资产按状态统计，已售和退役物品按结束日期计算日均。覆盖安装后请打开一次应用，刷新本机月度汇总。' }, null, 2) + '\n';
 fs.writeFileSync(path.join(output, 'app-update.json'), updateManifest);
 fs.writeFileSync(path.join(root, 'public', 'app-update.json'), updateManifest);
 console.log(`APK: ${apk}\nSHA-256: ${checksum}`);

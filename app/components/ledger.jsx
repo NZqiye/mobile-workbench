@@ -110,7 +110,8 @@ function DailyExpenseChart({ records, today }) {
   const highest = Math.max(...days.map(day => day.cents));
   const total = days.reduce((sum, day) => sum + day.cents, 0);
   return <section className={styles.detail} aria-label="最近15天消费">
-    <h2>最近15天消费 <small>{days[0].date.slice(5)} 至 {today.slice(5)}</small></h2>
+    <h2>最近15天消费 <small>截至今天</small></h2>
+    <small className={styles.range}>{days[0].date} 至 {today}</small>
     <p className={styles.trendTotal}>累计支出 <b>¥{moneyText(total)}</b></p>
     <div className={styles.trendBars} role="group" aria-label="每日消费条形图">
       {days.map((day, i) => <button key={day.date} aria-pressed={i === selected} onClick={() => setSelected(i)}
@@ -119,24 +120,27 @@ function DailyExpenseChart({ records, today }) {
         <small>{day.date.slice(8)}</small>
       </button>)}
     </div>
-    <div className={styles.trendReadout} role="status">
-      <span>{days[selected].date} 支出</span><b>¥{moneyText(days[selected].cents)}</b>
+    <div className={styles.trendReadout}>
+      <button aria-label="前一天" disabled={selected === 0} onClick={() => setSelected(selected - 1)}><LedgerIcon name="左" /></button>
+      <span role="status" aria-atomic="true">{days[selected].date} 支出 <b>¥{moneyText(days[selected].cents)}</b></span>
+      <button aria-label="后一天" disabled={selected === days.length - 1} onClick={() => setSelected(selected + 1)}><LedgerIcon name="右" /></button>
     </div>
   </section>;
 }
 
 export default function Ledger({ records, today, draft, setDraft, onSave, onImport, accountKey, widgetView }) {
   const current = today.slice(0, 7);
-  const [selectedMonth, setMonth] = useState("");
+  const [selectedMonth, setMonth] = useState(widgetView?.month || "");
   const month = selectedMonth || current;
   const [yearly, setYearly] = useState(widgetView?.yearly ?? false);
   const period = yearly ? month.slice(0, 4) : month;
   const [filter, setFilter] = useState("all");
   const [csvOpen, setCsvOpen] = useState(false);
   const [importMessage, setImportMessage] = useState("");
+  const details = useRef(null);
   useEffect(() => {
     if (!widgetView) return;
-    setMonth("");
+    setMonth(widgetView.month || "");
     setYearly(widgetView.yearly);
     setFilter("all");
   }, [widgetView]);
@@ -199,15 +203,22 @@ export default function Ledger({ records, today, draft, setDraft, onSave, onImpo
         <div>支出<b>{moneyText(totals.expense)}</b></div>
         <div>收入<b>{moneyText(totals.income)}</b></div>
       </div>
+      <div className={styles.detailLink}>
+        <small>仅保存在本机</small>
+        <button onClick={() => { details.current.focus({ preventScroll: true }); details.current.scrollIntoView({ block: "start" }); }}>
+          账单明细<LedgerIcon name="右" size={16} />
+        </button>
+      </div>
     </div>
     <ExpenseChart key={period} totals={totals} yearly={yearly} />
     <DailyExpenseChart key={today} records={records} today={today} />
-    <div className={styles.detail}>
+    <div className={styles.detail} ref={details} tabIndex={-1}>
       <div className={styles.toolbar}>
-        <h2>账单明细 <small>{rows.length} 笔</small></h2>
+        <h2>账单明细</h2>
         <button className={styles.csvOpen} onClick={() => { setImportMessage(""); setCsvOpen(true); }}>导入导出</button>
         <BillFilter value={filter} onChange={setFilter} />
       </div>
+      <small className={styles.range}>{yearly ? period + " 年" : period.replace("-", " 年 ") + " 月"} · {rows.length} 笔</small>
       {importMessage && <p role="status" className={styles.local}>{importMessage}</p>}
       {!rows.length && <div className={styles.empty}>
         <LedgerIcon name="账本" size={39} />
@@ -279,7 +290,12 @@ function EntryDialog({ draft, records, today, accountKey, onSave, onClose }) {
 
   function back() {
     if (busy) return;
-    if (panel) setPanel("");
+    if (panel) return setPanel("");
+    const changed = draft.id
+      ? cents !== draft.cents || note !== draft.note || type !== draft.type || category !== draft.category ||
+        date !== draft.date || account !== draft.account || flagged !== !!draft.flagged || reimbursement !== !!draft.reimbursement
+      : expression || note || flagged || reimbursement;
+    if (changed || photoChanged) setPanel("discard");
     else onClose();
   }
 
@@ -367,24 +383,25 @@ function EntryDialog({ draft, records, today, accountKey, onSave, onClose }) {
 
   return <dialog ref={dialog} className={styles.dialog} data-type={type} aria-label={draft.id ? "编辑账单" : "记一笔"}
     onCancel={e => { e.preventDefault(); back(); }} onKeyDown={handleKey}>
-    <div className={styles.head}>
+    <div className={styles.head} inert={!!panel}>
       <button aria-label="关闭" onClick={back}><LedgerIcon name="关闭" /></button>
       {Object.entries(ledgerEntryTypes).map(([value, name]) => <button key={value} aria-pressed={value === type} onClick={() => changeType(value)}>{name}</button>)}
       <button aria-label="新增分类" onClick={() => { setCustom(""); setPanel("分类"); }}><LedgerIcon name="加" /></button>
     </div>
-    <div className={styles.grid} key={type} role="group" aria-label={ledgerEntryTypes[type] + "分类"}>
+    <div className={styles.grid} inert={!!panel} key={type} role="group" aria-label={ledgerEntryTypes[type] + "分类"}>
       {categories.map(name => <button key={name} aria-pressed={name === category} onClick={() => setCategory(name)}>
         <span><CategoryIcon name={name} /></span><b>{name}</b>
       </button>)}
     </div>
-    <div className={styles.dock}>
+    <div className={styles.dock} inert={!!panel}>
       {error ? <div role="alert" className={styles.error}>{error}</div> : status && <div role="status">{status}</div>}
       <div className={styles.amountLine}>
         <input value={note} maxLength={160} aria-label="备注" placeholder="点此输入备注…" onChange={e => setNote(e.target.value)} />
-        <button aria-label="清空金额" onClick={() => press("清空")}>
+        <div className={styles.amount}>
           <output aria-label="金额">{expression || "0.00"}</output>
           {/[+-]/.test(expression) && cents !== null && <small>＝ {moneyText(cents)}</small>}
-        </button>
+        </div>
+        {expression && <button className={styles.clear} aria-label="清空金额" title="清空金额" disabled={busy} onClick={() => press("清空")}><LedgerIcon name="关闭" size={16} /></button>}
       </div>
       <div className={styles.tools}>
         <select aria-label="账户" value={account} onChange={event => {
@@ -413,7 +430,11 @@ function EntryDialog({ draft, records, today, accountKey, onSave, onClose }) {
     </div>
     {panel && <div className={styles.scrim} onClick={e => { if (e.target === e.currentTarget) back(); }}>
       <form className={styles.panel} onSubmit={addCustom}>
-        {panel === "delete" ? <>
+        {panel === "discard" ? <>
+          <strong>这笔账还没保存</strong>
+          <button type="button" autoFocus onClick={back}>继续编辑</button>
+          <button type="button" onClick={onClose}>放弃修改</button>
+        </> : panel === "delete" ? <>
           <strong>删除这笔{ledgerEntryTypes[draft.type]} ¥{moneyText(draft.cents)}？</strong>
           <button type="button" disabled={busy} onClick={() => save(false, true)}>确认删除</button>
         </> : panel === "photo" ? <>
@@ -427,8 +448,8 @@ function EntryDialog({ draft, records, today, accountKey, onSave, onClose }) {
           <input autoFocus aria-label="名称" value={custom} maxLength={10} placeholder="输入名称" onChange={e => setCustom(e.target.value)} />
           <button disabled={!custom.trim()}>确定</button>
         </>}
-        {error && <span role="alert" className={styles.error}>{error}</span>}
-        <button type="button" onClick={back}>{panel === "photo" ? "完成" : "取消"}</button>
+        {panel !== "discard" && error && <span role="alert" className={styles.error}>{error}</span>}
+        {panel !== "discard" && <button type="button" onClick={back}>{panel === "photo" ? "完成" : "取消"}</button>}
       </form>
     </div>}
   </dialog>;

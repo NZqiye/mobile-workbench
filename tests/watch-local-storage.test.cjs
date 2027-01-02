@@ -419,6 +419,7 @@ test("page navigation still completes when its last-page preference cannot be pe
     androidApp: true,
     setActivePage: value => { state.page = value; },
     setLedgerDraft: value => { state.ledgerDraft = value; },
+    setLedgerView: value => { state.ledgerView = value; },
     setConsultationView: value => { state.view = value; },
     setMenuOpen: value => { state.menuOpen = value; },
     document: { querySelector: () => ({ scrollTo: value => { state.scroll = value; } }) },
@@ -429,6 +430,7 @@ test("page navigation still completes when its last-page preference cannot be pe
 
   assert.equal(state.page, "consultations");
   assert.equal(state.ledgerDraft, null);
+  assert.equal(state.ledgerView, null);
   assert.equal(state.view, "today");
   assert.equal(state.menuOpen, false);
   assert.equal(state.scroll.top, 0);

@@ -97,6 +97,8 @@
 .phone-shell.ios18-shell.visual-aligned :is(.asset-summary,.asset-summary-main,.asset-summary-stats) { border: 0; border-radius: 0; background: transparent !important; box-shadow: none !important; }
 .phone-shell.ios18-shell.visual-aligned .asset-summary { padding: 0 0 20px; margin-bottom: 0; border-bottom: 1px solid var(--ios-separator); }
 .phone-shell.ios18-shell.visual-aligned .asset-summary-main { padding: 0; }
+.asset-summary-stats > div { min-width: 0; align-content: start; }
+.asset-summary-stats strong { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .phone-shell.ios18-shell.visual-aligned .asset-form { min-width: 0; grid-template-columns: minmax(0,1fr); padding: 20px 0; border: 0; border-block: 1px solid var(--ios-separator); border-radius: 0; background: transparent !important; box-shadow: none !important; }
 .phone-shell.ios18-shell.visual-aligned .asset-form > * { min-width: 0; }
 .phone-shell.ios18-shell.visual-aligned .asset-name-row { grid-template-columns: minmax(0,1fr) 44px; }

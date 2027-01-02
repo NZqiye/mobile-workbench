@@ -11,13 +11,15 @@
         <item name="android:maxLines">1</item>
         <item name="android:ellipsize">end</item>
     </style>
-    <style name="LedgerMoney" parent="LedgerText">
+    <style name="LedgerFit" parent="LedgerText">
+        <item name="android:autoSizeTextType">uniform</item>
+        <item name="android:autoSizeMinTextSize">10dp</item>
+        <item name="android:autoSizeMaxTextSize">12sp</item>
+        <item name="android:autoSizeStepGranularity">1dp</item>
+    </style>
+    <style name="LedgerMoney" parent="LedgerFit">
         <item name="android:gravity">end|center_vertical</item>
         <item name="android:fontFamily">sans-serif-medium</item>
         <item name="android:fontFeatureSettings">tnum</item>
-        <item name="android:autoSizeTextType">uniform</item>
-        <item name="android:autoSizeMinTextSize">11sp</item>
-        <item name="android:autoSizeMaxTextSize">12sp</item>
-        <item name="android:autoSizeStepGranularity">1sp</item>
     </style>
 </resources>

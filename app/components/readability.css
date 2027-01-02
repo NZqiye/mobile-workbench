@@ -38,7 +38,7 @@
 .phone-shell.ios18-shell.visual-aligned.pony-theme-bw :is(.up, .quote-delete, .table-tennis-scoreline .down, .life-countdown.overdue, .life-countdown.overdue strong, .life-countdown.overdue span) { color: #ffb5bb !important; }
 .phone-shell.ios18-shell.visual-aligned.pony-theme-bw :is(.down, .table-tennis-scoreline .up) { color: #8bd5ae !important; }
 .phone-shell.ios18-shell.visual-aligned.pony-theme-bw :is(.stack-form, .quick-form, .meal-form, .exercise-form, .weight-form, .water-target-form, .task-form, .anniversary-form) > button,
-.phone-shell.ios18-shell.visual-aligned.pony-theme-bw :is(.quick-note-bar button, .asset-submit, .life-goal-form-fields button, .tmdb-sync-button, .tmdb-search .chip-button, .watch-calendar .chip-button, .watch-list-panel .chip-button, .week-day.active, .week-day.active span, .week-day.active strong) {
+.phone-shell.ios18-shell.visual-aligned.pony-theme-bw :is(.quick-note-bar button, .asset-submit, .life-goal-form-fields button, .tmdb-search .chip-button, .watch-calendar .chip-button, .watch-list-panel .chip-button, .week-day.active, .week-day.active span, .week-day.active strong) {
   color: var(--ios-on-accent) !important;
 }
 .phone-shell.ios18-shell.visual-aligned.pony-theme-bw :is(.watch-rating-categories, .watch-rating-actions, .watch-mobile-episodes-head) > button.active { color: var(--ios-on-accent) !important; }
@@ -47,7 +47,7 @@ body:has(.pony-theme-bw) :is(.ui-select-content, .ui-select-option) { --ios-ink:
 body:has(.pony-theme-bw) .ui-select-option[data-highlighted] { color: #17212e; }
 .phone-shell.ios18-shell.visual-aligned.page-consultations .watch-rating-media-card.active { background: var(--ios-panel) !important; }
 .phone-shell.ios18-shell.visual-aligned.page-consultations .watch-rating-media-card :is(.watch-rating-media-copy, .watch-rating-media-copy strong, .watch-rating-media-copy small) { background: transparent !important; }
-.phone-shell.ios18-shell.visual-aligned.page-consultations.mobile-shell .watch-shell { background: var(--ios-page) !important; }
+.phone-shell.ios18-shell.visual-aligned.page-consultations.mobile-shell .watch-shell { background: transparent !important; }
 .phone-shell.ios18-shell.visual-aligned .fund-trade-form .chip-button { color: var(--ios-ink) !important; background: var(--ios-panel-muted) !important; }
 .phone-shell.ios18-shell.visual-aligned .news-row > span { color: var(--ios-blue) !important; background: var(--ios-panel-muted) !important; }
 .phone-shell.ios18-shell.visual-aligned.pony-theme-bw :is(.note-new-button, .account-login-form > button, .backup-export, .watch-list-summary button.active, .exercise-type-grid button.active strong, .exercise-type-grid button.active small, button[class*="recordButton"], button[class*="saveButton"]) { color: var(--ios-on-accent) !important; }

@@ -297,7 +297,8 @@ public final class MainActivity extends Activity {
 
     private void openPageFromWidget() {
         String page = getIntent().getStringExtra("widgetPage");
-        if ((!"plans".equals(page) && !"diet".equals(page) && !"consultations".equals(page) && !"assets".equals(page) && !"anniversaries".equals(page) && !"subscriptions".equals(page) && !"habits".equals(page) && !"funds".equals(page) && !"ledger".equals(page) && !"ledger-year".equals(page) && !"ledger-new".equals(page)) || web == null || !trusted(Uri.parse(web.getUrl()))) return;
+        boolean month = page != null && page.startsWith("ledger-") && WidgetPolicy.ledgerMonth(page.substring(7));
+        if ((!month && !"plans".equals(page) && !"diet".equals(page) && !"consultations".equals(page) && !"assets".equals(page) && !"anniversaries".equals(page) && !"subscriptions".equals(page) && !"habits".equals(page) && !"funds".equals(page) && !"ledger".equals(page) && !"ledger-year".equals(page) && !"ledger-new".equals(page)) || web == null || !trusted(Uri.parse(web.getUrl()))) return;
         web.evaluateJavascript("window.__qiyeOpenWidget ? window.__qiyeOpenWidget(" + JSONObject.quote(page) + ") : (window.__qiyeWidgetPending = " + JSONObject.quote(page) + ")", null);
         getIntent().removeExtra("widgetPage");
     }

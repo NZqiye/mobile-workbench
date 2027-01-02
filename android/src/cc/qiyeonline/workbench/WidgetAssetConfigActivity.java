@@ -1,26 +1,18 @@
 package cc.qiyeonline.workbench;
 
-import android.app.Activity;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProviderInfo;
 import android.content.Intent;
 import android.content.res.ColorStateList;
-import android.content.res.Configuration;
-import android.graphics.Color;
-import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
-import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.Window;
-import android.view.WindowManager;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
-import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -30,11 +22,10 @@ import java.util.Locale;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-public final class WidgetAssetConfigActivity extends Activity {
+public final class WidgetAssetConfigActivity extends WidgetPickerActivity {
     private final ArrayList<JSONObject> choices = new ArrayList<>();
     private JSONObject snapshot;
     private String selected;
-    private int accent, ink, muted, surface, width;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state); setResult(RESULT_CANCELED);
@@ -48,9 +39,8 @@ public final class WidgetAssetConfigActivity extends Activity {
         if (selected.isEmpty() && count > 0) selected = assets.optJSONObject(0).optString("id");
 
         setContentView(R.layout.widget_asset_picker);
-        setFinishOnTouchOutside(true);
-        stylePanel(count);
-        findViewById(R.id.picker_close).setOnClickListener(v -> finish());
+        stylePanel(R.id.asset_picker, snapshot.optString("theme"), count == 0 ? 172 : Math.min(740, 146 + (count + 1) * 72));
+        styleSearch(count);
         EditText search = findViewById(R.id.asset_search);
         ListView list = findViewById(R.id.asset_choices);
         AssetAdapter adapter = new AssetAdapter();
@@ -71,48 +61,8 @@ public final class WidgetAssetConfigActivity extends Activity {
         });
     }
 
-    private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
-
-    private GradientDrawable rounded(int color, int radius) {
-        GradientDrawable shape = new GradientDrawable();
-        shape.setColor(color); shape.setCornerRadius(dp(radius));
-        return shape;
-    }
-
-    private void stylePanel(int count) {
-        Configuration screen = getResources().getConfiguration();
-        width = Math.min(480, screen.screenWidthDp - 24);
-        Window window = getWindow();
-        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        WindowManager.LayoutParams params = window.getAttributes();
-        params.gravity = screen.screenWidthDp >= 560 ? Gravity.CENTER : Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        params.y = screen.screenWidthDp >= 560 ? 0 : dp(12);
-        params.width = dp(width);
-        int contentHeight = count == 0 ? 172 : Math.min(740, 146 + (count + 1) * 72);
-        params.height = dp(Math.min(screen.screenHeightDp * 84 / 100, Math.round(contentHeight * Math.max(1f, screen.fontScale))));
-        window.setAttributes(params);
-        window.setDimAmount(.42f);
-
-        String theme = snapshot.optString("theme");
-        boolean dark = "bw".equals(theme) || theme.isEmpty() && (screen.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        switch (theme) {
-            case "rmb": accent = 0xff9b2638; break;
-            case "gold": accent = 0xff714709; break;
-            case "ink": accent = 0xff63379a; break;
-            case "blue": accent = 0xff174fa8; break;
-            case "pine": accent = 0xff195f3a; break;
-            case "moon": accent = 0xff365469; break;
-            default: accent = dark ? 0xffb8caf2 : 0xff075e57;
-        }
-        ink = dark ? 0xfff4f4f5 : 0xff17212e;
-        muted = dark ? 0xffc5c7ce : 0xff596676;
-        surface = dark ? 0xff30323a : Color.WHITE;
-        findViewById(R.id.asset_picker).setBackground(rounded(dark ? 0xff282a30 : 0xfff4f6f7, 24));
-        ((TextView)findViewById(R.id.picker_title)).setTextColor(ink);
+    private void styleSearch(int count) {
         ((TextView)findViewById(R.id.asset_empty)).setTextColor(muted);
-        ImageButton close = findViewById(R.id.picker_close);
-        close.setColorFilter(ink);
-        close.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24000000), rounded(surface, 22), null));
         EditText search = findViewById(R.id.asset_search);
         search.setBackground(rounded(surface, 14)); search.setTextColor(ink); search.setHintTextColor(muted);
         search.setCompoundDrawableTintList(ColorStateList.valueOf(muted));

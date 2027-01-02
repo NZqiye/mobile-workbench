@@ -120,6 +120,8 @@ test('real Java widget policy calculates inclusive days and daily costs and reje
 public final class WidgetPolicyCheck {
   static void check(boolean value) { if(!value)throw new AssertionError(); }
   public static void main(String[] args) {
+    check(WidgetPolicy.ledgerMonth("2024-02") && WidgetPolicy.ledgerMonth("2026-12"));
+    for(String month:new String[]{null,"","2026","2026-13","2026-00","2026-1","2026-09-03"})check(!WidgetPolicy.ledgerMonth(month));
     check(WidgetPolicy.days("2026-10-31","2026-11-08")==9);
     check(WidgetPolicy.days("2026-11-08","2026-11-08")==1);
     check(WidgetPolicy.days("2026-11-10","2026-11-08")==0);

@@ -65,3 +65,26 @@ test("widget shows current month, current year and accounts for all smaller cate
   assert.equal(snap.ledgerYear.ai, 100);
   assert.equal(snap.ledgerYear.expense, 1500);
 });
+
+test("widget month summaries span years, work offline and contain no individual bill fields", async () => {
+  const { widgetSnapshot } = await import("../lib/native-widgets.js");
+  const { widgetLedger } = await import("../lib/ledger.js");
+  const item = { id: "bill-secret", date: "2024-02-29", cents: 125, type: "expense", category: "AI项目支出",
+    account: "private-wallet", note: "receipt-secret", photo: "image-private" };
+  const records = [item, { ...item, type: "income", cents: 390 }, { ...item, type: "transfer" },
+    { ...item, deleted: true }, { ...item, date: "2024-03-03", deleted: true },
+    { ...item, date: "2025-02-01", type: "income" }, { ...item, date: "2025-03-04", type: "transfer" },
+    { ...item, date: "2027-01-02", category: "三餐" }, { ...item, date: "2026-12-31", category: "零食" }];
+  const snapshot = rows => widgetSnapshot([], [], 2000, "2027-01-02", [], [], {}, [], rows);
+  const { ledgerMonths, ledger, ledgerYear } = snapshot(records);
+  assert.deepEqual(Object.keys(ledgerMonths).sort(), ["2024-02", "2025-02", "2026-12", "2027-01"]);
+  for (const [month, totals] of Object.entries(ledgerMonths)) assert.deepEqual(totals, widgetLedger(records, month));
+  assert.equal(ledgerMonths["2024-02"].income, 390);
+  assert.equal(ledgerMonths["2024-02"].expense, 125);
+  assert.equal(ledgerMonths["2025-02"].expense, 0);
+  assert.deepEqual(ledgerMonths["2027-01"], ledger);
+  assert.deepEqual(ledgerYear, ledger);
+  assert.doesNotMatch(JSON.stringify(ledgerMonths), /secret|private|2024-02-29|AI项目支出/);
+  assert.deepEqual(snapshot([]).ledgerMonths, {});
+  assert.equal(Object.hasOwn(snapshot(undefined), "ledgerMonths"), false);
+});

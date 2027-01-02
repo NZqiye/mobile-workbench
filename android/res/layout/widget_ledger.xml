@@ -3,42 +3,42 @@
     android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical"
     android:paddingHorizontal="12dp" android:paddingVertical="7dp" android:background="@drawable/widget_asset_card">
     <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="3" android:gravity="center_vertical">
-        <TextView android:id="@+id/widget_heading" style="@style/LedgerText" android:layout_width="0dp" android:layout_weight="1.2"
-            android:text="本月支出⇄" android:textStyle="bold" android:gravity="center" android:background="@drawable/widget_glass_button" />
-        <TextView android:id="@+id/widget_amount" style="@style/LedgerMoney" android:layout_width="0dp" android:layout_weight="1.7"
-            android:text="¥0.00" android:textSize="20sp" android:autoSizeMinTextSize="12sp" android:autoSizeMaxTextSize="20sp"
-            android:layout_marginHorizontal="6dp" />
-        <TextView android:id="@+id/ledger_add" style="@style/LedgerText" android:layout_width="0dp" android:layout_weight="1"
+        <TextView android:id="@+id/widget_heading" style="@style/LedgerFit" android:layout_width="0dp" android:layout_weight="1.35"
+            android:text="本月支出" android:drawableEnd="@drawable/ledger_expand" android:paddingHorizontal="4dp" android:textStyle="bold" android:gravity="center" android:background="@drawable/widget_glass_button" />
+        <TextView android:id="@+id/widget_amount" style="@style/LedgerMoney" android:layout_width="0dp" android:layout_weight="1.85"
+            android:text="¥0.00" android:textSize="20sp" android:autoSizeMinTextSize="11dp" android:autoSizeMaxTextSize="20sp"
+            android:layout_marginHorizontal="4dp" />
+        <TextView android:id="@+id/ledger_add" style="@style/LedgerFit" android:layout_width="0dp" android:layout_weight="1"
             android:text="＋记一笔" android:textStyle="bold" android:gravity="center" android:background="@drawable/widget_glass_button" />
     </LinearLayout>
     <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="6" android:layout_marginVertical="3dp">
         <ImageView android:id="@+id/ledger_ring" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
             android:scaleType="fitCenter" android:src="@drawable/widget_ledger_ring" android:contentDescription="消费分布" />
-        <LinearLayout android:layout_width="0dp" android:layout_weight="2.5" android:layout_height="match_parent"
+        <LinearLayout android:layout_width="0dp" android:layout_weight="2.8" android:layout_height="match_parent"
             android:layout_marginStart="8dp" android:orientation="vertical">
-            <TextView android:id="@+id/ledger_empty" style="@style/LedgerText" android:text="暂无支出" />
+            <TextView android:id="@+id/ledger_empty" style="@style/LedgerFit" android:text="暂无支出" />
             <LinearLayout android:id="@+id/ledger_slice_1" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:gravity="center_vertical" android:visibility="gone">
                 <TextView style="@style/LedgerText" android:layout_width="10dp" android:text="●" android:textSize="8sp" android:textColor="#39D6BA" android:importantForAccessibility="no" />
-                <TextView android:id="@+id/ledger_name_1" style="@style/LedgerText" android:layout_width="0dp" android:layout_weight="1.1" android:layout_marginEnd="4dp" />
-                <TextView android:id="@+id/ledger_percent_1" style="@style/LedgerText" android:layout_width="34dp" android:gravity="end|center_vertical" android:fontFeatureSettings="tnum" />
+                <TextView android:id="@+id/ledger_name_1" style="@style/LedgerFit" android:layout_width="0dp" android:layout_weight="1.1" android:layout_marginEnd="4dp" />
+                <TextView android:id="@+id/ledger_percent_1" style="@style/LedgerFit" android:layout_width="44dp" android:gravity="end|center_vertical" android:fontFeatureSettings="tnum" />
                 <TextView android:id="@+id/ledger_money_1" style="@style/LedgerMoney" android:layout_width="0dp" android:layout_weight="1.5" android:layout_marginStart="4dp" />
             </LinearLayout>
             <LinearLayout android:id="@+id/ledger_slice_2" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:gravity="center_vertical" android:visibility="gone">
                 <TextView style="@style/LedgerText" android:layout_width="10dp" android:text="●" android:textSize="8sp" android:textColor="#FFB857" android:importantForAccessibility="no" />
-                <TextView android:id="@+id/ledger_name_2" style="@style/LedgerText" android:layout_width="0dp" android:layout_weight="1.1" android:layout_marginEnd="4dp" />
-                <TextView android:id="@+id/ledger_percent_2" style="@style/LedgerText" android:layout_width="34dp" android:gravity="end|center_vertical" android:fontFeatureSettings="tnum" />
+                <TextView android:id="@+id/ledger_name_2" style="@style/LedgerFit" android:layout_width="0dp" android:layout_weight="1.1" android:layout_marginEnd="4dp" />
+                <TextView android:id="@+id/ledger_percent_2" style="@style/LedgerFit" android:layout_width="44dp" android:gravity="end|center_vertical" android:fontFeatureSettings="tnum" />
                 <TextView android:id="@+id/ledger_money_2" style="@style/LedgerMoney" android:layout_width="0dp" android:layout_weight="1.5" android:layout_marginStart="4dp" />
             </LinearLayout>
             <LinearLayout android:id="@+id/ledger_slice_3" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:gravity="center_vertical" android:visibility="gone">
                 <TextView style="@style/LedgerText" android:layout_width="10dp" android:text="●" android:textSize="8sp" android:textColor="#83ABFF" android:importantForAccessibility="no" />
-                <TextView android:id="@+id/ledger_name_3" style="@style/LedgerText" android:layout_width="0dp" android:layout_weight="1.1" android:layout_marginEnd="4dp" />
-                <TextView android:id="@+id/ledger_percent_3" style="@style/LedgerText" android:layout_width="34dp" android:gravity="end|center_vertical" android:fontFeatureSettings="tnum" />
+                <TextView android:id="@+id/ledger_name_3" style="@style/LedgerFit" android:layout_width="0dp" android:layout_weight="1.1" android:layout_marginEnd="4dp" />
+                <TextView android:id="@+id/ledger_percent_3" style="@style/LedgerFit" android:layout_width="44dp" android:gravity="end|center_vertical" android:fontFeatureSettings="tnum" />
                 <TextView android:id="@+id/ledger_money_3" style="@style/LedgerMoney" android:layout_width="0dp" android:layout_weight="1.5" android:layout_marginStart="4dp" />
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>
     <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="2" android:gravity="center_vertical">
-        <TextView style="@style/LedgerText" android:layout_width="wrap_content" android:text="收入" android:textColor="#90F4D1" />
+        <TextView style="@style/LedgerFit" android:layout_width="38dp" android:text="收入" android:textColor="#90F4D1" />
         <TextView android:id="@+id/ledger_income" style="@style/LedgerMoney" android:layout_width="0dp" android:layout_weight="1"
             android:layout_marginStart="4dp" android:text="¥0.00" android:textColor="#90F4D1" />
     </LinearLayout>

@@ -6,6 +6,10 @@ import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 
 final class WidgetPolicy {
+    static boolean ledgerMonth(String value) {
+        return value != null && value.matches("[0-9]{4}-(0[1-9]|1[0-2])");
+    }
+
     static String artworkUrl(String id, String type) {
         return id != null && id.matches("[1-9]\\d*") && ("tv".equals(type) || "movie".equals(type))
             ? "https://qiyeonline.cc.cd/api/media-artwork?id=" + id + "&type=" + type : "";
